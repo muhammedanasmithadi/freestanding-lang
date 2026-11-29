@@ -1,0 +1,16 @@
+[package]
+name = "flint-rt"
+description = "Freestanding runtime for the Flint language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[features]
+# The guest program the runtime carries when no generator links against it.
+default = ["default-main"]
+default-main = []
+
+[dependencies]

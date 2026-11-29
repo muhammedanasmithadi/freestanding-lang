@@ -1,0 +1,13 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
+fn flint_rt_put_str(s: string): unit {}
+
+fn nl(): unit { flint_rt_put_byte(10); }
+fn label(s: string): unit { flint_rt_put_str(s); flint_rt_put_str("="); }
+fn yes(b: bool): unit { flint_rt_put_bool(b); nl(); }
+fn show(s: string, v: int): unit { label(s); flint_rt_put_i64(v); nl(); }
+fn words(s: string): unit { flint_rt_put_str(s); nl(); }
+
+show("before", 1);
+show("rest", 12 % 0);

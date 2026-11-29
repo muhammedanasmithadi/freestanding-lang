@@ -1,0 +1,8 @@
+[package]
+name = "flint-lexer"
+description = "Tokenizer for the Flint language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

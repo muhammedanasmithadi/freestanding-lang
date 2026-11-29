@@ -1,0 +1,181 @@
+//! The Flint abstract syntax tree.
+//!
+//! Flint values are immutable. There is no assignment expression. A binding is
+//! created once by `let` and never changes, which is what lets the language use
+//! arenas instead of a collector.
+
+use flint_lexer::Pos;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+}
+
+impl BinOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::NotEq => "!=",
+            BinOp::Lt => "<",
+            BinOp::LtEq => "<=",
+            BinOp::Gt => ">",
+            BinOp::GtEq => ">=",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+impl UnOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            UnOp::Neg => "-",
+            UnOp::Not => "!",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub value: Expr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    /// `None` inside a function type, where a parameter carries no name.
+    pub name: Option<String>,
+    pub ty: TypeExpr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordField {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeExpr {
+    Name {
+        name: String,
+        pos: Pos,
+    },
+    Record {
+        fields: Vec<RecordField>,
+        pos: Pos,
+    },
+    Fn {
+        params: Vec<Param>,
+        ret: Option<Box<TypeExpr>>,
+        pos: Pos,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Int {
+        value: i64,
+        pos: Pos,
+    },
+    Bool {
+        value: bool,
+        pos: Pos,
+    },
+    Str {
+        value: String,
+        pos: Pos,
+    },
+    Var {
+        name: String,
+        pos: Pos,
+    },
+    Unary {
+        op: UnOp,
+        operand: Box<Expr>,
+        pos: Pos,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+        pos: Pos,
+    },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+        pos: Pos,
+    },
+    FieldAccess {
+        object: Box<Expr>,
+        name: String,
+        pos: Pos,
+    },
+    Record {
+        fields: Vec<Field>,
+        pos: Pos,
+    },
+    If {
+        cond: Box<Expr>,
+        then_branch: Box<Expr>,
+        else_branch: Option<Box<Expr>>,
+        pos: Pos,
+    },
+    Block {
+        stmts: Vec<Stmt>,
+        pos: Pos,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Let {
+        name: String,
+        ty: Option<TypeExpr>,
+        init: Expr,
+        pos: Pos,
+    },
+    TypeAlias {
+        name: String,
+        ty: TypeExpr,
+        pos: Pos,
+    },
+    FnDecl {
+        name: String,
+        params: Vec<Param>,
+        ret: Option<TypeExpr>,
+        body: Box<Expr>,
+        pos: Pos,
+    },
+    Return {
+        value: Expr,
+        pos: Pos,
+    },
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    pub stmts: Vec<Stmt>,
+}

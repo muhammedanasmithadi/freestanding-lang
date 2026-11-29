@@ -1,0 +1,13 @@
+//! The Flint type checker.
+//!
+//! The checker has no `any`, no cast, and no error type. A program that does
+//! not check cannot be made to compile by asking more nicely, which is the
+//! whole point of the stage.
+
+pub mod checker;
+pub mod errors;
+pub mod types;
+
+pub use checker::check_program;
+pub use errors::{Code, Diagnostic};
+pub use types::{record, RecordField, Type};

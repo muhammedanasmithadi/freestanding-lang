@@ -1,0 +1,11 @@
+[package]
+name = "flint-codegen"
+description = "x86-64 code generator for the Flint language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flint-check = { path = "../flint-check" }
+flint-lexer = { path = "../flint-lexer" }
+flint-syntax = { path = "../flint-syntax" }

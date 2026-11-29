@@ -1,0 +1,1526 @@
+//! The walk that turns a checked tree into x86-64 assembly.
+//!
+//! One machine word holds every value, and every expression leaves its value in
+//! `rax`. A function keeps its locals and its scratch words in one frame
+//! addressed from `rbp`, and the emitter pushes no operand, so `rsp` stays
+//! aligned at every call.
+
+use std::collections::HashMap;
+
+use flint_check::types::{RecordField, Type};
+use flint_lexer::Pos;
+use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp};
+
+use crate::errors::{CodegenCode, CodegenError};
+use crate::layout::{record_type, FieldSlot, RecordLayout, WORD};
+
+/// The argument registers, in the order the convention fills them.
+const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
+
+/// The signed minimum, which `idiv` refuses to divide by minus one.
+const INT64_MIN: i64 = -9223372036854775808;
+
+/// A runtime symbol a Flint declaration names with an empty body.
+struct Bridge {
+    /// The Flint parameter type the declaration writes, when it takes one.
+    param: Option<&'static str>,
+    /// True when the single argument is a Flint string, which the emitter
+    /// expands into the pointer and the length the bridge takes.
+    takes_string: bool,
+}
+
+/// The runtime bridge a program may call, and how each symbol wants its
+/// arguments.
+const BRIDGE: [(&str, Bridge); 6] = [
+    (
+        "flint_rt_put_byte",
+        Bridge {
+            param: Some("int"),
+            takes_string: false,
+        },
+    ),
+    (
+        "flint_rt_put_i64",
+        Bridge {
+            param: Some("int"),
+            takes_string: false,
+        },
+    ),
+    (
+        "flint_rt_put_bool",
+        Bridge {
+            param: Some("bool"),
+            takes_string: false,
+        },
+    ),
+    (
+        "flint_rt_put_str",
+        Bridge {
+            param: Some("string"),
+            takes_string: true,
+        },
+    ),
+    (
+        "flint_rt_exit_with",
+        Bridge {
+            param: Some("int"),
+            takes_string: false,
+        },
+    ),
+    (
+        "flint_rt_reset",
+        Bridge {
+            param: None,
+            takes_string: false,
+        },
+    ),
+];
+
+/// What a name is bound to.
+#[derive(Debug, Clone)]
+enum Binding {
+    /// A value `frames` up the lexical chain, at `offset` from that frame's
+    /// base pointer. The offset is fixed where the binding is made, because the
+    /// frame that holds the value has its own scratch words in it.
+    Local {
+        frames: usize,
+        offset: isize,
+        ty: Type,
+    },
+    /// A function this emitter defines.
+    Fn { symbol: String, ty: Type },
+    /// A runtime bridge symbol with no body of its own.
+    Extern {
+        name: String,
+        ty: Type,
+        takes_string: bool,
+    },
+}
+
+/// One function this emitter has yet to write out.
+#[derive(Debug, Clone)]
+struct Declaration {
+    /// The offset of the statement that declared it.
+    key: usize,
+    /// The position a diagnostic about the whole body points at.
+    pos: Pos,
+    symbol: String,
+    name: String,
+    params: Vec<Param>,
+    ret: Option<TypeExpr>,
+    body: Expr,
+    /// The scopes the body sees, as they stood at the declaration.
+    scopes: Vec<HashMap<String, Binding>>,
+    frames: Vec<usize>,
+}
+
+/// Lower a whole program to assembly text.
+pub fn emit(program: &Program) -> Result<String, Vec<CodegenError>> {
+    let mut emitter = Emitter::new(program);
+    emitter.run();
+    if emitter.errors.is_empty() {
+        Ok(emitter.finish())
+    } else {
+        Err(emitter.errors)
+    }
+}
+
+struct Emitter<'a> {
+    program: &'a Program,
+    /// Assembly for `.text`, in emission order.
+    text: String,
+    /// Static string pairs, in emission order.
+    rodata: String,
+    /// The unique label counter. One pass, so the numbering is deterministic.
+    id: usize,
+    errors: Vec<CodegenError>,
+    aliases: HashMap<String, Type>,
+    scopes: Vec<HashMap<String, Binding>>,
+    /// One entry per scope: how many frames up that scope's values live.
+    frames: Vec<usize>,
+    /// Locals bound in the function being emitted.
+    slots: usize,
+    /// Scratch words the function being emitted needs.
+    temps: usize,
+    /// Declarations registered but not yet written out, in registration order.
+    declared: Vec<Declaration>,
+    /// Assembly for the function being emitted.
+    out: String,
+}
+
+impl<'a> Emitter<'a> {
+    fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            text: String::new(),
+            rodata: String::new(),
+            id: 0,
+            errors: Vec::new(),
+            aliases: HashMap::new(),
+            scopes: Vec::new(),
+            frames: Vec::new(),
+            slots: 0,
+            temps: 0,
+            declared: Vec::new(),
+            out: String::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        // Pass one. Aliases are collected in source order, so a field type may
+        // name an alias declared later in the file. Every top-level function is
+        // bound here, so a function may call one declared later in the file.
+        self.scopes = vec![HashMap::new()];
+        self.frames = vec![0];
+        for stmt in &self.program.stmts {
+            match stmt {
+                Stmt::TypeAlias { name, ty, .. } => {
+                    let resolved = self.resolve(ty, false);
+                    self.aliases.insert(name.clone(), resolved);
+                }
+                Stmt::FnDecl { name, .. } => {
+                    let symbol = self.fresh_symbol(name);
+                    let ty = self.signature_type(stmt);
+                    self.scopes[0].insert(name.clone(), Binding::Fn { symbol, ty });
+                }
+                _ => {}
+            }
+        }
+        self.emit_main();
+    }
+
+    /// The Flint type of a declaration's signature.
+    fn signature_type(&mut self, stmt: &Stmt) -> Type {
+        let Stmt::FnDecl { params, ret, .. } = stmt else {
+            return Type::Never;
+        };
+        let params_ty: Vec<Type> = params
+            .iter()
+            .map(|param| self.resolve(&param.ty, false))
+            .collect();
+        let ret_ty = match ret {
+            Some(ret) => self.resolve(ret, false),
+            None => Type::Unit,
+        };
+        Type::function(params_ty, ret_ty)
+    }
+
+    /// The entry symbol the driver links against.
+    fn emit_main(&mut self) {
+        self.slots = 0;
+        self.temps = need_block(&self.program.stmts);
+        let saved = std::mem::take(&mut self.out);
+        let ty = self.stmts(&self.program.stmts, 0);
+        let body = std::mem::replace(&mut self.out, saved);
+        self.text.push_str("    .globl flint_main\n");
+        self.text.push_str("flint_main:\n");
+        self.prologue(0, body);
+        self.exit_status(ty);
+    }
+
+    /// `push rbp`, the frame, and the argument stores of one function.
+    ///
+    /// The guard runs after the frame is on the stack, so a function whose own
+    /// frame crosses the floor traps with a message instead of writing over
+    /// whatever sits below the stack.
+    fn prologue(&mut self, params: usize, body: String) {
+        let frame = frame_bytes(self.slots, self.temps);
+        let guard = self.label("stackguard");
+        self.text.push_str("    pushq %rbp\n");
+        self.text.push_str("    movq %rsp, %rbp\n");
+        if frame > 0 {
+            self.text.push_str(&format!("    subq ${frame}, %rsp\n"));
+        }
+        self.text
+            .push_str("    movq FLINT_STACK_FLOOR(%rip), %rax\n");
+        self.text.push_str("    cmpq %rax, %rsp\n");
+        self.text.push_str(&format!("    jb {guard}\n"));
+        for (index, reg) in ARG_REGS.iter().enumerate().take(params) {
+            self.text
+                .push_str(&format!("    movq {reg}, {}\n", self.local_slot(index)));
+        }
+        self.text.push_str(&body);
+        if !body.ends_with("    leave\n    ret\n") {
+            self.text.push_str("    leave\n    ret\n");
+        }
+        self.text
+            .push_str(&format!("{guard}:\n    call flint_rt_stack_overflow\n"));
+    }
+
+    /// `flint_main` reports zero unless the program's value is a number.
+    fn exit_status(&mut self, ty: Type) {
+        if !matches!(ty, Type::Int | Type::Never) {
+            // The tail of a function is not always the epilogue, because a
+            // guard block may follow it, so the own epilogue is searched for.
+            let epilogue = "    leave\n    ret\n";
+            let at = self.text.rfind(epilogue).unwrap_or(self.text.len());
+            self.text.insert_str(at, "    xorl %eax, %eax\n");
+        }
+    }
+
+    /// The address of local `index` in the frame being emitted.
+    /// The address of local `index` of the frame being written.
+    fn local_slot(&self, index: usize) -> String {
+        self.slot_address(self.temps + index + 1)
+    }
+
+    /// The address of a local the frame being wrote binds, as a number.
+    fn local_offset(&self, index: usize) -> isize {
+        -((self.temps + index + 1) as isize) * WORD as isize
+    }
+
+    /// The address of scratch word `index`.
+    fn temp_slot(&self, index: usize) -> String {
+        self.slot_address(index + 1)
+    }
+
+    /// The address of the word `index` slots below `rbp`.
+    fn slot_address(&self, index: usize) -> String {
+        format!("{}(%rbp)", -(index as isize) * WORD as isize)
+    }
+
+    /// Write one instruction into the function being emitted.
+    fn line(&mut self, instruction: &str) {
+        self.out.push_str("    ");
+        self.out.push_str(instruction);
+        self.out.push('\n');
+    }
+
+    fn label(&mut self, prefix: &str) -> String {
+        let label = format!(".L{prefix}_{}", self.id);
+        self.id += 1;
+        label
+    }
+
+    fn error(&mut self, code: CodegenCode, pos: Pos, message: String) {
+        self.errors.push(CodegenError::new(code, pos, message));
+    }
+
+    /// The whole file, in section order.
+    fn finish(&self) -> String {
+        let mut text = String::new();
+        text.push_str("    .text\n");
+        // Both helpers are weak, so the guest archive's own definitions win when
+        // the generated code links against them and this hosted archive, which
+        // defines neither, takes these.
+        text.push_str("    .weak _start\n_start:\n");
+        text.push_str("    xorl %ebp, %ebp\n");
+        text.push_str("    call flint_rt_init_stack\n");
+        text.push_str("    call flint_main\n");
+        text.push_str("    movl %eax, %edi\n");
+        text.push_str("    movl $231, %eax\n");
+        text.push_str("    syscall\n");
+        text.push_str("    ud2\n");
+        // The runtime archive holds one object with both allocators, so a link
+        // that reaches the arena reaches `memset`. A byte loop answers it.
+        text.push_str("    .weak memset\nmemset:\n");
+        text.push_str("    movq %rdx, %rax\n");
+        text.push_str(".Lmemset_loop:\n");
+        text.push_str("    testq %rdx, %rdx\n");
+        text.push_str("    jz .Lmemset_done\n");
+        text.push_str("    movb %sil, (%rdi)\n");
+        text.push_str("    incq %rdi\n");
+        text.push_str("    decq %rdx\n");
+        text.push_str("    jmp .Lmemset_loop\n");
+        text.push_str(".Lmemset_done:\n");
+        text.push_str("    ret\n");
+        text.push_str(&self.text);
+        if !self.rodata.is_empty() {
+            text.push_str("    .section .rodata\n");
+            text.push_str(&self.rodata);
+        }
+        text.push_str("    .section .note.GNU-stack,\"\",@progbits\n");
+        text
+    }
+}
+
+impl Binding {
+    /// The same binding, one frame further up the chain.
+    fn lift(&self) -> Self {
+        match self {
+            Binding::Local { frames, offset, ty } => Binding::Local {
+                frames: frames + 1,
+                offset: *offset,
+                ty: ty.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+}
+
+/// Bytes of frame a function with `slots` locals and `temps` scratch words
+/// needs, rounded up so `rsp` stays aligned at every call.
+fn frame_bytes(slots: usize, temps: usize) -> usize {
+    ((slots + temps) * WORD).div_ceil(16) * 16
+}
+
+/// Scratch words one expression needs at depth zero.
+fn need_expr(expr: &Expr) -> usize {
+    match expr {
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Str { .. } | Expr::Var { .. } => 0,
+        Expr::Unary { operand, .. } => need_expr(operand),
+        // The right operand waits in one word while the left side evaluates.
+        Expr::Binary { lhs, rhs, .. } => need_expr(rhs).max(1 + need_expr(lhs)),
+        // The block base waits in one word while the field values evaluate.
+        Expr::Record { fields, .. } => {
+            1 + fields
+                .iter()
+                .map(|field| need_expr(&field.value))
+                .max()
+                .unwrap_or(0)
+        }
+        // Every argument parks in its own word before the registers load.
+        Expr::Call { callee, args, .. } => {
+            let mut need = args.len() + need_expr(callee);
+            for arg in args {
+                need = need.max(args.len() + need_expr(arg));
+            }
+            need
+        }
+        Expr::FieldAccess { object, .. } => need_expr(object),
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => need_expr(cond)
+            .max(need_expr(then_branch))
+            .max(else_branch.as_deref().map_or(0, need_expr)),
+        Expr::Block { stmts, .. } => need_block(stmts),
+    }
+}
+
+fn need_block(stmts: &[Stmt]) -> usize {
+    stmts
+        .iter()
+        .map(|stmt| match stmt {
+            Stmt::Let { init, .. } => need_expr(init),
+            Stmt::Return { value, .. } => need_expr(value),
+            Stmt::Expr(expr) => need_expr(expr),
+            Stmt::TypeAlias { .. } => 0,
+            // A nested function is emitted with a frame of its own.
+            Stmt::FnDecl { .. } => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The binding a name holds, looking through the scope stack from the inside.
+fn lookup_in(scopes: &[HashMap<String, Binding>], name: &str) -> Option<Binding> {
+    scopes
+        .iter()
+        .rev()
+        .find_map(|scope| scope.get(name).cloned())
+}
+
+/// The parameter types and the return type a callee names, in a scope stack.
+fn signature_in(scopes: &[HashMap<String, Binding>], callee: &Expr) -> Option<(Vec<Type>, Type)> {
+    let Expr::Var { name, .. } = callee else {
+        return None;
+    };
+    function_type(lookup_in(scopes, name)?)
+}
+
+/// The parameter types and the return type of a binding, when it holds a
+/// function.
+fn function_type(binding: Binding) -> Option<(Vec<Type>, Type)> {
+    match binding {
+        Binding::Fn { ty, .. } | Binding::Extern { ty, .. } => match ty {
+            Type::Fn(params, ret) => Some((params, *ret)),
+            _ => None,
+        },
+        Binding::Local { ty, .. } => match ty {
+            Type::Fn(params, ret) => Some((params, *ret)),
+            _ => None,
+        },
+    }
+}
+
+/// True when a value of this type is more than one word, so comparing it as a
+/// word would compare addresses.
+fn is_aggregate(ty: &Type) -> bool {
+    matches!(ty, Type::Record(_) | Type::Option(_))
+}
+
+impl Emitter<'_> {
+    /// Walk a statement list and return the type of its value.
+    fn stmts(&mut self, stmts: &[Stmt], depth: usize) -> Type {
+        let mut last = Type::Unit;
+        for (index, stmt) in stmts.iter().enumerate() {
+            let is_last = index + 1 == stmts.len();
+            match stmt {
+                Stmt::Let {
+                    name,
+                    ty,
+                    init,
+                    pos,
+                    ..
+                } => {
+                    let want = ty.as_ref().map(|ty| self.resolve(ty, true));
+                    let got = self.expr(init, want.as_ref(), depth);
+                    let bound = want.clone().unwrap_or(got);
+                    self.slots += 1;
+                    let slot = self.slots - 1;
+                    let address = self.local_slot(slot);
+                    let offset = self.local_offset(slot);
+                    self.line(&format!("movq %rax, {address}"));
+                    self.declare(
+                        name,
+                        Binding::Local {
+                            frames: 0,
+                            offset,
+                            ty: bound,
+                        },
+                        *pos,
+                    );
+                    last = Type::Unit;
+                }
+                Stmt::TypeAlias { name, ty, .. } => {
+                    // Pass one recorded this alias quietly, and the statement
+                    // reports what its type expression gets wrong.
+                    let resolved = self.resolve(ty, true);
+                    self.aliases.insert(name.clone(), resolved);
+                }
+                Stmt::FnDecl { pos, .. } => {
+                    self.register_once(stmt, *pos);
+                    self.emit_function(stmt);
+                    last = Type::Unit;
+                }
+                Stmt::Return { value, pos } => {
+                    let _ = self.expr(value, None, depth);
+                    let _ = pos;
+                    self.line("leave");
+                    self.line("ret");
+                    last = Type::Never;
+                    if is_last {
+                        return last;
+                    }
+                }
+                Stmt::Expr(expr) => {
+                    last = self.expr(expr, None, depth);
+                }
+            }
+        }
+        last
+    }
+
+    /// A block is a new scope, and the functions it declares are visible to
+    /// every statement in it, so they are bound before any statement runs.
+    fn block(&mut self, stmts: &[Stmt], depth: usize) -> Type {
+        self.scopes.push(HashMap::new());
+        self.frames.push(*self.frames.last().unwrap_or(&0));
+        for stmt in stmts {
+            if let Stmt::FnDecl { .. } = stmt {
+                self.bind_declared(stmt);
+            }
+        }
+        let ty = self.stmts(stmts, depth);
+        self.scopes.pop();
+        self.frames.pop();
+        ty
+    }
+
+    /// Bind one declared function and record what its body needs.
+    ///
+    /// An empty body declares a runtime symbol rather than defining a function,
+    /// so the emitter writes no body and a call becomes a call into the bridge.
+    /// A declaration is filed by the position of its statement, which is the
+    /// only name two declarations in one scope cannot share.
+    fn bind_declared(&mut self, stmt: &Stmt) {
+        let Stmt::FnDecl {
+            name, pos, body, ..
+        } = stmt
+        else {
+            return;
+        };
+        let empty = matches!(&**body, Expr::Block { stmts, .. } if stmts.is_empty());
+        if empty {
+            if let Some(bridge) = BRIDGE.iter().find(|(symbol, _)| symbol == name) {
+                let params_ty: Vec<Type> = bridge
+                    .1
+                    .param
+                    .iter()
+                    .map(|name| self.builtin(name).unwrap_or(Type::Unit))
+                    .collect();
+                self.declare(
+                    name,
+                    Binding::Extern {
+                        name: name.clone(),
+                        ty: Type::function(params_ty, Type::Unit),
+                        takes_string: bridge.1.takes_string,
+                    },
+                    *pos,
+                );
+            }
+            return;
+        }
+        let symbol = self.fresh_symbol(name);
+        let ty = self.signature_type(stmt);
+        self.declare(name, Binding::Fn { symbol, ty }, *pos);
+    }
+
+    /// Bind one declared function and file what its body needs.
+    fn register_function(&mut self, stmt: &Stmt) {
+        let Stmt::FnDecl {
+            name,
+            params,
+            ret,
+            body,
+            pos,
+        } = stmt
+        else {
+            return;
+        };
+        if matches!(&**body, Expr::Block { stmts, .. } if stmts.is_empty()) {
+            if !BRIDGE.iter().any(|(symbol, _)| symbol == name) {
+                self.error(
+                    CodegenCode::UnknownBridge,
+                    *pos,
+                    format!("`{name}` has no body, and the runtime bridge defines no such symbol"),
+                );
+            }
+            return;
+        }
+        if params.len() > ARG_REGS.len() {
+            self.error(
+                CodegenCode::TooManyParameters,
+                *pos,
+                format!(
+                    "`{name}` takes {} parameters, and six registers carry them",
+                    params.len()
+                ),
+            );
+            return;
+        }
+        let symbol = self.fresh_symbol(name);
+        self.declared.push(Declaration {
+            key: pos.offset,
+            pos: *pos,
+            symbol,
+            name: name.clone(),
+            params: params.clone(),
+            ret: ret.clone(),
+            body: (**body).clone(),
+            scopes: self.scopes.clone(),
+            frames: self.frames.clone(),
+        });
+    }
+
+    /// Register a declaration the hoist of its block did not register.
+    ///
+    /// A top-level function is bound in pass one so a function may call one
+    /// declared later, and it is filed here, where the `let` bindings its body
+    /// reads already stand.
+    fn register_once(&mut self, stmt: &Stmt, pos: Pos) {
+        if !self.declared.iter().any(|decl| decl.key == pos.offset) {
+            self.bind_declared(stmt);
+            self.register_function(stmt);
+        }
+    }
+
+    /// A symbol no other declaration uses yet.
+    fn fresh_symbol(&self, name: &str) -> String {
+        let reserved = matches!(name, "flint_main" | "_start" | "memset")
+            || name.starts_with("flint_rt_")
+            || name.starts_with('.');
+        let plain = !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let taken = |candidate: &str| self.declared.iter().any(|decl| decl.symbol == candidate);
+        if !reserved && plain && !taken(name) {
+            return name.to_string();
+        }
+        let mut index = self.declared.len();
+        loop {
+            let candidate = format!("flint_fn_{index}");
+            if !taken(&candidate) {
+                return candidate;
+            }
+            index += 1;
+        }
+    }
+
+    /// Write out the body of one declared function, if it has one.
+    fn emit_function(&mut self, stmt: &Stmt) {
+        let Stmt::FnDecl { pos, .. } = stmt else {
+            return;
+        };
+        let Some(index) = self.declared.iter().position(|decl| decl.key == pos.offset) else {
+            return;
+        };
+        let declaration = self.declared.swap_remove(index);
+        self.write_declaration(declaration);
+    }
+
+    fn write_declaration(&mut self, declaration: Declaration) {
+        let outer = std::mem::take(&mut self.scopes);
+        let outer_frames = std::mem::take(&mut self.frames);
+        let outer_slots = self.slots;
+        let outer_temps = self.temps;
+        let outer_out = std::mem::take(&mut self.out);
+
+        // The body sees the enclosing scopes one frame further up, because the
+        // `push rbp` it runs adds a link to the chain.
+        let mut scopes: Vec<HashMap<String, Binding>> = declaration
+            .scopes
+            .iter()
+            .map(|scope| scope.iter().map(|(k, v)| (k.clone(), v.lift())).collect())
+            .collect();
+        scopes.push(HashMap::new());
+        let mut frames: Vec<usize> = declaration.frames.iter().map(|depth| depth + 1).collect();
+        frames.push(0);
+
+        let params_ty: Vec<Type> = declaration
+            .params
+            .iter()
+            .map(|param| self.resolve(&param.ty, false))
+            .collect();
+        let ret_ty = match &declaration.ret {
+            Some(ret) => self.resolve(ret, false),
+            None => Type::Unit,
+        };
+        self.scopes = scopes;
+        self.frames = frames;
+        // The scratch words come first, because the parameters take their
+        // offsets from the count of scratch words the body needs.
+        self.temps = need_expr(&declaration.body);
+        self.slots = 0;
+        for (param, ty) in declaration.params.iter().zip(params_ty.iter()) {
+            let slot = self.slots;
+            self.slots += 1;
+            let offset = self.local_offset(slot);
+            if let Some(text) = &param.name {
+                self.scopes
+                    .last_mut()
+                    .expect("the function has a scope")
+                    .insert(
+                        text.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset,
+                            ty: ty.clone(),
+                        },
+                    );
+            }
+        }
+        let ty = self.expr(&declaration.body, Some(&ret_ty), 0);
+        if !Type::assignable(&ty, &ret_ty) {
+            // The checker refuses this program first, so this only records why
+            // the shape is wrong.
+            self.error(
+                CodegenCode::UnknownTypeName,
+                declaration.pos,
+                format!(
+                    "the body of `{}` is {ty}, and the declaration says {ret_ty}",
+                    declaration.name
+                ),
+            );
+        }
+        let body = std::mem::replace(&mut self.out, outer_out);
+
+        self.text.push_str("    .globl ");
+        self.text.push_str(&declaration.symbol);
+        self.text.push('\n');
+        self.text.push_str(&declaration.symbol);
+        self.text.push_str(":\n");
+        self.prologue(declaration.params.len(), body);
+
+        self.scopes = outer;
+        self.frames = outer_frames;
+        self.slots = outer_slots;
+        self.temps = outer_temps;
+    }
+
+    fn declare(&mut self, name: &str, binding: Binding, pos: Pos) {
+        let _ = pos;
+        self.scopes
+            .last_mut()
+            .expect("a scope is open")
+            .insert(name.to_string(), binding);
+    }
+
+    /// Lower one expression and leave its value in `rax`.
+    fn expr(&mut self, expr: &Expr, want: Option<&Type>, depth: usize) -> Type {
+        match expr {
+            Expr::Int { value, .. } => {
+                self.line(&format!("movq ${value}, %rax"));
+                Type::Int
+            }
+            Expr::Bool { value, .. } => {
+                self.line(&format!("movq ${}, %rax", i64::from(*value)));
+                Type::Bool
+            }
+            Expr::Str { value, .. } => {
+                let label = self.string_pair(value);
+                self.line(&format!("leaq {label}(%rip), %rax"));
+                Type::Str
+            }
+            Expr::Var { name, pos } => match self.lookup(name) {
+                Some(Binding::Local { frames, offset, ty }) => {
+                    self.load_local(frames, offset);
+                    ty
+                }
+                Some(Binding::Fn { symbol, ty }) => {
+                    self.line(&format!("leaq {symbol}(%rip), %rax"));
+                    ty
+                }
+                Some(Binding::Extern { name, .. }) => {
+                    self.line(&format!("leaq {name}(%rip), %rax"));
+                    Type::Never
+                }
+                None => {
+                    self.error(
+                        CodegenCode::UnknownName,
+                        *pos,
+                        format!("`{name}` is not declared"),
+                    );
+                    Type::Never
+                }
+            },
+            Expr::Unary { op, operand, .. } => {
+                let _ = self.expr(operand, None, depth);
+                match op {
+                    UnOp::Neg => {
+                        self.line("negq %rax");
+                        Type::Int
+                    }
+                    UnOp::Not => {
+                        self.line("xorq $1, %rax");
+                        Type::Bool
+                    }
+                }
+            }
+            Expr::Binary { op, lhs, rhs, pos } => self.binary(*op, lhs, rhs, *pos, depth),
+            Expr::Call {
+                callee, args, pos, ..
+            } => self.call(callee, args, *pos, depth),
+            Expr::FieldAccess { object, name, pos } => {
+                let ty = self.expr(object, None, depth);
+                let Some(layout) = RecordLayout::of(&ty) else {
+                    self.error(
+                        CodegenCode::UnknownRecordField,
+                        *pos,
+                        format!("field access requires a record, found {ty}"),
+                    );
+                    return Type::Never;
+                };
+                match layout.offset(name) {
+                    Some(offset) => {
+                        self.line(&format!("movq {offset}(%rax), %rax"));
+                        layout.field_type(name).cloned().unwrap_or(Type::Never)
+                    }
+                    None => {
+                        self.error(
+                            CodegenCode::UnknownRecordField,
+                            *pos,
+                            format!("`{name}` is not a field of {ty}"),
+                        );
+                        Type::Never
+                    }
+                }
+            }
+            Expr::Record { fields, pos } => self.record(fields, *pos, want, depth),
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => self.if_expr(cond, then_branch, else_branch.as_deref(), depth),
+            Expr::Block { stmts, .. } => self.block(stmts, depth),
+        }
+    }
+
+    /// Read a value out of a frame up the chain.
+    fn load_local(&mut self, frames: usize, offset: isize) {
+        let address = format!("{offset}(%rbp)");
+        if frames == 0 {
+            self.line(&format!("movq {address}, %rax"));
+            return;
+        }
+        self.line("movq (%rbp), %r11");
+        for _ in 1..frames {
+            self.line("movq (%r11), %r11");
+        }
+        self.line(&format!("movq {offset}(%r11), %rax"));
+    }
+
+    fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, pos: Pos, depth: usize) -> Type {
+        if matches!(op, BinOp::Eq | BinOp::NotEq) {
+            let left = self.infer(lhs);
+            let right = self.infer(rhs);
+            if is_aggregate(&left) || is_aggregate(&right) {
+                self.error(
+                    CodegenCode::EqualityOnAggregate,
+                    pos,
+                    format!(
+                        "`{}` compares two aggregates, and comparing two immutable copies by address would be a lie",
+                        op.symbol()
+                    ),
+                );
+                return Type::Never;
+            }
+        }
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line(&format!("movq {}, %rcx", self.temp_slot(depth)));
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let instruction = match op {
+                    BinOp::Add => "addq %rcx, %rax",
+                    BinOp::Sub => "subq %rcx, %rax",
+                    _ => "imulq %rcx, %rax",
+                };
+                self.line(instruction);
+                let trap = self.label("overflow");
+                let done = self.label("overflowdone");
+                self.line(&format!("jo {trap}"));
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_overflow");
+                self.line(&format!("{done}:"));
+                Type::Int
+            }
+            BinOp::Div | BinOp::Rem => {
+                self.division(matches!(op, BinOp::Rem));
+                Type::Int
+            }
+            BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+                self.line("cmpq %rcx, %rax");
+                let set = match op {
+                    BinOp::Eq => "sete %al",
+                    BinOp::NotEq => "setne %al",
+                    BinOp::Lt => "setl %al",
+                    BinOp::LtEq => "setle %al",
+                    BinOp::Gt => "setg %al",
+                    _ => "setge %al",
+                };
+                self.line(set);
+                self.line("movzbq %al, %rax");
+                Type::Bool
+            }
+        }
+    }
+
+    /// Division and remainder, with a divisor test before `idiv`.
+    fn division(&mut self, remainder: bool) {
+        let zero = self.label("divzero");
+        let go = self.label("divgo");
+        let slow = self.label("divoverflow");
+        let done = self.label("divdone");
+        self.line("testq %rcx, %rcx");
+        self.line(&format!("jz {zero}"));
+        // `idiv` faults on the signed minimum divided by minus one, which is an
+        // overflow rather than a division problem, so it takes the overflow trap.
+        self.line("cmpq $-1, %rcx");
+        self.line(&format!("jne {go}"));
+        self.line(&format!("movabsq ${INT64_MIN}, %rdx"));
+        self.line("cmpq %rdx, %rax");
+        self.line(&format!("je {slow}"));
+        self.line(&format!("{go}:"));
+        self.line("cqo");
+        self.line("idivq %rcx");
+        if remainder {
+            self.line("movq %rdx, %rax");
+        }
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{zero}:"));
+        self.line("call flint_rt_div_zero");
+        self.line(&format!("{slow}:"));
+        self.line("call flint_rt_overflow");
+        self.line(&format!("{done}:"));
+    }
+
+    fn if_expr(
+        &mut self,
+        cond: &Expr,
+        then_branch: &Expr,
+        else_branch: Option<&Expr>,
+        depth: usize,
+    ) -> Type {
+        let _ = self.expr(cond, None, depth);
+        // Three labels per site: the arm to take, the other arm, and the join.
+        let then = self.label("ifthen");
+        let other = self.label("ifelse");
+        let end = self.label("ifend");
+        self.line("testq %rax, %rax");
+        self.line(&format!("jz {other}"));
+        self.line(&format!("jmp {then}"));
+        self.line(&format!("{then}:"));
+        let then_ty = self.expr(then_branch, None, depth);
+        self.line(&format!("jmp {end}"));
+        self.line(&format!("{other}:"));
+        let else_ty = match else_branch {
+            Some(branch) => self.expr(branch, None, depth),
+            None => {
+                self.line("xorl %eax, %eax");
+                Type::Unit
+            }
+        };
+        self.line(&format!("{end}:"));
+        match else_branch {
+            Some(_) if then_ty == Type::Never => else_ty,
+            Some(_) if else_ty == Type::Never => then_ty,
+            Some(_) if then_ty == else_ty => then_ty,
+            Some(_) => Type::Never,
+            None => Type::Unit,
+        }
+    }
+
+    /// A record literal: allocate, then store every field at its offset.
+    fn record(&mut self, fields: &[Field], pos: Pos, want: Option<&Type>, depth: usize) -> Type {
+        let _ = pos;
+        let expected = want.and_then(RecordLayout::of);
+        let layout = match &expected {
+            Some(layout) => layout.clone(),
+            None => built_layout(fields, &|field| self.infer(&field.value)),
+        };
+        let size = layout.size;
+        let done = self.label("recorddone");
+        let oom = self.label("recordoom");
+        self.line(&format!("movl ${size}, %edi"));
+        self.line("movl $8, %esi");
+        self.line("call flint_rt_alloc");
+        self.line("testq %rax, %rax");
+        self.line(&format!("jz {oom}"));
+        self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
+        for field in fields {
+            // The field type the layout carries is the type the annotation or
+            // the literal itself resolved, so a nested record keeps the layout
+            // its own type demands.
+            let want = layout.field_type(&field.name);
+            let _ = self.expr(&field.value, want, depth + 1);
+            let offset = layout.offset(&field.name).unwrap_or(0);
+            self.line(&format!("movq {}, %rcx", self.temp_slot(depth)));
+            self.line(&format!("movq %rax, {offset}(%rcx)"));
+        }
+        self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{oom}:"));
+        self.line("call flint_rt_out_of_memory");
+        self.line(&format!("{done}:"));
+        match &expected {
+            Some(_) => want.cloned().unwrap_or(Type::Never),
+            None => {
+                let inferred = built_layout(fields, &|field| self.infer(&field.value));
+                let fields: Vec<RecordField> = inferred
+                    .fields
+                    .into_iter()
+                    .map(|slot| RecordField {
+                        name: slot.name,
+                        ty: slot.ty,
+                    })
+                    .collect();
+                record_type(fields)
+            }
+        }
+    }
+
+    /// A call. Arguments park in scratch words, then load into registers.
+    fn call(&mut self, callee: &Expr, args: &[Expr], pos: Pos, depth: usize) -> Type {
+        let ret = match self.signature(callee) {
+            Some((params, ret)) => {
+                if args.len() > ARG_REGS.len() {
+                    self.error(
+                        CodegenCode::TooManyArguments,
+                        pos,
+                        format!(
+                            "this call passes {} arguments, and six registers carry them",
+                            args.len()
+                        ),
+                    );
+                    return Type::Never;
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let want = params.get(index).cloned();
+                    self.expr(arg, want.as_ref(), depth + args.len());
+                    self.line(&format!("movq %rax, {}", self.temp_slot(depth + index)));
+                }
+                ret
+            }
+            None => {
+                for (index, arg) in args.iter().enumerate() {
+                    self.expr(arg, None, depth + args.len());
+                    self.line(&format!("movq %rax, {}", self.temp_slot(depth + index)));
+                }
+                Type::Never
+            }
+        };
+        match self.direct_symbol(callee) {
+            Some(symbol) => {
+                // A bridge that takes a Flint string wants the bytes pointer and
+                // the length, so the pair the string value points at is split.
+                if self.takes_string(callee) && args.len() == 1 {
+                    self.line(&format!("movq {}, %rdi", self.temp_slot(depth)));
+                    self.line("movq (%rdi), %r11");
+                    self.line("movq 8(%rdi), %rsi");
+                    self.line("movq %r11, %rdi");
+                } else {
+                    for (index, reg) in ARG_REGS.iter().enumerate().take(args.len()) {
+                        self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
+                    }
+                }
+                self.line(&format!("call {symbol}"));
+            }
+            None => {
+                let _ = self.expr(callee, None, depth + args.len());
+                self.line("movq %rax, %r11");
+                for (index, reg) in ARG_REGS.iter().enumerate().take(args.len()) {
+                    self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
+                }
+                self.line("call *%r11");
+            }
+        }
+        ret
+    }
+
+    /// The parameter types and the return type a callee names.
+    fn signature(&self, callee: &Expr) -> Option<(Vec<Type>, Type)> {
+        signature_in(&self.scopes, callee)
+    }
+
+    /// True when the callee names a bridge that takes a Flint string.
+    fn takes_string(&self, callee: &Expr) -> bool {
+        let Expr::Var { name, .. } = callee else {
+            return false;
+        };
+        matches!(self.lookup(name), Some(Binding::Extern { takes_string, .. }) if takes_string)
+    }
+
+    /// The symbol a plain callee names, when the call can be direct.
+    fn direct_symbol(&self, callee: &Expr) -> Option<String> {
+        let Expr::Var { name, .. } = callee else {
+            return None;
+        };
+        match self.lookup(name)? {
+            Binding::Fn { symbol, .. } => Some(symbol),
+            Binding::Extern { name, .. } => Some(name),
+            Binding::Local { .. } => None,
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<Binding> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).cloned())
+    }
+
+    /// The type an expression produces, for the decisions that need a type
+    /// before a value exists.
+    /// The type an expression produces, for the decisions that need a type
+    /// before a value exists.
+    fn infer(&self, expr: &Expr) -> Type {
+        self.infer_in(expr, &self.scopes)
+    }
+
+    /// The same walk against the scopes as they stand inside one block.
+    fn infer_in(&self, expr: &Expr, scopes: &[HashMap<String, Binding>]) -> Type {
+        match expr {
+            Expr::Int { .. } => Type::Int,
+            Expr::Bool { .. } => Type::Bool,
+            Expr::Str { .. } => Type::Str,
+            Expr::Var { name, .. } => match lookup_in(scopes, name) {
+                Some(Binding::Local { ty, .. }) => ty,
+                Some(Binding::Fn { ty, .. }) => ty,
+                Some(Binding::Extern { ty, .. }) => ty,
+                None => Type::Never,
+            },
+            Expr::Unary { op, .. } => match op {
+                UnOp::Neg => Type::Int,
+                UnOp::Not => Type::Bool,
+            },
+            Expr::Binary { op, .. } => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Type::Int,
+                _ => Type::Bool,
+            },
+            Expr::Call { callee, .. } => match signature_in(scopes, callee) {
+                Some((_, ret)) => ret,
+                None => Type::Never,
+            },
+            Expr::FieldAccess { object, name, .. } => {
+                let ty = self.infer_in(object, scopes);
+                RecordLayout::of(&ty)
+                    .and_then(|layout| layout.field_type(name).cloned())
+                    .unwrap_or(Type::Never)
+            }
+            Expr::Record { fields, .. } => {
+                built_layout(fields, &|field| self.infer_in(&field.value, scopes)).as_type()
+            }
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let _ = self.infer_in(cond, scopes);
+                let then_ty = self.infer_in(then_branch, scopes);
+                match else_branch {
+                    Some(branch) => self.infer_in(branch, scopes),
+                    None if then_ty == Type::Never => Type::Never,
+                    None => Type::Unit,
+                }
+            }
+            Expr::Block { stmts, .. } => self.infer_in_block(stmts, scopes),
+        }
+    }
+
+    /// Infer the type of a block, whose `let` bindings a later statement sees.
+    fn infer_in_block(&self, stmts: &[Stmt], outer: &[HashMap<String, Binding>]) -> Type {
+        let mut scopes: Vec<HashMap<String, Binding>> = outer.to_vec();
+        scopes.push(HashMap::new());
+        let mut last = Type::Unit;
+        for (index, stmt) in stmts.iter().enumerate() {
+            let is_last = index + 1 == stmts.len();
+            match stmt {
+                Stmt::Let { name, ty, init, .. } => {
+                    let got = self.infer_in(init, &scopes);
+                    let bound = ty.as_ref().map(|ty| self.resolve_pure(ty)).unwrap_or(got);
+                    scopes.last_mut().expect("a scope is open").insert(
+                        name.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset: 0,
+                            ty: bound,
+                        },
+                    );
+                    last = Type::Unit;
+                }
+                Stmt::Return { value, .. } => {
+                    last = self.infer_in(value, &scopes);
+                    if is_last {
+                        return Type::Never;
+                    }
+                }
+                Stmt::Expr(expr) => last = self.infer_in(expr, &scopes),
+                Stmt::FnDecl {
+                    name,
+                    params,
+                    ret,
+                    body,
+                    ..
+                } => {
+                    let params_ty: Vec<Type> = params
+                        .iter()
+                        .map(|param| self.resolve_pure(&param.ty))
+                        .collect();
+                    let ret_ty = match ret {
+                        Some(ret) => self.resolve_pure(ret),
+                        None => Type::Unit,
+                    };
+                    scopes.last_mut().expect("a scope is open").insert(
+                        name.clone(),
+                        Binding::Fn {
+                            symbol: String::new(),
+                            ty: Type::function(params_ty, ret_ty),
+                        },
+                    );
+                    last = Type::Unit;
+                    let _ = body;
+                }
+                Stmt::TypeAlias { .. } => {}
+            }
+        }
+        last
+    }
+
+    /// Resolve a type expression without recording anything.
+    fn resolve_pure(&self, ty: &TypeExpr) -> Type {
+        match ty {
+            TypeExpr::Name { name, .. } => match self.builtin(name) {
+                Some(builtin) => builtin,
+                None => self.aliases.get(name).cloned().unwrap_or(Type::Never),
+            },
+            TypeExpr::Record { fields, .. } => {
+                let resolved: Vec<RecordField> = fields
+                    .iter()
+                    .map(|field| RecordField {
+                        name: field.name.clone(),
+                        ty: self.resolve_pure(&field.ty),
+                    })
+                    .collect();
+                record_type(resolved)
+            }
+            TypeExpr::Fn { params, ret, .. } => {
+                let params_ty: Vec<Type> = params
+                    .iter()
+                    .map(|param| self.resolve_pure(&param.ty))
+                    .collect();
+                let ret_ty = match ret {
+                    Some(ret) => self.resolve_pure(ret),
+                    None => Type::Unit,
+                };
+                Type::function(params_ty, ret_ty)
+            }
+        }
+    }
+
+    fn builtin(&self, name: &str) -> Option<Type> {
+        Some(match name {
+            "int" => Type::Int,
+            "bool" => Type::Bool,
+            "string" => Type::Str,
+            "unit" => Type::Unit,
+            "never" => Type::Never,
+            _ => return None,
+        })
+    }
+
+    /// Resolve a type annotation against the aliases in source order.
+    fn resolve(&mut self, ty: &TypeExpr, report: bool) -> Type {
+        match ty {
+            TypeExpr::Name { name, pos } => match self.builtin(name) {
+                Some(builtin) => builtin,
+                None => match self.aliases.get(name) {
+                    Some(found) => found.clone(),
+                    None => {
+                        if report {
+                            self.error(
+                                CodegenCode::UnknownTypeName,
+                                *pos,
+                                format!("`{name}` is not a type name"),
+                            );
+                        }
+                        Type::Never
+                    }
+                },
+            },
+            TypeExpr::Record { fields, pos } => {
+                let mut resolved: Vec<RecordField> = Vec::new();
+                let mut failed = false;
+                for field in fields {
+                    let known = match &field.ty {
+                        TypeExpr::Name {
+                            name,
+                            pos: field_pos,
+                        } => {
+                            let builtin = self.builtin(name).is_some();
+                            let alias = self.aliases.contains_key(name);
+                            if !builtin && !alias {
+                                if report {
+                                    self.error(
+                                        CodegenCode::RecordAliasUnresolved,
+                                        *field_pos,
+                                        format!(
+                                            "field `{}` names `{name}`, and no alias declares it",
+                                            field.name
+                                        ),
+                                    );
+                                }
+                                failed = true;
+                                continue;
+                            }
+                            true
+                        }
+                        _ => true,
+                    };
+                    if !known {
+                        continue;
+                    }
+                    let field_ty = self.resolve(&field.ty, report);
+                    if resolved.iter().any(|seen| seen.name == field.name) {
+                        continue;
+                    }
+                    resolved.push(RecordField {
+                        name: field.name.clone(),
+                        ty: field_ty,
+                    });
+                }
+                let _ = pos;
+                if failed {
+                    return Type::Never;
+                }
+                record_type(resolved)
+            }
+            TypeExpr::Fn { params, ret, .. } => {
+                let mut param_types = Vec::new();
+                for param in params {
+                    param_types.push(self.resolve(&param.ty, report));
+                }
+                let ret_ty = match ret {
+                    Some(ret) => self.resolve(ret, report),
+                    None => Type::Unit,
+                };
+                Type::function(param_types, ret_ty)
+            }
+        }
+    }
+
+    /// A static string pair: the pointer to the bytes, then the length.
+    fn string_pair(&mut self, value: &str) -> String {
+        let index = self.id;
+        self.id += 1;
+        let label = format!(".Lstr_{index}");
+        let bytes = format!(".Lstr_{index}_bytes");
+        self.rodata.push_str(&format!("{label}:\n"));
+        self.rodata.push_str(&format!("    .quad {bytes}\n"));
+        self.rodata
+            .push_str(&format!("    .quad {}\n", value.len()));
+        self.rodata.push_str(&format!("{bytes}:\n"));
+        self.rodata.push_str("    .ascii \"");
+        for byte in value.bytes() {
+            match byte {
+                b'"' => self.rodata.push_str("\\\""),
+                0x20..=0x7e => self.rodata.push(byte as char),
+                _ => self.rodata.push_str(&format!("\\{byte:03o}")),
+            }
+        }
+        self.rodata.push_str("\"\n");
+        label
+    }
+}
+
+/// Lay out the fields of a literal in the order the literal writes them.
+fn built_layout(fields: &[Field], typed: &dyn Fn(&Field) -> Type) -> RecordLayout {
+    let mut slots = Vec::with_capacity(fields.len());
+    for (index, field) in fields.iter().enumerate() {
+        slots.push(FieldSlot {
+            name: field.name.clone(),
+            offset: index * WORD,
+            ty: typed(field),
+        });
+    }
+    RecordLayout {
+        size: fields.len() * WORD,
+        fields: slots,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flint_syntax::parse_source;
+
+    fn assembly(src: &str) -> Result<String, Vec<CodegenError>> {
+        let program = parse_source(src).expect("the source parses");
+        emit(&program)
+    }
+
+    #[test]
+    fn the_same_source_emits_the_same_bytes_twice() {
+        let src = "let x = 1 + 2 * 3;\nlet y = { a: x, b: true };\n";
+        let first = assembly(src).expect("it emits");
+        let second = assembly(src).expect("it emits again");
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn an_int_lands_in_rax() {
+        let text = assembly("let x = 7;\n").expect("it emits");
+        assert!(text.contains("movq $7, %rax"), "{text}");
+        assert!(text.contains("flint_main:"), "{text}");
+        assert!(text.contains("xorl %eax, %eax"), "{text}");
+    }
+
+    #[test]
+    fn an_int_program_reports_its_value_as_the_status() {
+        let text = assembly("42;\n").expect("it emits");
+        assert!(!text.contains("xorl %eax, %eax"), "{text}");
+    }
+
+    #[test]
+    fn a_string_becomes_a_static_pair() {
+        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nflint_rt_put_str(\"hi\");\n")
+            .expect("it emits");
+        assert!(text.contains(".quad"), "{text}");
+        assert!(text.contains("call flint_rt_put_str"), "{text}");
+    }
+
+    #[test]
+    fn seven_parameters_are_a_codegen_error() {
+        let src =
+            "fn f(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int { return 1; }\n";
+        let errors = assembly(src).expect_err("seven parameters do not fit");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_TOO_MANY_PARAMETERS");
+    }
+
+    #[test]
+    fn equality_on_two_records_is_a_codegen_error() {
+        let src = "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 3, y: 4 };\nlet c = a == b;\n";
+        let errors = assembly(src).expect_err("no aggregate equality");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_EQUALITY_ON_AGGREGATE");
+    }
+
+    #[test]
+    fn six_parameters_are_allowed() {
+        let src = "fn f(a: int, b: int, c: int, d: int, e: int, f: int): int { return a; }\nlet x = f(1, 2, 3, 4, 5, 6);\n";
+        let text = assembly(src).expect("six parameters fit");
+        assert!(text.contains("%r9"), "{text}");
+    }
+
+    #[test]
+    fn a_function_may_call_one_declared_later() {
+        let src = "fn a(): int { return b(); }\nfn b(): int { return 3; }\nlet x = a();\n";
+        assert!(assembly(src).is_ok());
+    }
+
+    #[test]
+    fn a_nested_function_reads_a_let_of_the_function_that_holds_it() {
+        let src = "fn outer(): int { let x = 5; fn inner(): int { return x; } return inner(); }\nlet y = outer();\n";
+        assert!(assembly(src).is_ok(), "{:?}", assembly(src).err());
+    }
+
+    #[test]
+    fn an_empty_body_names_a_bridge_or_errors() {
+        let ok = "fn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(1);\n";
+        assert!(assembly(ok).is_ok());
+        let bad = "fn nothing(v: int): unit {}\nnothing(1);\n";
+        let errors = assembly(bad).expect_err("no such bridge");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_BRIDGE");
+    }
+
+    #[test]
+    fn an_unknown_type_name_is_a_codegen_error() {
+        let src = "let x: Nope = 1;\n";
+        let errors = assembly(src).expect_err("no such type");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_TYPE_NAME");
+    }
+
+    #[test]
+    fn a_field_type_that_names_no_alias_is_a_codegen_error() {
+        let src = "type Bad = { v: Nope };\nlet x: Bad = { v: 1 };\n";
+        let errors = assembly(src).expect_err("no such alias");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_RECORD_ALIAS_UNRESOLVED");
+    }
+
+    #[test]
+    fn a_parameter_sits_below_the_scratch_words_of_its_function() {
+        // `label` holds one parameter, and its body parks one word while it
+        // evaluates a call. The parameter therefore sits at -16, below the one
+        // scratch word at -8.
+        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\n")
+            .expect("it emits");
+        let body = text
+            .split("label:")
+            .nth(1)
+            .expect("the function is emitted")
+            .to_string();
+        assert!(body.contains("movq %rdi, -16(%rbp)"), "{body}");
+        assert!(body.contains("movq -16(%rbp), %rax"), "{body}");
+    }
+
+    #[test]
+    fn a_value_from_an_outer_frame_reads_that_frames_offset() {
+        // The scratch words of `flint_main` and the scratch words of `get`
+        // differ, so a parameter of one is not read with the offsets of the
+        // other. The value `base` lives in `flint_main`, whose frame holds two
+        // words for the call below.
+        let src = "let base = 1;\nfn get(): int { return base; }\nfn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(get(1));\n";
+        let text = assembly(src).expect("it emits");
+        let get = text
+            .split("get:")
+            .nth(1)
+            .expect("the function is emitted")
+            .to_string();
+        assert!(get.contains("movq (%rbp), %r11"), "{get}");
+        assert!(get.contains("movq -24(%r11), %rax"), "{get}");
+    }
+
+    #[test]
+    fn an_alias_declared_later_resolves() {
+        let src =
+            "fn f(p: Point): int { return p.x; }\ntype Point = { x: int };\nlet y = f({ x: 2 });\n";
+        assert!(assembly(src).is_ok());
+    }
+}

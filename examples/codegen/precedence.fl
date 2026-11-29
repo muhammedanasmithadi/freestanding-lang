@@ -1,0 +1,17 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
+fn flint_rt_put_str(s: string): unit {}
+
+fn nl(): unit { flint_rt_put_byte(10); }
+fn label(s: string): unit { flint_rt_put_str(s); flint_rt_put_str("="); }
+fn yes(b: bool): unit { flint_rt_put_bool(b); nl(); }
+fn show(s: string, v: int): unit { label(s); flint_rt_put_i64(v); nl(); }
+fn words(s: string): unit { flint_rt_put_str(s); nl(); }
+
+show("1+2*3", 1 + 2 * 3);
+show("(1+2)*3", (1 + 2) * 3);
+show("2*3+4*5", 2 * 3 + 4 * 5);
+show("10-2-3", 10 - 2 - 3);
+show("20/3/2", 20 / 3 / 2);
+show("2+3*4-6/2+8%3", 2 + 3 * 4 - 6 / 2 + 8 % 3);

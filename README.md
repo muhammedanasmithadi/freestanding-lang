@@ -1,0 +1,174 @@
+# freestanding-lang
+
+A language with TypeScript-like syntax, none of the JavaScript or TypeScript
+quirks, compiled ahead of time to freestanding machine code. No OS. No libc. No
+JavaScript engine anywhere in the pipeline.
+
+Status: slice 1 complete. Lexer, parser, AST, and printer work. No type
+checker yet and no code generator yet.
+
+The language is called Flint. Files use the `.fl` extension.
+
+## The design in one paragraph
+
+A statically typed, immutable-by-default, total language with algebraic data types and
+explicit effects. Every binding has a concrete type. No escape hatches exist, so the
+type checker cannot lie. Values cannot be `null`. Errors are values. Conditions are
+booleans, never truthy values. The compiler emits a freestanding ELF for x86-64 with a
+custom linker script, a bump allocator, and a serial console. A small KVM launcher
+boots that ELF on this machine and captures its output.
+
+## The quirk list, and what removes each one
+
+| Quirk | Removed by | Enforced in |
+|---|---|---|
+| `any`, `as`, `!` | No escape hatches exist in the language | Checker |
+| Implicit `any` | Every binding has a declared or inferred concrete type | Checker |
+| Bivariant method parameters | Function types are strictly contravariant | Checker |
+| Mutable covariance, `string[]` to `(string \| number)[]` | Arrays are readonly by default, covariant only when immutable | Checker |
+| Excess property holes | Exact record types, no width subtyping | Checker |
+| `obj[k]` claims `T` when the key may be absent | No index signatures. Use `Map<K, V>` or tagged records | Checker and stdlib |
+| `Object.keys` returns `string[]` | Typed key sets | Stdlib |
+| `null` and `undefined` | `Option<T>` with no null inhabitant | Checker and stdlib |
+| `NaN`, `-0`, implicit coercion, truthiness | Checked integer overflow, explicit floats, booleans only in conditions | Checker |
+| Prototype chain, `this`, getters and setters | No inheritance, no `this`, pure records | Checker |
+| Sparse arrays, `for..in`, `delete`, `eval` | Not in the language | Parser |
+| Exceptions | `Result` and `Effect`, errors are values | Checker |
+| Ambient globals | Explicit imports, explicit effect context | Checker |
+| `skipLibCheck` leakage | We write the stdlib, and it has no ambient declarations | Build |
+
+## Value semantics and the memory model follow from each other
+
+If every value is immutable and there is no mutable reference to create a cycle, then
+reference counting is unnecessary and a garbage collector is unnecessary. Allocation
+becomes a bump pointer inside an arena, and freeing becomes dropping the arena. That
+single decision removes the whole class of use-after-free and leak bugs.
+
+See `docs/memory-models.md` for the measured behavior of each model.
+
+## Build stages, each with a check that can fail
+
+1. **Lexer and parser for a tiny core.** Integers, booleans, arithmetic, variables,
+   functions, records. Check: 20 expressions produce expected values.
+2. **Type checker with no escape hatches.** Records, tagged unions, `Option`, `Result`,
+   exhaustiveness ending in `never`, integer overflow errors. Check: a negative test
+   file fails with a named error code for every banned construct.
+3. **Freestanding runtime.** Bump allocator, arenas, serial port output at `0x3f8`,
+   raw Linux syscalls for the userspace test mode. Check: the binary links with
+   `-nostdlib` and no undefined symbols.
+4. **Native code generation.** Start by emitting C and compiling with
+   `clang --target=x86_64-unknown-none -ffreestanding -nostdlib`. Check: the same 20
+   expressions produce the same values as the parser stage.
+5. **Bare metal boot.** Custom linker script, `_start` entry, KVM launcher on
+   `/dev/kvm`. Check: the image boots, prints to serial, and the launcher captures the
+   output.
+6. **Real program.** Port one module from an existing TypeScript project. Check: the
+   outputs match the original on the same inputs.
+
+## Decisions, all settled
+
+| Decision | Choice | Reasoning |
+|---|---|---|
+| Compiler structure | chibicc structure, rewritten | Its x86-64 code generator is the part worth reusing. Its C grammar is not. |
+| Host language | Rust | Already installed. Memory safety while the compiler itself is written. |
+| Memory model | Arena allocation, immutable values | No cycles are possible, so no collector and no reference counting are needed at all. |
+| Syntax | TypeScript-like | Familiar tokens, sound semantics, and the shape names its meaning. |
+| Bare-metal test rig | KVM loader reading the guest serial port | `/dev/kvm` is available, so QEMU is not needed. |
+
+## Progress
+
+Slices 1 to 4 are done: the syntax layer, the type checker, the freestanding
+runtime, and the x86-64 code generator.
+
+```
+flint-lexer     ~390 lines   tokens with position and named errors
+flint-syntax    ~1050 lines  AST, parser, and canonical printer
+flint-check     ~1200 lines  type universe, diagnostic codes, checker, tests
+flint-rt        ~1080 lines  arena, serial console, guest entry point, C ABI bridge
+flint-codegen   ~1820 lines  x86-64 emitter, record layouts, codegen errors
+flintc          ~130 lines   driver, plus CLI integration tests
+```
+
+115 tests pass, `cargo clippy` is clean across all targets, and
+`cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
+
+A Flint program runs as a native binary:
+
+```
+cargo run --quiet --bin flintc -- examples/codegen/if_chain.fl --run
+```
+
+28 example pairs under `examples/codegen` each pair a program with its exact
+expected stdout bytes. `scripts/codegen-check.sh` builds and runs every pair
+and compares them byte for byte and status for status.
+
+A program that runs out of numbers, or stack, exits 134 with a message rather
+than wrapping silently:
+
+```
+$ flintc examples/codegen/overflow_add.fl --run
+before=1
+flint: integer overflow
+$ echo $?
+134
+```
+
+Every prologue checks the stack against a floor the entry point sets, so a
+program that recurses too deep reports exhaustion instead of walking off the
+stack. The hosted build uses the guest capacity, so `--run` and the machine
+answer the same question.
+
+`scripts/freestanding-check.sh` reruns the runtime gate in one command:
+
+```
+PASS cargo build -p flint-rt --target x86_64-unknown-none
+PASS every referenced symbol is defined in the archive
+PASS _start is defined
+PASS flint_main is defined
+PASS ld links the archive into a freestanding ELF
+PASS the ELF has no dynamic interpreter
+PASS the ELF entry point is 0x400160
+```
+
+The checker has 21 named codes, each one a `E_SNAKE_CASE` string that tests and
+editors match on. `crates/flint-check/tests/negative.rs` holds one row per
+banned or wrong construct, and each row names the code the rule demands plus the
+position the rule points at. The positions come from the rule, not from what the
+checker happens to print.
+
+Two rules worth naming. There is no `Any` type and no error-recovery type in the
+type universe, so the checker cannot fall back to something that always matches.
+A failed check returns `Never`, which absorbs into every position without
+producing a cascade of follow-on errors.
+
+```
+cargo run --bin flintc -- examples/hello.fl
+```
+
+The parser accepts `let`, `type` aliases, `fn` declarations, records, `if` and
+`else if`, calls, field access, arithmetic, comparisons, and equality. Function
+types may leave out parameter names, so `(int, bool) => string` spells a
+function type. There is no assignment expression, because Flint values are
+immutable. Every failure carries a line and a column. A bug that a test caught
+during slice 1: `==` was not in the operator table, only `=` was, so `n == 0`
+silently stopped parsing at `n`.
+
+Slice 5 is the KVM loader, which boots one of those images on this machine and
+reads the guest serial port. Its gate is the boot itself: a Flint program runs
+with no operating system anywhere in the picture, and its output arrives over
+the port the runtime writes to.
+
+## How to run it
+
+```
+cargo test --workspace
+cargo clippy --workspace --all-targets
+scripts/freestanding-check.sh
+scripts/codegen-check.sh
+cargo run --bin flintc -- examples/hello.fl
+cargo run --bin flintc -- examples/codegen/if_chain.fl --run
+```
+
+## Sources
+
+`docs/research.md` lists every source, what was fetched, and when.

@@ -1,0 +1,8 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+
+fn down(n: int): int { if n == 0 { return 0; } else { return down(n - 1); } }
+
+fn main(): unit { let r = down(100000); nl(); }
+
+main();

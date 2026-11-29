@@ -1,0 +1,768 @@
+//! The type checker.
+//!
+//! Two passes run over the tree. The first collects every function signature
+//! and type alias, so a function may call one declared later. The second walks
+//! the statements and reports what does not check.
+//!
+//! The checker keeps no error type and no `any`. A subexpression that fails to
+//! check gets [`Type::Never`] instead, and `Never` is assignable to everything,
+//! so one mistake reports one diagnostic rather than a cascade.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use flint_lexer::Pos;
+use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp};
+
+use crate::errors::{Code, Diagnostic};
+use crate::types::{record, RecordField, Type};
+
+/// Check a whole program and return every diagnostic it finds. The list is
+/// ordered by the position of the failure.
+pub fn check_program(program: &Program) -> Vec<Diagnostic> {
+    let mut checker = Checker {
+        aliases: HashMap::new(),
+        scopes: vec![HashMap::new()],
+        diags: Vec::new(),
+    };
+    checker.collect_signatures(&program.stmts);
+    for stmt in &program.stmts {
+        checker.check_stmt(stmt, Ctx::new());
+    }
+    // Pass one reports a duplicate declaration before pass two reaches the
+    // statements, so the list is sorted into file order before anyone sees it.
+    checker
+        .diags
+        .sort_by_key(|diag| (diag.pos.line, diag.pos.col));
+    checker.diags
+}
+
+/// What a subexpression is checked against.
+///
+/// `expected` is the type the position demands, when a position demands one.
+/// `ret` is the return type of the function we are inside, so a `return` in a
+/// nested block is still checked against it.
+#[derive(Clone, Copy)]
+struct Ctx<'a> {
+    expected: Option<&'a Type>,
+    ret: Option<&'a Type>,
+}
+
+impl<'a> Ctx<'a> {
+    /// A statement outside any function.
+    fn new() -> Self {
+        Self {
+            expected: None,
+            ret: None,
+        }
+    }
+
+    /// Inside the body of a function with this return type.
+    fn returning(ret: &'a Type) -> Self {
+        Self {
+            expected: None,
+            ret: Some(ret),
+        }
+    }
+
+    /// The same context with no expected type.
+    fn untyped(self) -> Self {
+        Self {
+            expected: None,
+            ..self
+        }
+    }
+
+    /// The same context with a new expected type.
+    fn expecting(self, ty: &'a Type) -> Self {
+        Self {
+            expected: Some(ty),
+            ..self
+        }
+    }
+}
+
+struct Checker {
+    aliases: HashMap<String, Type>,
+    scopes: Vec<HashMap<String, Type>>,
+    diags: Vec<Diagnostic>,
+}
+
+impl Checker {
+    /// Pass one. Function signatures and type aliases are collected here, in
+    /// source order, without reporting anything. The statements that name a
+    /// type report its problems in pass two, where each statement is visited
+    /// once.
+    fn collect_signatures(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::TypeAlias { name, ty, .. } => {
+                    let resolved = self.resolve_type(ty, false);
+                    self.aliases.insert(name.clone(), resolved);
+                }
+                Stmt::FnDecl {
+                    name,
+                    params,
+                    ret,
+                    pos,
+                    ..
+                } => {
+                    let (param_types, ret_ty) = self.signature(params, ret.as_ref(), false);
+                    self.declare(name, Type::function(param_types, ret_ty), *pos, "declared");
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt, ctx: Ctx<'_>) {
+        match stmt {
+            Stmt::Let {
+                name,
+                ty,
+                init,
+                pos,
+                ..
+            } => self.check_let(name, ty.as_ref(), init, *pos, ctx),
+            Stmt::TypeAlias { name, ty, .. } => {
+                // Pass one already recorded this alias quietly. Recording it
+                // again here reports the diagnostics of its type expression.
+                let resolved = self.resolve_type(ty, true);
+                self.aliases.insert(name.clone(), resolved);
+            }
+            Stmt::FnDecl {
+                name,
+                params,
+                ret,
+                body,
+                ..
+            } => self.check_fn(name, params, ret.as_ref(), body),
+            Stmt::Return { value, pos } => self.check_return(value, *pos, ctx),
+            Stmt::Expr(expr) => {
+                self.check_expr(expr, ctx.untyped());
+            }
+        }
+    }
+
+    /// Check a block. A block is a new scope, and so is every branch of an
+    /// `if`, because a branch is a block.
+    fn check_block(&mut self, stmts: &[Stmt], ctx: Ctx<'_>) -> Type {
+        self.scopes.push(HashMap::new());
+        self.hoist_functions(stmts);
+        let mut ty = Type::Unit;
+        for (index, stmt) in stmts.iter().enumerate() {
+            let is_last = index + 1 == stmts.len();
+            match stmt {
+                Stmt::Expr(expr) => {
+                    let inner = if is_last { ctx } else { ctx.untyped() };
+                    ty = self.check_expr(expr, inner);
+                }
+                Stmt::Return { value, pos } => {
+                    self.check_return(value, *pos, ctx);
+                    if is_last {
+                        ty = Type::Never;
+                    }
+                }
+                _ => {
+                    self.check_stmt(stmt, ctx.untyped());
+                    if is_last {
+                        ty = Type::Unit;
+                    }
+                }
+            }
+        }
+        self.scopes.pop();
+        ty
+    }
+
+    /// A function declared inside a block is visible to the statements that
+    /// follow it in that block, so its signature is bound before any statement
+    /// is checked.
+    fn hoist_functions(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            if let Stmt::FnDecl {
+                name,
+                params,
+                ret,
+                pos,
+                ..
+            } = stmt
+            {
+                let (param_types, ret_ty) = self.signature(params, ret.as_ref(), false);
+                self.declare(name, Type::function(param_types, ret_ty), *pos, "declared");
+            }
+        }
+    }
+
+    fn check_let(
+        &mut self,
+        name: &str,
+        ty: Option<&TypeExpr>,
+        init: &Expr,
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) {
+        let declared = ty.and_then(|ty| self.resolve_type_checked(ty, true));
+        let got = match &declared {
+            Some(want) => self.check_expr(init, ctx.expecting(want)),
+            None => self.check_expr(init, ctx.untyped()),
+        };
+        if let Some(want) = &declared {
+            self.require(
+                Code::AnnotationMismatch,
+                &got,
+                want,
+                pos,
+                format_args!("`let {name}` declares {want} but the initializer is {got}"),
+            );
+        }
+        self.declare(name, got, pos, "bound");
+    }
+
+    fn check_fn(&mut self, name: &str, params: &[Param], ret: Option<&TypeExpr>, body: &Expr) {
+        let (param_types, ret_ty) = self.signature(params, ret, true);
+        self.scopes.push(HashMap::new());
+        for (param, param_ty) in params.iter().zip(param_types.iter()) {
+            if let Some(param_name) = &param.name {
+                self.declare(param_name, param_ty.clone(), param.pos, "declared");
+            }
+        }
+        let body_ty = self.check_expr(body, Ctx::returning(&ret_ty));
+        self.scopes.pop();
+        let body_pos = expr_pos(body);
+        self.require(
+            Code::ReturnTypeMismatch,
+            &body_ty,
+            &ret_ty,
+            body_pos,
+            format_args!("the body of `{name}` must be {ret_ty}, found {body_ty}"),
+        );
+    }
+
+    fn check_return(&mut self, value: &Expr, pos: Pos, ctx: Ctx<'_>) {
+        let got = match ctx.ret {
+            Some(want) => self.check_expr(value, ctx.expecting(want)),
+            None => self.check_expr(value, ctx.untyped()),
+        };
+        let Some(want) = ctx.ret else {
+            return;
+        };
+        self.require(
+            Code::ReturnTypeMismatch,
+            &got,
+            want,
+            pos,
+            format_args!("the return value must be {want}, found {got}"),
+        );
+    }
+
+    fn check_expr(&mut self, expr: &Expr, ctx: Ctx<'_>) -> Type {
+        match expr {
+            Expr::Int { .. } => Type::Int,
+            Expr::Bool { .. } => Type::Bool,
+            Expr::Str { .. } => Type::Str,
+            Expr::Var { name, pos } => match self.lookup(name) {
+                Some(ty) => ty.clone(),
+                None => {
+                    self.diag(Code::UnknownName, format!("`{name}` is not declared"), *pos);
+                    Type::Never
+                }
+            },
+            Expr::Unary { op, operand, pos } => self.check_unary(*op, operand, *pos, ctx),
+            Expr::Binary { op, lhs, rhs, pos } => self.check_binary(*op, lhs, rhs, *pos, ctx),
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                pos,
+            } => self.check_if(cond, then_branch, else_branch.as_deref(), *pos, ctx),
+            Expr::Block { stmts, .. } => self.check_block(stmts, ctx),
+            Expr::Call { callee, args, pos } => self.check_call(callee, args, *pos, ctx),
+            Expr::FieldAccess { object, name, pos } => {
+                self.check_field_access(object, name, *pos, ctx)
+            }
+            Expr::Record { fields, pos } => self.check_record(fields, *pos, ctx),
+        }
+    }
+
+    fn check_unary(&mut self, op: UnOp, operand: &Expr, pos: Pos, ctx: Ctx<'_>) -> Type {
+        let operand_ty = self.check_expr(operand, ctx.untyped());
+        // The article is spelled out per operator, because only two unary
+        // operators exist and each has exactly one operand type.
+        let (want, code, article) = match op {
+            UnOp::Neg => (Type::Int, Code::ArithmeticOperandNotInt, "an"),
+            UnOp::Not => (Type::Bool, Code::NotOperandNotBool, "a"),
+        };
+        if !Type::assignable(&operand_ty, &want) {
+            self.diag(
+                code,
+                format!(
+                    "`{}` requires {article} {want} operand, found {operand_ty}",
+                    op.symbol()
+                ),
+                pos,
+            );
+            return Type::Never;
+        }
+        want
+    }
+
+    fn check_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, pos: Pos, ctx: Ctx<'_>) -> Type {
+        let lhs_ty = self.check_expr(lhs, ctx.untyped());
+        let rhs_ty = self.check_expr(rhs, ctx.untyped());
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                if !Type::assignable(&lhs_ty, &Type::Int) || !Type::assignable(&rhs_ty, &Type::Int)
+                {
+                    self.diag(
+                        Code::ArithmeticOperandNotInt,
+                        format!(
+                            "`{}` requires int operands, found {lhs_ty} and {rhs_ty}",
+                            op.symbol()
+                        ),
+                        pos,
+                    );
+                    return Type::Never;
+                }
+                Type::Int
+            }
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+                if !Type::assignable(&lhs_ty, &Type::Int) || !Type::assignable(&rhs_ty, &Type::Int)
+                {
+                    self.diag(
+                        Code::ComparisonOperandNotInt,
+                        format!(
+                            "`{}` requires int operands, found {lhs_ty} and {rhs_ty}",
+                            op.symbol()
+                        ),
+                        pos,
+                    );
+                    return Type::Never;
+                }
+                Type::Bool
+            }
+            BinOp::Eq | BinOp::NotEq => {
+                if lhs_ty != Type::Never && rhs_ty != Type::Never && lhs_ty != rhs_ty {
+                    self.diag(
+                        Code::EqualityOperandMismatch,
+                        format!(
+                            "`{}` requires the same type on both sides, found {lhs_ty} and {rhs_ty}",
+                            op.symbol()
+                        ),
+                        pos,
+                    );
+                    return Type::Never;
+                }
+                Type::Bool
+            }
+        }
+    }
+
+    fn check_if(
+        &mut self,
+        cond: &Expr,
+        then_branch: &Expr,
+        else_branch: Option<&Expr>,
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) -> Type {
+        let cond_ty = self.check_expr(cond, ctx.untyped());
+        if !Type::assignable(&cond_ty, &Type::Bool) {
+            self.diag(
+                Code::ConditionNotBool,
+                format!("the condition of an `if` must be bool, found {cond_ty}"),
+                expr_pos(cond),
+            );
+        }
+        let then_ty = self.check_expr(then_branch, ctx);
+        // An `if` with no `else` produces no value.
+        let Some(else_branch) = else_branch else {
+            return Type::Unit;
+        };
+        let else_ty = self.check_expr(else_branch, ctx);
+        // A branch that ends in `return` never reaches the join, so the other
+        // branch decides the type of the whole expression.
+        if then_ty == Type::Never {
+            return else_ty;
+        }
+        if else_ty == Type::Never {
+            return then_ty;
+        }
+        if then_ty == else_ty {
+            return then_ty;
+        }
+        self.diag(
+            Code::BranchTypeMismatch,
+            format!("`if` branches have different types, {then_ty} and {else_ty}"),
+            pos,
+        );
+        Type::Never
+    }
+
+    fn check_call(&mut self, callee: &Expr, args: &[Expr], pos: Pos, ctx: Ctx<'_>) -> Type {
+        let callee_ty = self.check_expr(callee, ctx.untyped());
+        let (params, ret) = match callee_ty {
+            Type::Fn(params, ret) => (params, ret),
+            Type::Never => {
+                for arg in args {
+                    self.check_expr(arg, ctx.untyped());
+                }
+                return Type::Never;
+            }
+            other => {
+                self.diag(
+                    Code::CallNotFunction,
+                    format!("the callee must be a function, found {other}"),
+                    pos,
+                );
+                for arg in args {
+                    self.check_expr(arg, ctx.untyped());
+                }
+                return Type::Never;
+            }
+        };
+        if params.len() != args.len() {
+            self.diag(
+                Code::ArgumentCountMismatch,
+                format!(
+                    "the call takes {} arguments, found {}",
+                    params.len(),
+                    args.len()
+                ),
+                pos,
+            );
+            for arg in args {
+                self.check_expr(arg, ctx.untyped());
+            }
+            return Type::Never;
+        }
+        let mut failed = false;
+        for (index, (arg, param_ty)) in args.iter().zip(params.iter()).enumerate() {
+            let got = self.check_expr(arg, ctx.expecting(param_ty));
+            let pos = expr_pos(arg);
+            let matched = self.require(
+                Code::ArgumentTypeMismatch,
+                &got,
+                param_ty,
+                pos,
+                format_args!("argument {} must be {param_ty}, found {got}", index + 1),
+            );
+            if !matched {
+                failed = true;
+            }
+        }
+        if failed {
+            return Type::Never;
+        }
+        *ret
+    }
+
+    fn check_field_access(&mut self, object: &Expr, name: &str, pos: Pos, ctx: Ctx<'_>) -> Type {
+        let object_ty = self.check_expr(object, ctx.untyped());
+        match object_ty.fields() {
+            Some(fields) => match fields.iter().find(|field| field.name == name) {
+                Some(field) => field.ty.clone(),
+                None => {
+                    self.diag(
+                        Code::UnknownField,
+                        format!("`{name}` is not a field of {object_ty}"),
+                        pos,
+                    );
+                    Type::Never
+                }
+            },
+            None if object_ty == Type::Never => Type::Never,
+            None => {
+                self.diag(
+                    Code::FieldAccessNotRecord,
+                    format!("field access requires a record, found {object_ty}"),
+                    pos,
+                );
+                Type::Never
+            }
+        }
+    }
+
+    fn check_record(&mut self, fields: &[Field], pos: Pos, ctx: Ctx<'_>) -> Type {
+        let wanted = ctx
+            .expected
+            .and_then(|ty| ty.fields().map(|fields| fields.to_vec()));
+        let mut inferred: Vec<RecordField> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        let mut failed = false;
+        for field in fields {
+            if names.contains(&field.name.as_str()) {
+                self.diag(
+                    Code::DuplicateRecordField,
+                    format!("field `{}` appears twice in one record literal", field.name),
+                    field.pos,
+                );
+                failed = true;
+                continue;
+            }
+            names.push(&field.name);
+            let want = wanted.as_ref().and_then(|wanted| {
+                wanted
+                    .iter()
+                    .find(|f| f.name == field.name)
+                    .map(|f| f.ty.clone())
+            });
+            let got = match &want {
+                Some(want) => self.check_expr(&field.value, ctx.expecting(want)),
+                None => self.check_expr(&field.value, ctx.untyped()),
+            };
+            match want {
+                Some(want) => {
+                    if !Type::assignable(&got, &want) {
+                        self.diag(
+                            Code::RecordFieldMismatch,
+                            format!("field `{}` must be {want}, found {got}", field.name),
+                            field.pos,
+                        );
+                        failed = true;
+                    } else {
+                        inferred.push(RecordField {
+                            name: field.name.clone(),
+                            ty: got,
+                        });
+                    }
+                }
+                None => {
+                    if wanted.is_some() {
+                        self.diag(
+                            Code::RecordExtraField,
+                            format!("`{}` is not a field of the expected record", field.name),
+                            field.pos,
+                        );
+                        failed = true;
+                    } else {
+                        inferred.push(RecordField {
+                            name: field.name.clone(),
+                            ty: got,
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(wanted) = &wanted {
+            for want in wanted {
+                if !names.contains(&want.name.as_str()) {
+                    self.diag(
+                        Code::RecordMissingField,
+                        format!("the record is missing field `{}`", want.name),
+                        pos,
+                    );
+                    failed = true;
+                }
+            }
+        }
+        if failed {
+            return Type::Never;
+        }
+        record(inferred)
+    }
+
+    /// Report that a value does not have the type its position demands. A
+    /// record against a record is reported field by field, so the message
+    /// names the field instead of the whole type. Returns true when the value
+    /// matched.
+    fn require(
+        &mut self,
+        code: Code,
+        got: &Type,
+        want: &Type,
+        pos: Pos,
+        msg: fmt::Arguments<'_>,
+    ) -> bool {
+        if Type::assignable(got, want) {
+            return true;
+        }
+        if self.mismatch_record_fields(got, want, pos) {
+            return false;
+        }
+        self.diag(code, msg.to_string(), pos);
+        false
+    }
+
+    /// Report the field-level reason a record cannot stand in for another. Used
+    /// where a record value arrives without a literal to point at.
+    fn mismatch_record_fields(&mut self, got: &Type, want: &Type, pos: Pos) -> bool {
+        let (Some(got_fields), Some(want_fields)) = (got.fields(), want.fields()) else {
+            return false;
+        };
+        let mut reported = false;
+        for want in want_fields {
+            match got_fields.iter().find(|field| field.name == want.name) {
+                Some(field) => {
+                    if !Type::assignable(&field.ty, &want.ty) {
+                        self.diag(
+                            Code::RecordFieldMismatch,
+                            format!(
+                                "field `{}` must be {}, found {}",
+                                want.name, want.ty, field.ty
+                            ),
+                            pos,
+                        );
+                        reported = true;
+                    }
+                }
+                None => {
+                    self.diag(
+                        Code::RecordMissingField,
+                        format!("the record is missing field `{}`", want.name),
+                        pos,
+                    );
+                    reported = true;
+                }
+            }
+        }
+        for field in got_fields {
+            if !want_fields.iter().any(|want| want.name == field.name) {
+                self.diag(
+                    Code::RecordExtraField,
+                    format!("the record has no field `{}`", field.name),
+                    pos,
+                );
+                reported = true;
+            }
+        }
+        reported
+    }
+
+    /// The parameter types and the return type of a declaration.
+    fn signature(
+        &mut self,
+        params: &[Param],
+        ret: Option<&TypeExpr>,
+        report: bool,
+    ) -> (Vec<Type>, Type) {
+        let param_types = params
+            .iter()
+            .map(|param| self.resolve_type(&param.ty, report))
+            .collect();
+        let ret_ty = match ret {
+            Some(ret) => self.resolve_type(ret, report),
+            None => Type::Unit,
+        };
+        (param_types, ret_ty)
+    }
+
+    fn resolve_type(&mut self, ty: &TypeExpr, report: bool) -> Type {
+        match self.resolve_type_checked(ty, report) {
+            Some(ty) => ty,
+            None => Type::Never,
+        }
+    }
+
+    /// Resolve a type expression. `None` means the annotation is not a type at
+    /// all, so the caller must not compare a value against it.
+    fn resolve_type_checked(&mut self, ty: &TypeExpr, report: bool) -> Option<Type> {
+        match ty {
+            TypeExpr::Name { name, pos } => {
+                if let Some(builtin) = builtin(name) {
+                    return Some(builtin);
+                }
+                if let Some(found) = self.aliases.get(name) {
+                    return Some(found.clone());
+                }
+                if report {
+                    self.diag(
+                        Code::UnknownTypeName,
+                        format!("`{name}` is not a type name"),
+                        *pos,
+                    );
+                }
+                None
+            }
+            TypeExpr::Record { fields, .. } => {
+                let mut resolved: Vec<RecordField> = Vec::new();
+                for field in fields {
+                    let field_ty = self.resolve_type_checked(&field.ty, report)?;
+                    if resolved.iter().any(|seen| seen.name == field.name) {
+                        if report {
+                            self.diag(
+                                Code::DuplicateRecordField,
+                                format!("field `{}` appears twice in one type", field.name),
+                                field.pos,
+                            );
+                        }
+                        continue;
+                    }
+                    resolved.push(RecordField {
+                        name: field.name.clone(),
+                        ty: field_ty,
+                    });
+                }
+                Some(record(resolved))
+            }
+            TypeExpr::Fn { params, ret, .. } => {
+                let mut param_types = Vec::new();
+                for param in params {
+                    param_types.push(self.resolve_type_checked(&param.ty, report)?);
+                }
+                let ret_ty = match ret {
+                    Some(ret) => self.resolve_type_checked(ret, report)?,
+                    None => Type::Unit,
+                };
+                Some(Type::function(param_types, ret_ty))
+            }
+        }
+    }
+
+    /// Bind a name in the innermost scope, or report that it is taken.
+    fn declare(&mut self, name: &str, ty: Type, pos: Pos, claim: &str) {
+        let taken = match self.scopes.last_mut() {
+            Some(scope) => scope.insert(name.to_string(), ty).is_some(),
+            None => false,
+        };
+        if taken {
+            self.diag(
+                Code::DuplicateLet,
+                format!("`{name}` is already {claim} in this scope"),
+                pos,
+            );
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Type> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn diag(&mut self, code: Code, msg: impl Into<String>, pos: Pos) {
+        self.diags.push(Diagnostic {
+            code,
+            msg: msg.into(),
+            pos,
+        });
+    }
+}
+
+/// The type names the language spells in source.
+fn builtin(name: &str) -> Option<Type> {
+    Some(match name {
+        "int" => Type::Int,
+        "bool" => Type::Bool,
+        // Flint spells the string type `string`, and so does its type checker.
+        "string" => Type::Str,
+        "unit" => Type::Unit,
+        "never" => Type::Never,
+        _ => return None,
+    })
+}
+
+/// The position of an expression, for a diagnostic about the whole expression.
+fn expr_pos(expr: &Expr) -> Pos {
+    match expr {
+        Expr::Int { pos, .. }
+        | Expr::Bool { pos, .. }
+        | Expr::Str { pos, .. }
+        | Expr::Var { pos, .. }
+        | Expr::Unary { pos, .. }
+        | Expr::Binary { pos, .. }
+        | Expr::Call { pos, .. }
+        | Expr::FieldAccess { pos, .. }
+        | Expr::Record { pos, .. }
+        | Expr::If { pos, .. }
+        | Expr::Block { pos, .. } => *pos,
+    }
+}

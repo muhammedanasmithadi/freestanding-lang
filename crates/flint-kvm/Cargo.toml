@@ -1,0 +1,16 @@
+[package]
+name = "flint-kvm"
+description = "Bare metal KVM loader for the Flint language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "flint_kvm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flint-kvm"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,0 +1,151 @@
+//! Type checker diagnostics.
+//!
+//! Each diagnostic carries a stable code, one sentence, and the position of the
+//! tree node that failed. The code is what tests and editors match on, so its
+//! name never changes once it ships.
+
+use std::fmt;
+
+use flint_lexer::Pos;
+
+/// The reason a program failed to check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    /// A name that no `let`, parameter, or function declaration introduced.
+    UnknownName,
+    /// A second `let` for a name that is already bound in the same scope.
+    DuplicateLet,
+    /// A type annotation naming a type that does not exist.
+    UnknownTypeName,
+    /// A condition that is not a bool.
+    ConditionNotBool,
+    /// The operand of `!` is not a bool.
+    NotOperandNotBool,
+    /// An operand of `+ - * / %` or unary `-` is not an int.
+    ArithmeticOperandNotInt,
+    /// An operand of `< <= > >=` is not an int.
+    ComparisonOperandNotInt,
+    /// The two sides of `==` or `!=` do not have the same type.
+    EqualityOperandMismatch,
+    /// A field value does not have the type the record type declares.
+    RecordFieldMismatch,
+    /// A field the record type does not declare.
+    RecordExtraField,
+    /// A field the record type declares and the literal leaves out.
+    RecordMissingField,
+    /// The same field name twice in one record literal or record type.
+    DuplicateRecordField,
+    /// Field access on a value that is not a record.
+    FieldAccessNotRecord,
+    /// A field the record type does not declare.
+    UnknownField,
+    /// A call whose callee is not a function.
+    CallNotFunction,
+    /// A call with the wrong number of arguments.
+    ArgumentCountMismatch,
+    /// An argument whose type is not the parameter type.
+    ArgumentTypeMismatch,
+    /// A returned value, or a body, whose type is not the annotated type.
+    ReturnTypeMismatch,
+    /// A `let` whose initializer type is not the annotated type.
+    AnnotationMismatch,
+    /// The two branches of an `if` have different types.
+    BranchTypeMismatch,
+}
+
+impl Code {
+    /// The stable machine-readable name of this code.
+    pub fn name(self) -> &'static str {
+        match self {
+            Code::UnknownName => "E_UNKNOWN_NAME",
+            Code::DuplicateLet => "E_DUPLICATE_LET",
+            Code::UnknownTypeName => "E_UNKNOWN_TYPE_NAME",
+            Code::ConditionNotBool => "E_CONDITION_NOT_BOOL",
+            Code::NotOperandNotBool => "E_NOT_OPERAND_NOT_BOOL",
+            Code::ArithmeticOperandNotInt => "E_ARITHMETIC_OPERAND_NOT_INT",
+            Code::ComparisonOperandNotInt => "E_COMPARISON_OPERAND_NOT_INT",
+            Code::EqualityOperandMismatch => "E_EQUALITY_OPERAND_MISMATCH",
+            Code::RecordFieldMismatch => "E_RECORD_FIELD_MISMATCH",
+            Code::RecordExtraField => "E_RECORD_EXTRA_FIELD",
+            Code::RecordMissingField => "E_RECORD_MISSING_FIELD",
+            Code::DuplicateRecordField => "E_DUPLICATE_RECORD_FIELD",
+            Code::FieldAccessNotRecord => "E_FIELD_ACCESS_NOT_RECORD",
+            Code::UnknownField => "E_UNKNOWN_FIELD",
+            Code::CallNotFunction => "E_CALL_NOT_FUNCTION",
+            Code::ArgumentCountMismatch => "E_ARGUMENT_COUNT_MISMATCH",
+            Code::ArgumentTypeMismatch => "E_ARGUMENT_TYPE_MISMATCH",
+            Code::ReturnTypeMismatch => "E_RETURN_TYPE_MISMATCH",
+            Code::AnnotationMismatch => "E_ANNOTATION_MISMATCH",
+            Code::BranchTypeMismatch => "E_BRANCH_TYPE_MISMATCH",
+        }
+    }
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.name())
+    }
+}
+
+/// One failure to check, with the position that caused it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: Code,
+    pub msg: String,
+    pub pos: Pos,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.code, self.pos, self.msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_CODES: &[Code] = &[
+        Code::UnknownName,
+        Code::DuplicateLet,
+        Code::UnknownTypeName,
+        Code::ConditionNotBool,
+        Code::NotOperandNotBool,
+        Code::ArithmeticOperandNotInt,
+        Code::ComparisonOperandNotInt,
+        Code::EqualityOperandMismatch,
+        Code::RecordFieldMismatch,
+        Code::RecordExtraField,
+        Code::RecordMissingField,
+        Code::DuplicateRecordField,
+        Code::FieldAccessNotRecord,
+        Code::UnknownField,
+        Code::CallNotFunction,
+        Code::ArgumentCountMismatch,
+        Code::ArgumentTypeMismatch,
+        Code::ReturnTypeMismatch,
+        Code::AnnotationMismatch,
+        Code::BranchTypeMismatch,
+    ];
+
+    #[test]
+    fn every_code_name_is_stable_and_prefixed() {
+        for code in ALL_CODES {
+            assert!(
+                code.name().starts_with("E_"),
+                "{} has no prefix",
+                code.name()
+            );
+            assert_eq!(code.to_string(), code.name());
+        }
+    }
+
+    #[test]
+    fn every_code_name_is_distinct() {
+        let mut names: Vec<&str> = ALL_CODES.iter().map(|code| code.name()).collect();
+        names.sort_unstable();
+        let count = names.len();
+        names.dedup();
+        assert_eq!(names.len(), count, "two codes share a name");
+    }
+}

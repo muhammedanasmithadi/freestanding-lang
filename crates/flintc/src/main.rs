@@ -1,0 +1,402 @@
+//! The Flint compiler driver.
+//!
+//! Without a flag the driver parses a file and prints it back as canonical
+//! source. With `--check` it parses, type checks, and prints one line per
+//! diagnostic. With `--emit` it writes the assembly the code generator
+//! produces. With an output path it assembles and links that text into a
+//! freestanding image against the runtime archive, and `--run` executes it.
+//! Every later stage plugs in behind the same command line, so the driver
+//! stays stable while the pipeline grows.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use flint_check::{check_program, Diagnostic};
+use flint_codegen::{emit_program, CodegenError};
+use flint_syntax::{parse_source, print_program};
+
+const USAGE: &str = "usage: flintc [--check | --emit] <file.fl> [-o output] [--run]\n\
+     \n\
+     The driver parses the file and prints it back as canonical source.\n\
+     With --check it type checks the file and prints one line per diagnostic,\n\
+     then exits 1 when the file does not check.\n\
+     With --emit it writes the x86-64 assembly the generator produces, and with\n\
+     an output path it assembles and links that text against the runtime, then\n\
+     exits 1 when the generator refuses the tree.\n\
+     With --run it builds the image and executes it, streaming its stdout.\n\
+     \n\
+     Each diagnostic reads `E_CODE path:line,column: message`.";
+
+/// What the driver does with one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Parse and print the canonical source back.
+    Print,
+    /// Parse, check, and report every diagnostic.
+    Check,
+    /// Parse, check, and write the assembly.
+    Emit,
+    /// Parse, check, emit, assemble, and link an image.
+    Build,
+}
+
+/// The parsed command line.
+struct Options {
+    mode: Mode,
+    path: Option<PathBuf>,
+    output: Option<PathBuf>,
+    run: bool,
+}
+
+fn read_program(path: &Path) -> Result<flint_syntax::Program, String> {
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    parse_source(&source).map_err(|err| err.to_string())
+}
+
+fn print_source(path: &Path) -> Result<(), String> {
+    let program = read_program(path)?;
+    print!("{}", print_program(&program));
+    Ok(())
+}
+
+fn report(path: &Path, diagnostics: &[Diagnostic]) {
+    for diag in diagnostics {
+        println!(
+            "{} {}:{},{}: {}",
+            diag.code,
+            path.display(),
+            diag.pos.line,
+            diag.pos.col,
+            diag.msg
+        );
+    }
+}
+
+/// Report one codegen failure. The code goes to stderr, and nothing reaches
+/// stdout, because a program that does not lower produces no output.
+fn report_codegen(path: &Path, errors: &[CodegenError]) {
+    for err in errors {
+        eprintln!(
+            "{} {}:{},{}: {}",
+            err.code.name(),
+            path.display(),
+            err.pos.line,
+            err.pos.col,
+            err.message
+        );
+    }
+}
+
+fn usage_exit() -> ExitCode {
+    println!("{USAGE}");
+    ExitCode::from(2)
+}
+
+/// Read the command line. The first flag decides the mode, and every later
+/// flag stays where the earlier stages put it.
+fn parse_args(args: &[String]) -> Options {
+    let mut options = Options {
+        mode: Mode::Print,
+        path: None,
+        output: None,
+        run: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--help" | "-h" => {
+                options.mode = Mode::Print;
+                options.path = None;
+                return options;
+            }
+            "--check" => options.mode = Mode::Check,
+            "--emit" => options.mode = Mode::Emit,
+            "--run" => {
+                options.run = true;
+                options.mode = Mode::Build;
+            }
+            "-o" => {
+                index += 1;
+                if let Some(value) = args.get(index) {
+                    options.output = Some(PathBuf::from(value));
+                    if options.mode == Mode::Print {
+                        options.mode = Mode::Build;
+                    }
+                }
+            }
+            _ => {
+                if options.path.is_none() {
+                    options.path = Some(PathBuf::from(arg));
+                }
+            }
+        }
+        index += 1;
+    }
+    if options.mode == Mode::Check || options.mode == Mode::Emit {
+        return options;
+    }
+    match (&options.output, options.run) {
+        (None, false) => options,
+        _ => {
+            options.mode = Mode::Build;
+            options
+        }
+    }
+}
+
+/// The workspace root, found by walking up from the working directory.
+fn workspace_root() -> Option<PathBuf> {
+    if let Ok(root) = std::env::var("FLINT_ROOT") {
+        return Some(PathBuf::from(root));
+    }
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        if dir
+            .join("crates")
+            .join("flint-rt")
+            .join("Cargo.toml")
+            .exists()
+        {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+/// The archive the generated code links against, built for the host with no
+/// default features so the runtime carries no program of its own.
+fn runtime_archive() -> Option<PathBuf> {
+    if let Ok(target) = std::env::var("FLINT_TARGET") {
+        return Some(PathBuf::from(target).join("release").join("libflint_rt.a"));
+    }
+    workspace_root().map(|root| root.join("target").join("release").join("libflint_rt.a"))
+}
+
+/// Build the runtime archive when it is not there, so a first build works.
+fn ensure_archive(archive: &Path) -> Result<(), String> {
+    if archive.exists() {
+        return Ok(());
+    }
+    let Some(root) = workspace_root() else {
+        return Err(format!(
+            "the runtime archive {} is missing, and no workspace holds it",
+            archive.display()
+        ));
+    };
+    let status = Command::new("cargo")
+        .arg("build")
+        .arg("-p")
+        .arg("flint-rt")
+        .arg("--release")
+        .arg("--no-default-features")
+        .current_dir(&root)
+        .status()
+        .map_err(|err| format!("cannot run cargo: {err}"))?;
+    if !status.success() {
+        return Err(format!(
+            "cargo cannot build the runtime archive, so {} cannot be linked",
+            archive.display()
+        ));
+    }
+    if !archive.exists() {
+        return Err(format!(
+            "cargo built the runtime, but {} is not there",
+            archive.display()
+        ));
+    }
+    Ok(())
+}
+
+/// A throwaway path for an image a `--run` build makes and nothing keeps.
+fn temp_image() -> PathBuf {
+    let mut dir = std::env::temp_dir();
+    let name = format!("flintc-run-{}-{:x}.elf", process_id(), counter());
+    dir.push(name);
+    dir
+}
+
+fn process_id() -> u32 {
+    std::process::id()
+}
+
+/// A number no other image of this process uses.
+fn counter() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    COUNT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The assembly path beside an output image.
+fn assembly_path(output: &Path) -> PathBuf {
+    output.with_extension("s")
+}
+
+/// Assemble the generator's text and link it against the runtime.
+fn build_image(assembly: &Path, output: &Path) -> Result<(), String> {
+    let archive = runtime_archive().ok_or_else(|| {
+        "no workspace holds the runtime archive, so nothing can be linked".to_string()
+    })?;
+    ensure_archive(&archive)?;
+    let object = output.with_extension("o");
+    let assemble = Command::new("as")
+        .arg(assembly)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .map_err(|err| format!("cannot run as: {err}"))?;
+    if !assemble.status.success() {
+        return Err(format!(
+            "as cannot assemble {}: {}",
+            assembly.display(),
+            String::from_utf8_lossy(&assemble.stderr).trim()
+        ));
+    }
+    let ld = Command::new("ld")
+        .arg("-e")
+        .arg("_start")
+        .arg("-o")
+        .arg(output)
+        .arg(&object)
+        .arg(&archive)
+        .output()
+        .map_err(|err| format!("cannot run ld: {err}"))?;
+    if !ld.status.success() {
+        return Err(format!(
+            "ld cannot link {}: {}",
+            output.display(),
+            String::from_utf8_lossy(&ld.stderr).trim()
+        ));
+    }
+    set_executable(output);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(metadata) = fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(0o755);
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+#[cfg(not(unix))]
+fn set_executable(_path: &Path) {}
+
+/// The assembly text of a checked program, or the reason it does not lower.
+fn assembly_of(path: &Path) -> Result<String, String> {
+    let program = read_program(path)?;
+    let diagnostics = check_program(&program);
+    if !diagnostics.is_empty() {
+        report(path, &diagnostics);
+        return Err(String::new());
+    }
+    match emit_program(&program) {
+        Ok(text) => Ok(text),
+        Err(errors) => {
+            report_codegen(path, &errors);
+            Err(String::new())
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        println!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    if args[0] == "--help" || args[0] == "-h" {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let options = parse_args(&args);
+    let Some(path) = options.path else {
+        return usage_exit();
+    };
+
+    match options.mode {
+        Mode::Print => match print_source(&path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{}: {message}", path.display());
+                ExitCode::FAILURE
+            }
+        },
+        Mode::Check => match read_program(&path) {
+            Ok(program) => {
+                let diagnostics = check_program(&program);
+                report(&path, &diagnostics);
+                if diagnostics.is_empty() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(message) => {
+                eprintln!("{}: {message}", path.display());
+                ExitCode::FAILURE
+            }
+        },
+        Mode::Emit | Mode::Build => {
+            let output = options.output.clone().unwrap_or_else(|| {
+                match options.run {
+                    // A plain `--run` leaves nothing beside the source, so the
+                    // image lands in a temporary directory.
+                    true => temp_image(),
+                    false => path.with_extension(""),
+                }
+            });
+            match assembly_of(&path) {
+                Err(message) if message.is_empty() => ExitCode::FAILURE,
+                Err(message) => {
+                    eprintln!("{}: {message}", path.display());
+                    ExitCode::FAILURE
+                }
+                Ok(text) => {
+                    let assembly = assembly_path(&output);
+                    if let Err(err) = fs::create_dir_all(assembly.parent().unwrap_or(&output)) {
+                        eprintln!("{}: {err}", path.display());
+                        return ExitCode::FAILURE;
+                    }
+                    if let Err(err) = fs::write(&assembly, &text) {
+                        eprintln!(
+                            "{}: cannot write {}: {err}",
+                            path.display(),
+                            assembly.display()
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                    if options.mode == Mode::Emit {
+                        return ExitCode::SUCCESS;
+                    }
+                    if let Err(err) = build_image(&assembly, &output) {
+                        eprintln!("{}: {err}", path.display());
+                        return ExitCode::FAILURE;
+                    }
+                    if !options.run {
+                        return ExitCode::SUCCESS;
+                    }
+                    // The image streams its own stdout, so the child inherits
+                    // the driver's descriptors.
+                    match Command::new(&output).stdin(Stdio::null()).status() {
+                        Ok(status) => match status.code() {
+                            Some(code) => ExitCode::from(code as u8),
+                            None => ExitCode::FAILURE,
+                        },
+                        Err(err) => {
+                            eprintln!("{}: cannot run {}: {err}", path.display(), output.display());
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

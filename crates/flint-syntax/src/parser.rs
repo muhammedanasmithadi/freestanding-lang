@@ -1,0 +1,636 @@
+//! Recursive descent parser for Flint.
+//!
+//! The grammar follows TypeScript's surface shape, restricted to the core we
+//! want. There is no assignment expression, because Flint values are immutable.
+
+use std::fmt;
+
+use flint_lexer::{Pos, Tok, Token};
+
+use crate::ast::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    pub pos: Pos,
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.pos, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Binary operator precedence. Higher binds tighter.
+fn binary_op(kind: Tok) -> Option<(BinOp, u8)> {
+    Some(match kind {
+        Tok::EqEq => (BinOp::Eq, 0),
+        Tok::BangEq => (BinOp::NotEq, 0),
+        Tok::Lt => (BinOp::Lt, 0),
+        Tok::LtEq => (BinOp::LtEq, 0),
+        Tok::Gt => (BinOp::Gt, 0),
+        Tok::GtEq => (BinOp::GtEq, 0),
+        Tok::Plus => (BinOp::Add, 1),
+        Tok::Minus => (BinOp::Sub, 1),
+        Tok::Star => (BinOp::Mul, 2),
+        Tok::Slash => (BinOp::Div, 2),
+        Tok::Percent => (BinOp::Rem, 2),
+        _ => return None,
+    })
+}
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    idx: usize,
+}
+
+/// Parse a token stream into a program.
+pub fn parse(tokens: Vec<Token>) -> Result<Program, ParseError> {
+    let mut parser = Parser { tokens, idx: 0 };
+    parser.parse_program()
+}
+
+impl Parser {
+    fn peek(&self) -> Tok {
+        self.tokens[self.idx].kind
+    }
+
+    fn peek_token(&self) -> &Token {
+        &self.tokens[self.idx]
+    }
+
+    fn at(&self, kind: Tok) -> bool {
+        self.peek() == kind
+    }
+
+    fn bump(&mut self) -> Token {
+        let token = self.tokens[self.idx].clone();
+        if self.idx < self.tokens.len() - 1 {
+            self.idx += 1;
+        }
+        token
+    }
+
+    fn error<T>(&self, message: impl Into<String>) -> Result<T, ParseError> {
+        Err(ParseError {
+            pos: self.peek_token().pos,
+            message: message.into(),
+        })
+    }
+
+    fn expect(&mut self, kind: Tok, what: &str) -> Result<Token, ParseError> {
+        if self.at(kind) {
+            Ok(self.bump())
+        } else {
+            self.error(format!(
+                "expected {what}, found '{}'",
+                self.peek_token().text
+            ))
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<(String, Pos), ParseError> {
+        let token = self.peek_token().clone();
+        if self.at(Tok::Ident) {
+            self.bump();
+            Ok((token.text, token.pos))
+        } else {
+            self.error(format!("expected a name, found '{}'", token.text))
+        }
+    }
+
+    fn parse_program(&mut self) -> Result<Program, ParseError> {
+        let mut stmts = Vec::new();
+        while !self.at(Tok::Eof) {
+            stmts.push(self.parse_stmt()?);
+        }
+        Ok(Program { stmts })
+    }
+
+    fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        match self.peek() {
+            Tok::Let => self.parse_let(),
+            Tok::Type => self.parse_type_alias(),
+            Tok::Fn => self.parse_fn_decl(),
+            Tok::Return => self.parse_return(),
+            _ => {
+                let expr = self.parse_expr()?;
+                // A trailing semicolon may be omitted at the end of a block.
+                if self.at(Tok::Semi) {
+                    self.bump();
+                } else if !self.at(Tok::RBrace) {
+                    return self.error(format!("expected ';', found '{}'", self.peek_token().text));
+                }
+                Ok(Stmt::Expr(expr))
+            }
+        }
+    }
+
+    fn parse_let(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let (name, _) = self.expect_ident()?;
+        let ty = if self.at(Tok::Colon) {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(Tok::Eq, "'='")?;
+        let init = self.parse_expr()?;
+        self.expect(Tok::Semi, "';'")?;
+        Ok(Stmt::Let {
+            name,
+            ty,
+            init,
+            pos,
+        })
+    }
+
+    fn parse_type_alias(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::Eq, "'='")?;
+        let ty = self.parse_type()?;
+        self.expect(Tok::Semi, "';'")?;
+        Ok(Stmt::TypeAlias { name, ty, pos })
+    }
+
+    fn parse_fn_decl(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let (name, _) = self.expect_ident()?;
+        let params = self.parse_param_list(false)?;
+        let ret = if self.at(Tok::Colon) {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        Ok(Stmt::FnDecl {
+            name,
+            params,
+            ret,
+            body: Box::new(body),
+            pos,
+        })
+    }
+
+    fn parse_return(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let value = self.parse_expr()?;
+        self.expect(Tok::Semi, "';'")?;
+        Ok(Stmt::Return { value, pos })
+    }
+
+    fn parse_param_list(&mut self, allow_unnamed: bool) -> Result<Vec<Param>, ParseError> {
+        self.expect(Tok::LParen, "'('")?;
+        let mut params = Vec::new();
+        if !self.at(Tok::RParen) {
+            loop {
+                // A named parameter is `name: type`. An unnamed one is a bare
+                // type, which only a function type may use.
+                let named = self.at(Tok::Ident) && self.tokens[self.idx + 1].kind == Tok::Colon;
+                let (name, pos) = if named {
+                    let (name, pos) = self.expect_ident()?;
+                    self.expect(Tok::Colon, "':'")?;
+                    (Some(name), pos)
+                } else if allow_unnamed {
+                    (None, self.peek_token().pos)
+                } else {
+                    return self.error("expected a parameter name before ':'");
+                };
+                let ty = self.parse_type()?;
+                params.push(Param { name, ty, pos });
+                if self.at(Tok::Comma) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "')'")?;
+        Ok(params)
+    }
+
+    fn parse_type(&mut self) -> Result<TypeExpr, ParseError> {
+        match self.peek() {
+            Tok::Ident => {
+                let (name, pos) = self.expect_ident()?;
+                Ok(TypeExpr::Name { name, pos })
+            }
+            Tok::LBrace => {
+                let pos = self.bump().pos;
+                let mut fields = Vec::new();
+                if !self.at(Tok::RBrace) {
+                    loop {
+                        let (name, field_pos) = self.expect_ident()?;
+                        self.expect(Tok::Colon, "':'")?;
+                        let ty = self.parse_type()?;
+                        fields.push(RecordField {
+                            name,
+                            ty,
+                            pos: field_pos,
+                        });
+                        if self.at(Tok::Comma) {
+                            self.bump();
+                            if self.at(Tok::RBrace) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect(Tok::RBrace, "'}'")?;
+                Ok(TypeExpr::Record { fields, pos })
+            }
+            Tok::LParen => {
+                let pos = self.peek_token().pos;
+                let params = self.parse_param_list(true)?;
+                self.expect(Tok::Arrow, "'=>'")?;
+                let ret = self.parse_type()?;
+                Ok(TypeExpr::Fn {
+                    params,
+                    ret: Some(Box::new(ret)),
+                    pos,
+                })
+            }
+            _ => self.error(format!(
+                "expected a type, found '{}'",
+                self.peek_token().text
+            )),
+        }
+    }
+
+    fn parse_block(&mut self) -> Result<Expr, ParseError> {
+        let pos = self.expect(Tok::LBrace, "'{'")?.pos;
+        let mut stmts = Vec::new();
+        loop {
+            if self.at(Tok::RBrace) {
+                break;
+            }
+            if self.at(Tok::Eof) {
+                return self.error("expected '}', found end of file");
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        self.bump();
+        Ok(Expr::Block { stmts, pos })
+    }
+
+    fn parse_expr(&mut self) -> Result<Expr, ParseError> {
+        self.parse_binary(0)
+    }
+
+    fn parse_binary(&mut self, min_prec: u8) -> Result<Expr, ParseError> {
+        let mut lhs = self.parse_unary()?;
+        while let Some((op, prec)) = binary_op(self.peek()) {
+            if prec < min_prec {
+                break;
+            }
+            let pos = self.bump().pos;
+            let rhs = self.parse_binary(prec + 1)?;
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                pos,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        match self.peek() {
+            Tok::Minus => {
+                let pos = self.bump().pos;
+                let operand = self.parse_unary()?;
+                Ok(Expr::Unary {
+                    op: UnOp::Neg,
+                    operand: Box::new(operand),
+                    pos,
+                })
+            }
+            Tok::Bang => {
+                let pos = self.bump().pos;
+                let operand = self.parse_unary()?;
+                Ok(Expr::Unary {
+                    op: UnOp::Not,
+                    operand: Box::new(operand),
+                    pos,
+                })
+            }
+            _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.parse_primary()?;
+        while self.at(Tok::LParen) || self.at(Tok::Dot) {
+            if self.at(Tok::Dot) {
+                let pos = self.bump().pos;
+                let token = self.peek_token().clone();
+                if !self.at(Tok::Ident) {
+                    return self.error(format!("expected a field name, found '{}'", token.text));
+                }
+                self.bump();
+                expr = Expr::FieldAccess {
+                    object: Box::new(expr),
+                    name: token.text,
+                    pos,
+                };
+                continue;
+            }
+            let pos = self.bump().pos;
+            let mut args = Vec::new();
+            if !self.at(Tok::RParen) {
+                loop {
+                    args.push(self.parse_expr()?);
+                    if self.at(Tok::Comma) {
+                        self.bump();
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "')'")?;
+            expr = Expr::Call {
+                callee: Box::new(expr),
+                args,
+                pos,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+        let token = self.peek_token().clone();
+        match token.kind {
+            Tok::Int => {
+                self.bump();
+                match token.text.parse::<i64>() {
+                    Ok(value) => Ok(Expr::Int {
+                        value,
+                        pos: token.pos,
+                    }),
+                    Err(_) => Err(ParseError {
+                        pos: token.pos,
+                        message: format!(
+                            "integer literal '{}' does not fit in 64 bits",
+                            token.text
+                        ),
+                    }),
+                }
+            }
+            Tok::Str => {
+                self.bump();
+                Ok(Expr::Str {
+                    value: token.text,
+                    pos: token.pos,
+                })
+            }
+            Tok::True => {
+                self.bump();
+                Ok(Expr::Bool {
+                    value: true,
+                    pos: token.pos,
+                })
+            }
+            Tok::False => {
+                self.bump();
+                Ok(Expr::Bool {
+                    value: false,
+                    pos: token.pos,
+                })
+            }
+            Tok::Ident => {
+                self.bump();
+                Ok(Expr::Var {
+                    name: token.text,
+                    pos: token.pos,
+                })
+            }
+            Tok::LParen => {
+                self.bump();
+                let inner = self.parse_expr()?;
+                self.expect(Tok::RParen, "')'")?;
+                Ok(inner)
+            }
+            Tok::LBrace => self.parse_record(),
+            Tok::If => self.parse_if(),
+            _ => self.error(format!("expected an expression, found '{}'", token.text)),
+        }
+    }
+
+    fn parse_record(&mut self) -> Result<Expr, ParseError> {
+        let pos = self.bump().pos;
+        let mut fields = Vec::new();
+        if !self.at(Tok::RBrace) {
+            loop {
+                let (name, field_pos) = self.expect_ident()?;
+                self.expect(Tok::Colon, "':'")?;
+                let value = self.parse_expr()?;
+                fields.push(Field {
+                    name,
+                    value,
+                    pos: field_pos,
+                });
+                if self.at(Tok::Comma) {
+                    self.bump();
+                    if self.at(Tok::RBrace) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(Tok::RBrace, "'}'")?;
+        Ok(Expr::Record { fields, pos })
+    }
+
+    fn parse_if(&mut self) -> Result<Expr, ParseError> {
+        let pos = self.bump().pos;
+        let cond = self.parse_expr()?;
+        let then_branch = Box::new(self.parse_block()?);
+        let else_branch = if self.at(Tok::Else) {
+            self.bump();
+            if self.at(Tok::If) {
+                Some(Box::new(self.parse_if()?))
+            } else {
+                Some(Box::new(self.parse_block()?))
+            }
+        } else {
+            None
+        };
+        Ok(Expr::If {
+            cond: Box::new(cond),
+            then_branch,
+            else_branch,
+            pos,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flint_lexer::tokenize;
+
+    fn parse_src(src: &str) -> Result<Program, ParseError> {
+        parse(tokenize(src).expect("lexes"))
+    }
+
+    #[test]
+    fn parses_equality_as_a_binary_operator() {
+        // `=` is the binding operator, so it must never parse as equality.
+        // Only `==` is.
+        let program = parse_src("let flag = n == 0;").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        assert!(matches!(init, Expr::Binary { op: BinOp::Eq, .. }));
+    }
+
+    #[test]
+    fn parses_not_equal_and_comparisons() {
+        let program =
+            parse_src("let flag = a != b == c < d == e <= f == g > h == i >= j;").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        assert!(matches!(init, Expr::Binary { .. }));
+    }
+
+    #[test]
+    fn multiplication_binds_tighter_than_addition() {
+        let program = parse_src("let x = 1 + 2 * 3;").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        match init {
+            Expr::Binary {
+                op: BinOp::Add,
+                rhs,
+                ..
+            } => assert!(matches!(**rhs, Expr::Binary { op: BinOp::Mul, .. })),
+            other => panic!("expected an addition, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_a_record_literal() {
+        let program = parse_src("let p = { x: 1, y: 2 };").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        let Expr::Record { fields, .. } = init else {
+            panic!("expected a record");
+        };
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].name, "x");
+        assert_eq!(fields[1].name, "y");
+    }
+
+    #[test]
+    fn parses_a_function_declaration() {
+        let program = parse_src("fn add(a: int, b: int): int { return a + b; }").expect("parses");
+        let Stmt::FnDecl {
+            name, params, ret, ..
+        } = &program.stmts[0]
+        else {
+            panic!("expected a function declaration");
+        };
+        assert_eq!(name, "add");
+        assert_eq!(params.len(), 2);
+        assert!(matches!(ret, Some(TypeExpr::Name { name, .. }) if name == "int"));
+    }
+
+    #[test]
+    fn parses_if_as_an_expression() {
+        let program = parse_src("let x = if true { 1 } else { 2 };").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        assert!(matches!(init, Expr::If { .. }));
+    }
+
+    #[test]
+    fn parses_a_type_alias() {
+        let program = parse_src("type Point = { x: int, y: int };").expect("parses");
+        let Stmt::TypeAlias { name, ty, .. } = &program.stmts[0] else {
+            panic!("expected a type alias");
+        };
+        assert_eq!(name, "Point");
+        assert!(matches!(ty, TypeExpr::Record { fields, .. } if fields.len() == 2));
+    }
+
+    #[test]
+    fn parses_a_function_type_with_unnamed_parameters() {
+        let program = parse_src("type Again = (int, bool) => string;").expect("parses");
+        let Stmt::TypeAlias { ty, .. } = &program.stmts[0] else {
+            panic!("expected a type alias");
+        };
+        let TypeExpr::Fn { params, ret, .. } = ty else {
+            panic!("expected a function type");
+        };
+        assert_eq!(params.len(), 2);
+        assert!(params[0].name.is_none());
+        assert!(ret.is_some());
+    }
+
+    #[test]
+    fn rejects_an_unnamed_parameter_in_a_declaration() {
+        // A declaration needs names, so the parameters bind in the body.
+        let err = parse_src("fn f(int): int { return 1; }").expect_err("must fail");
+        assert!(err.message.contains("parameter name"), "{}", err.message);
+    }
+
+    #[test]
+    fn reports_a_missing_semicolon_with_a_position() {
+        let err = parse_src("let x = 1\nlet y = 2;").expect_err("must fail");
+        assert_eq!(err.pos.line, 2);
+        assert!(err.message.contains("expected ';'"), "{}", err.message);
+    }
+
+    #[test]
+    fn reports_an_unclosed_brace() {
+        let err = parse_src("fn f() { let x = 1;").expect_err("must fail");
+        assert!(err.message.contains("expected '}'"), "{}", err.message);
+    }
+
+    #[test]
+    fn rejects_an_unknown_start_of_statement() {
+        let err = parse_src("let = 1;").expect_err("must fail");
+        assert!(err.message.contains("expected a name"), "{}", err.message);
+    }
+
+    #[test]
+    fn parses_field_access() {
+        let program = parse_src("let x = p.x;").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        assert!(matches!(
+            init,
+            Expr::FieldAccess { ref name, .. } if name == "x"
+        ));
+    }
+
+    #[test]
+    fn allows_a_block_to_drop_its_last_semicolon() {
+        let program = parse_src("let x = if true { 1 } else { 2 };").expect("parses");
+        assert_eq!(
+            crate::print::print_program(&program),
+            "let x = if true {\n    1;\n} else {\n    2;\n};\n"
+        );
+    }
+
+    #[test]
+    fn still_requires_a_semicolon_at_the_top_level() {
+        let err = parse_src("let x = 1").expect_err("must fail");
+        assert!(err.message.contains("expected ';'"), "{}", err.message);
+    }
+}

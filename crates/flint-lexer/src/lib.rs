@@ -1,0 +1,436 @@
+//! Tokenizer for Flint source text.
+//!
+//! Every token carries its byte offset, line, and column so later stages can
+//! point at the exact token that failed.
+
+use std::fmt;
+
+/// A source position. Line and column are 1-based.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pos {
+    pub offset: usize,
+    pub line: u32,
+    pub col: u32,
+}
+
+impl Pos {
+    pub const fn new(offset: usize, line: u32, col: u32) -> Self {
+        Self { offset, line, col }
+    }
+}
+
+impl fmt::Display for Pos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}, column {}", self.line, self.col)
+    }
+}
+
+/// The kind of a token. Keywords are their own kinds so the parser never has
+/// to compare strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tok {
+    Ident,
+    Int,
+    Str,
+
+    // Keywords
+    Let,
+    Type,
+    Fn,
+    If,
+    Else,
+    Return,
+    True,
+    False,
+
+    // Punctuation
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semi,
+    Dot,
+    Arrow,
+    Eq,
+    EqEq,
+    Bang,
+    BangEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+
+    Eof,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    pub kind: Tok,
+    pub text: String,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LexError {
+    pub pos: Pos,
+    pub message: String,
+}
+
+impl fmt::Display for LexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.pos, self.message)
+    }
+}
+
+impl std::error::Error for LexError {}
+
+fn keyword(word: &str) -> Option<Tok> {
+    Some(match word {
+        "let" => Tok::Let,
+        "type" => Tok::Type,
+        "fn" => Tok::Fn,
+        "if" => Tok::If,
+        "else" => Tok::Else,
+        "return" => Tok::Return,
+        "true" => Tok::True,
+        "false" => Tok::False,
+        _ => return None,
+    })
+}
+
+struct Cursor<'a> {
+    src: &'a str,
+    chars: Vec<(usize, char)>,
+    idx: usize,
+    line: u32,
+    col: u32,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            chars: src.char_indices().collect(),
+            idx: 0,
+            line: 1,
+            col: 1,
+        }
+    }
+
+    fn pos(&self) -> Pos {
+        let offset = self
+            .chars
+            .get(self.idx)
+            .map(|(o, _)| *o)
+            .unwrap_or(self.src.len());
+        Pos::new(offset, self.line, self.col)
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.idx).map(|(_, c)| *c)
+    }
+
+    fn peek_at(&self, ahead: usize) -> Option<char> {
+        self.chars.get(self.idx + ahead).map(|(_, c)| *c)
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let (_, c) = self.chars.get(self.idx).copied()?;
+        self.idx += 1;
+        if c == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        Some(c)
+    }
+}
+
+/// Turn source text into tokens. The last token is always [`Tok::Eof`].
+pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
+    let mut cur = Cursor::new(src);
+    let mut out = Vec::new();
+
+    loop {
+        // Skip whitespace and comments.
+        loop {
+            match cur.peek() {
+                Some(' ') | Some('\t') | Some('\r') => {
+                    cur.bump();
+                }
+                Some('\n') => {
+                    cur.bump();
+                }
+                Some('/') if cur.peek_at(1) == Some('/') => {
+                    while let Some(c) = cur.peek() {
+                        if c == '\n' {
+                            break;
+                        }
+                        cur.bump();
+                    }
+                }
+                Some('/') if cur.peek_at(1) == Some('*') => {
+                    let start = cur.pos();
+                    cur.bump();
+                    cur.bump();
+                    let mut closed = false;
+                    while let Some(c) = cur.bump() {
+                        if c == '*' && cur.peek() == Some('/') {
+                            cur.bump();
+                            closed = true;
+                            break;
+                        }
+                    }
+                    if !closed {
+                        return Err(LexError {
+                            pos: start,
+                            message: "unterminated block comment".to_string(),
+                        });
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        let pos = cur.pos();
+        let Some(c) = cur.peek() else {
+            out.push(Token {
+                kind: Tok::Eof,
+                text: String::new(),
+                pos,
+            });
+            return Ok(out);
+        };
+
+        if c.is_ascii_digit() {
+            let start = cur.idx;
+            while let Some(c) = cur.peek() {
+                if c.is_ascii_digit() {
+                    cur.bump();
+                } else {
+                    break;
+                }
+            }
+            let text: String = cur.chars[start..cur.idx].iter().map(|(_, c)| *c).collect();
+            out.push(Token {
+                kind: Tok::Int,
+                text,
+                pos,
+            });
+            continue;
+        }
+
+        if c == '_' || c.is_ascii_alphabetic() {
+            let start = cur.idx;
+            while let Some(c) = cur.peek() {
+                if c == '_' || c.is_ascii_alphanumeric() {
+                    cur.bump();
+                } else {
+                    break;
+                }
+            }
+            let text: String = cur.chars[start..cur.idx].iter().map(|(_, c)| *c).collect();
+            let kind = keyword(&text).unwrap_or(Tok::Ident);
+            out.push(Token { kind, text, pos });
+            continue;
+        }
+
+        if c == '"' {
+            cur.bump();
+            let mut value = String::new();
+            let mut closed = false;
+            while let Some(c) = cur.bump() {
+                match c {
+                    '"' => {
+                        closed = true;
+                        break;
+                    }
+                    '\\' => {
+                        let Some(esc) = cur.bump() else {
+                            break;
+                        };
+                        match esc {
+                            'n' => value.push('\n'),
+                            't' => value.push('\t'),
+                            'r' => value.push('\r'),
+                            '\\' => value.push('\\'),
+                            '"' => value.push('"'),
+                            other => {
+                                return Err(LexError {
+                                    pos,
+                                    message: format!("unknown escape sequence \\{other}"),
+                                })
+                            }
+                        }
+                    }
+                    other => value.push(other),
+                }
+            }
+            if !closed {
+                return Err(LexError {
+                    pos,
+                    message: "unterminated string literal".to_string(),
+                });
+            }
+            out.push(Token {
+                kind: Tok::Str,
+                text: value,
+                pos,
+            });
+            continue;
+        }
+
+        let two = cur.peek_at(1);
+        let (kind, len) = match (c, two) {
+            ('=', Some('=')) => (Tok::EqEq, 2),
+            ('=', Some('>')) => (Tok::Arrow, 2),
+            ('!', Some('=')) => (Tok::BangEq, 2),
+            ('<', Some('=')) => (Tok::LtEq, 2),
+            ('>', Some('=')) => (Tok::GtEq, 2),
+            _ => {
+                let kind = match c {
+                    '(' => Tok::LParen,
+                    ')' => Tok::RParen,
+                    '{' => Tok::LBrace,
+                    '}' => Tok::RBrace,
+                    '[' => Tok::LBracket,
+                    ']' => Tok::RBracket,
+                    ',' => Tok::Comma,
+                    ':' => Tok::Colon,
+                    ';' => Tok::Semi,
+                    '.' => Tok::Dot,
+                    '=' => Tok::Eq,
+                    '!' => Tok::Bang,
+                    '<' => Tok::Lt,
+                    '>' => Tok::Gt,
+                    '+' => Tok::Plus,
+                    '-' => Tok::Minus,
+                    '*' => Tok::Star,
+                    '/' => Tok::Slash,
+                    '%' => Tok::Percent,
+                    other => {
+                        return Err(LexError {
+                            pos,
+                            message: format!("unexpected character '{other}'"),
+                        })
+                    }
+                };
+                (kind, 1)
+            }
+        };
+
+        for _ in 0..len {
+            cur.bump();
+        }
+        let text: String = cur.chars[cur.idx - len..cur.idx]
+            .iter()
+            .map(|(_, c)| *c)
+            .collect();
+        out.push(Token { kind, text, pos });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(src: &str) -> Vec<Tok> {
+        tokenize(src)
+            .expect("lexes")
+            .into_iter()
+            .map(|t| t.kind)
+            .collect()
+    }
+
+    #[test]
+    fn lexes_a_let_statement() {
+        assert_eq!(
+            kinds("let x = 42;"),
+            vec![Tok::Let, Tok::Ident, Tok::Eq, Tok::Int, Tok::Semi, Tok::Eof]
+        );
+    }
+
+    #[test]
+    fn tracks_line_and_column() {
+        let tokens = tokenize("let x = 1;\nlet y = 2;").expect("lexes");
+        let second = tokens.iter().find(|t| t.text == "y").expect("finds y");
+        assert_eq!((second.pos.line, second.pos.col), (2, 5));
+    }
+
+    #[test]
+    fn lexes_two_character_operators() {
+        assert_eq!(
+            kinds("a == b != c <= d >= e => f"),
+            vec![
+                Tok::Ident,
+                Tok::EqEq,
+                Tok::Ident,
+                Tok::BangEq,
+                Tok::Ident,
+                Tok::LtEq,
+                Tok::Ident,
+                Tok::GtEq,
+                Tok::Ident,
+                Tok::Arrow,
+                Tok::Ident,
+                Tok::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_line_and_block_comments() {
+        assert_eq!(
+            kinds("// gone\n1 /* also gone */ + 2"),
+            vec![Tok::Int, Tok::Plus, Tok::Int, Tok::Eof]
+        );
+    }
+
+    #[test]
+    fn reads_string_escapes() {
+        let tokens = tokenize(r#""a\nb""#).expect("lexes");
+        assert_eq!(tokens[0].kind, Tok::Str);
+        assert_eq!(tokens[0].text, "a\nb");
+    }
+
+    #[test]
+    fn rejects_unknown_character() {
+        let err = tokenize("let x = @;").expect_err("must fail");
+        assert_eq!(err.pos.col, 9);
+        assert!(
+            err.message.contains("unexpected character"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn rejects_unterminated_string() {
+        let err = tokenize("\"abc").expect_err("must fail");
+        assert!(
+            err.message.contains("unterminated string"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn rejects_unterminated_block_comment() {
+        let err = tokenize("/* forever").expect_err("must fail");
+        assert!(
+            err.message.contains("unterminated block comment"),
+            "{}",
+            err.message
+        );
+    }
+}

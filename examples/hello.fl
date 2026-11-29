@@ -1,0 +1,21 @@
+// Flint sample program. The compiler prints this file back unchanged.
+
+type Point = { x: int, y: int };
+
+fn area(p: Point): int {
+    return p.x * p.y;
+}
+
+fn classify(n: int): string {
+    if n < 0 {
+        return "negative";
+    } else if n == 0 {
+        return "zero";
+    } else {
+        return "positive";
+    }
+}
+
+let origin: Point = { x: 0, y: 0 };
+let size = area({ x: 3, y: 4 });
+let label = classify(size);

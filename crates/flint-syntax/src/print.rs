@@ -1,0 +1,308 @@
+//! Prints a program back as canonical Flint source.
+//!
+//! The printer is precedence aware, so printing and re-parsing yields the same
+//! tree. That property is what lets the compiler round-trip source without
+//! changing meaning.
+
+use std::fmt::Write;
+
+use crate::ast::*;
+
+fn binary_precedence(op: BinOp) -> u8 {
+    match op {
+        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => 0,
+        BinOp::Add | BinOp::Sub => 1,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 2,
+    }
+}
+
+/// The precedence of an expression. Higher binds tighter.
+fn precedence(expr: &Expr) -> u8 {
+    match expr {
+        Expr::Binary { op, .. } => binary_precedence(*op),
+        Expr::Unary { .. } => 3,
+        _ => 4,
+    }
+}
+
+struct Printer {
+    out: String,
+    indent: usize,
+}
+
+impl Printer {
+    fn push_indent(&mut self) {
+        for _ in 0..self.indent {
+            self.out.push_str("    ");
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr, min_precedence: u8) {
+        let needs_parens = precedence(expr) < min_precedence;
+        if needs_parens {
+            self.out.push('(');
+        }
+        self.expr_inner(expr);
+        if needs_parens {
+            self.out.push(')');
+        }
+    }
+
+    fn expr_inner(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Int { value, .. } => {
+                let _ = write!(self.out, "{value}");
+            }
+            Expr::Bool { value, .. } => {
+                let _ = write!(self.out, "{value}");
+            }
+            Expr::Str { value, .. } => {
+                let _ = write!(self.out, "{:?}", value);
+            }
+            Expr::Var { name, .. } => self.out.push_str(name),
+            Expr::Unary { op, operand, .. } => {
+                self.out.push_str(op.symbol());
+                self.expr(operand, 3);
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let prec = binary_precedence(*op);
+                self.expr(lhs, prec);
+                self.out.push(' ');
+                self.out.push_str(op.symbol());
+                self.out.push(' ');
+                self.expr(rhs, prec + 1);
+            }
+            Expr::Call { callee, args, .. } => {
+                self.expr(callee, 4);
+                self.out.push('(');
+                for (index, arg) in args.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.expr(arg, 0);
+                }
+                self.out.push(')');
+            }
+            Expr::FieldAccess { object, name, .. } => {
+                self.expr(object, 4);
+                self.out.push('.');
+                self.out.push_str(name);
+            }
+            Expr::Record { fields, .. } => {
+                self.out.push_str("{ ");
+                for (index, field) in fields.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.out.push_str(&field.name);
+                    self.out.push_str(": ");
+                    self.expr(&field.value, 0);
+                }
+                self.out.push_str(" }");
+            }
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.out.push_str("if ");
+                self.expr(cond, 0);
+                self.out.push(' ');
+                self.expr_inner(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.out.push_str(" else ");
+                    self.expr_inner(else_branch);
+                }
+            }
+            Expr::Block { stmts, .. } => {
+                self.out.push_str("{\n");
+                self.indent += 1;
+                for stmt in stmts {
+                    self.stmt(stmt);
+                }
+                self.indent -= 1;
+                self.push_indent();
+                self.out.push('}');
+            }
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        self.push_indent();
+        match stmt {
+            Stmt::Let { name, ty, init, .. } => {
+                self.out.push_str("let ");
+                self.out.push_str(name);
+                if let Some(ty) = ty {
+                    self.out.push_str(": ");
+                    self.type_expr(ty);
+                }
+                self.out.push_str(" = ");
+                self.expr(init, 0);
+                self.out.push_str(";\n");
+            }
+            Stmt::TypeAlias { name, ty, .. } => {
+                self.out.push_str("type ");
+                self.out.push_str(name);
+                self.out.push_str(" = ");
+                self.type_expr(ty);
+                self.out.push_str(";\n");
+            }
+            Stmt::FnDecl {
+                name,
+                params,
+                ret,
+                body,
+                ..
+            } => {
+                self.out.push_str("fn ");
+                self.out.push_str(name);
+                self.out.push('(');
+                for (index, param) in params.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    if let Some(name) = &param.name {
+                        self.out.push_str(name);
+                        self.out.push_str(": ");
+                    }
+                    self.type_expr(&param.ty);
+                }
+                self.out.push(')');
+                if let Some(ret) = ret {
+                    self.out.push_str(": ");
+                    self.type_expr(ret);
+                }
+                self.out.push(' ');
+                self.expr_inner(body);
+                self.out.push('\n');
+            }
+            Stmt::Return { value, .. } => {
+                self.out.push_str("return ");
+                self.expr(value, 0);
+                self.out.push_str(";\n");
+            }
+            Stmt::Expr(expr) => {
+                self.expr(expr, 0);
+                // A block or an if expression ends in its own closing brace.
+                if !matches!(expr, Expr::Block { .. } | Expr::If { .. }) {
+                    self.out.push(';');
+                }
+                self.out.push('\n');
+            }
+        }
+    }
+
+    fn type_expr(&mut self, ty: &TypeExpr) {
+        match ty {
+            TypeExpr::Name { name, .. } => self.out.push_str(name),
+            TypeExpr::Record { fields, .. } => {
+                self.out.push_str("{ ");
+                for (index, field) in fields.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.out.push_str(&field.name);
+                    self.out.push_str(": ");
+                    self.type_expr(&field.ty);
+                }
+                self.out.push_str(" }");
+            }
+            TypeExpr::Fn { params, ret, .. } => {
+                self.out.push('(');
+                for (index, param) in params.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    if let Some(name) = &param.name {
+                        self.out.push_str(name);
+                        self.out.push_str(": ");
+                    }
+                    self.type_expr(&param.ty);
+                }
+                self.out.push_str(") => ");
+                match ret {
+                    Some(ret) => self.type_expr(ret),
+                    None => self.out.push_str("void"),
+                }
+            }
+        }
+    }
+}
+
+/// Print a program as canonical source text.
+pub fn print_program(program: &Program) -> String {
+    let mut printer = Printer {
+        out: String::new(),
+        indent: 0,
+    };
+    for stmt in &program.stmts {
+        printer.stmt(stmt);
+    }
+    printer.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::parse;
+    use flint_lexer::tokenize;
+
+    fn round_trip(src: &str) -> String {
+        let program = parse(tokenize(src).expect("lexes")).expect("parses");
+        print_program(&program)
+    }
+
+    #[test]
+    fn prints_a_let_statement() {
+        assert_eq!(round_trip("let x = 1;"), "let x = 1;\n");
+    }
+
+    #[test]
+    fn drops_the_semicolon_after_a_block_expression() {
+        let printed = round_trip("fn f(): int { if true { return 1; } else { return 2; } }");
+        assert_eq!(
+            printed,
+            "fn f(): int {\n    if true {\n        return 1;\n    } else {\n        return 2;\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn keeps_precedence_when_printing() {
+        let printed = round_trip("let x = (1 + 2) * 3;");
+        assert_eq!(printed, "let x = (1 + 2) * 3;\n");
+    }
+
+    #[test]
+    fn drops_redundant_parentheses() {
+        let printed = round_trip("let x = ((1 + 2)) * 3;");
+        assert_eq!(printed, "let x = (1 + 2) * 3;\n");
+    }
+
+    #[test]
+    fn parenthesizes_a_right_hand_sum() {
+        let printed = round_trip("let x = 1 + (2 + 3);");
+        assert_eq!(printed, "let x = 1 + (2 + 3);\n");
+    }
+
+    #[test]
+    fn prints_a_function_declaration() {
+        let printed = round_trip("fn add(a: int, b: int): int { return a + b; }");
+        assert_eq!(
+            printed,
+            "fn add(a: int, b: int): int {\n    return a + b;\n}\n"
+        );
+    }
+
+    #[test]
+    fn printing_is_stable_across_repeated_parsing() {
+        // Positions shift between parses, so equality is checked on printed
+        // text. A stable fixed point means the printer and the parser agree
+        // on precedence and shape.
+        let src = "type Point = { x: int, y: int };\nfn area(p: Point): int { return p.x * p.y; }\nlet p = { x: 2, y: 3 };\nlet x = (1 + 2) * 3;\nlet y = if p.x > 0 { 1 } else { 2 };\n";
+        let once = print_program(&parse(tokenize(src).expect("lexes")).expect("parses"));
+        let twice = print_program(&parse(tokenize(&once).expect("lexes")).expect("parses"));
+        assert_eq!(once, twice);
+    }
+}
