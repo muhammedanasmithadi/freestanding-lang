@@ -1,0 +1,33 @@
+// Two: a condition must be a bool. In JavaScript `if (n)`, `if (s)`, and
+// `if (arr)` each mean a different thing, and each is a bug waiting. Here the
+// compiler refuses the whole class, so the comparison is written out once.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+
+// The JavaScript this replaces:
+//   for (const word of words) { if (word) print(word); }
+// A word is present when its length is not zero, and that test is a bool.
+type Words = { one: string, two: string, three: string };
+
+fn describe(words: Words): unit {
+  let first_present = words.one != "";
+  let second_present = words.two != "";
+  let third_present = words.three != "";
+  say("the words that carry something");
+  if first_present { flint_rt_put_str(words.one); nl(); };
+  if second_present { flint_rt_put_str(words.two); nl(); };
+  if third_present { flint_rt_put_str(words.three); nl(); };
+}
+
+fn main(): unit {
+  let words: Words = { one: "alpha", two: "", three: "gamma" };
+  describe(words);
+  say("length is a number, not a bool");
+  flint_rt_put_i64(flint_rt_str_len(words.two)); nl();
+}
+main();

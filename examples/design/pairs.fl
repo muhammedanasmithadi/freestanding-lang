@@ -1,0 +1,48 @@
+// One: a value that may not be there. There is no null, so the absence is a
+// value with the same shape, and a caller reads the tag before the value.
+//
+// A recursive type has no base case here, because there is no option to stop
+// at, so the depth is spelled out. Three rows means three levels.
+
+type Maybe = { tag: int, value: int };
+fn none(): Maybe { return { tag: 0, value: 0 }; }
+fn some(v: int): Maybe { return { tag: 1, value: v }; }
+
+type Row = { key: int, value: int };
+type One = { head: Row };
+type Two = { head: Row, tail: One };
+type Three = { head: Row, tail: Two };
+
+fn find1(rows: One, key: int): Maybe {
+  if rows.head.key == key { return some(rows.head.value); };
+  return none();
+}
+fn find2(rows: Two, key: int): Maybe {
+  if rows.head.key == key { return some(rows.head.value); };
+  return find1(rows.tail, key);
+}
+fn find3(rows: Three, key: int): Maybe {
+  if rows.head.key == key { return some(rows.head.value); };
+  return find2(rows.tail, key);
+}
+
+let rows: Three = {
+  head: { key: 1, value: 111 },
+  tail: { head: { key: 2, value: 222 }, tail: { head: { key: 3, value: 333 } } }
+};
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+
+fn main(): unit {
+  let found = find3(rows, 2);
+  let missing = find3(rows, 9);
+  say("found, tag then value");
+  flint_rt_put_i64(found.tag); flint_rt_put_str(" "); flint_rt_put_i64(found.value); nl();
+  say("missing, tag then value");
+  flint_rt_put_i64(missing.tag); flint_rt_put_str(" "); flint_rt_put_i64(missing.value); nl();
+}
+main();

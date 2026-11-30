@@ -231,6 +231,22 @@ fn a_function_may_call_one_declared_later() {
 }
 
 #[test]
+fn a_function_may_read_a_top_level_binding_from_any_caller() {
+    // A top-level binding lives in a slot of its own. When it lived in the
+    // frame the program ran in, a function called from another function read
+    // whatever memory sat at the offset the binding had used. A binding must be
+    // declared before it is read, which is why the values come first.
+    let (out, status) = run(
+        "globals",
+        &format!(
+            "{PRELUDE}let EMPTY = 0;\nlet NOT_A_DIGIT = 1;\nlet OVERFLOW = 2;\nfn pick(i: int): int {{\n  if i == 0 {{ return EMPTY; }};\n  if i == 1 {{ return NOT_A_DIGIT; }};\n  return OVERFLOW;\n}}\nfn main(): unit {{ show(\"zero\", pick(0)); show(\"one\", pick(1)); show(\"two\", pick(2)); }}\nmain();\n"
+        ),
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "zero=0\none=1\ntwo=2\n");
+}
+
+#[test]
 fn a_recursion_that_never_bottoms_out_reports_the_stack() {
     let (out, status) = run(
         "deep",

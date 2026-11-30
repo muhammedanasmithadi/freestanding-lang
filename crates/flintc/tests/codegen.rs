@@ -205,6 +205,26 @@ fn equality_on_two_records_is_answered_not_refused() {
     let output = run(&[path.as_path(), Path::new("-o"), image.as_path()]);
     assert!(output.status.success(), "the record comparison must build");
 }
+
+#[test]
+fn a_local_and_a_parameter_do_not_share_a_frame_word() {
+    // A comparison holds its left side in a register. When it held a second
+    // frame word instead, that word landed on a parameter, so a function with
+    // a record parameter, a local, and a comparison of two strings read the
+    // field from the wrong place and ran off the record.
+    let path = temp_source(
+        "collide.fl",
+"fn flint_rt_put_byte(b: int): unit {}\nfn flint_rt_put_str(s: string): unit {}\nfn nl(): unit { flint_rt_put_byte(10); }\ntype Card = { one: string, two: string };\nfn show(c: Card, key: string): unit {\n  let same = c.one == key;\n  let other = c.two == key;\n  if same { flint_rt_put_str(c.one); nl(); }; if other { flint_rt_put_str(c.two); nl(); }; }\nlet c: Card = { one: \"first\", two: \"second\" };\nshow(c, \"second\");\n"
+    );
+    let output = run(&[&path, Path::new("--run")]);
+    assert!(
+        output.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&stdout_of(&output)), "second\n");
+}
+
 #[test]
 fn a_file_that_does_not_check_is_refused_before_any_assembly_is_written() {
     let path = temp_source("bad.fl", "let x = 1\nlet y = 2;\n");

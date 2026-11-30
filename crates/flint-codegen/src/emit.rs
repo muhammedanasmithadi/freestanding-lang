@@ -94,7 +94,7 @@ const BRIDGE: &[(&str, Bridge)] = &[
 ];
 
 /// What a name is bound to.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Binding {
     /// A value `frames` up the lexical chain, at `offset` from that frame's
     /// base pointer. The offset is fixed where the binding is made, because the
@@ -104,6 +104,10 @@ enum Binding {
         offset: isize,
         ty: Type,
     },
+    /// A value the program binds at top level, in a slot of its own that no
+    /// frame owns. A frame chain cannot reach one, because the caller of a
+    /// function need not be the function that holds the binding.
+    Global { symbol: String, ty: Type },
     /// A function this emitter defines.
     Fn { symbol: String, ty: Type },
     /// A runtime bridge symbol with no body of its own.
@@ -167,6 +171,10 @@ struct Emitter<'a> {
     out: String,
     /// One descriptor per record type the program compares, in need order.
     record_descriptors: Vec<(Type, String)>,
+    /// How many global slots the program has needed.
+    global_count: usize,
+    /// The `.bss` slots the top-level bindings live in, in need order.
+    globals_text: String,
 }
 
 impl<'a> Emitter<'a> {
@@ -185,6 +193,8 @@ impl<'a> Emitter<'a> {
             declared: Vec::new(),
             out: String::new(),
             record_descriptors: Vec::new(),
+            global_count: 0,
+            globals_text: String::new(),
         }
     }
 
@@ -200,7 +210,34 @@ impl<'a> Emitter<'a> {
                     let resolved = self.resolve(ty, false);
                     self.aliases.insert(name.clone(), resolved);
                 }
-                Stmt::FnDecl { name, .. } => {
+                Stmt::FnDecl { name, body, .. } => {
+                    let empty = matches!(&**body, Expr::Block { stmts, .. } if stmts.is_empty());
+                    if empty {
+                        // An empty body names a runtime symbol, so it binds to
+                        // that symbol rather than to code this file emits. A
+                        // plain function binding would emit a call to a symbol
+                        // no archive defines.
+                        if let Some((symbol, bridge)) =
+                            BRIDGE.iter().find(|(symbol, _)| symbol == name)
+                        {
+                            let params_ty: Vec<Type> = bridge
+                                .params
+                                .iter()
+                                .map(|name| self.builtin(name).unwrap_or(Type::Unit))
+                                .collect();
+                            let ret_ty = self.builtin(bridge.ret).unwrap_or(Type::Unit);
+                            let string_params = string_params(bridge.params);
+                            self.scopes[0].insert(
+                                name.clone(),
+                                Binding::Extern {
+                                    name: symbol.to_string(),
+                                    ty: Type::function(params_ty, ret_ty),
+                                    string_params,
+                                },
+                            );
+                            continue;
+                        }
+                    }
                     let symbol = self.fresh_symbol(name);
                     let ty = self.signature_type(stmt);
                     self.scopes[0].insert(name.clone(), Binding::Fn { symbol, ty });
@@ -351,6 +388,13 @@ impl<'a> Emitter<'a> {
             text.push_str("    .section .rodata\n");
             text.push_str(&self.rodata);
         }
+        if !self.globals_text.is_empty() {
+            text.push_str(
+                "    .bss
+",
+            );
+            text.push_str(&self.globals_text);
+        }
         text.push_str("    .section .note.GNU-stack,\"\",@progbits\n");
         text
     }
@@ -443,6 +487,18 @@ fn signature_in(scopes: &[HashMap<String, Binding>], callee: &Expr) -> Option<(V
     function_type(lookup_in(scopes, name)?)
 }
 
+impl Binding {
+    /// The type a binding carries, when it carries one.
+    fn ty(&self) -> Option<&Type> {
+        match self {
+            Binding::Local { ty, .. } | Binding::Global { ty, .. } | Binding::Fn { ty, .. } => {
+                Some(ty)
+            }
+            Binding::Extern { ty, .. } => Some(ty),
+        }
+    }
+}
+
 /// The parameter types and the return type of a binding, when it holds a
 /// function.
 fn function_type(binding: Binding) -> Option<(Vec<Type>, Type)> {
@@ -451,7 +507,7 @@ fn function_type(binding: Binding) -> Option<(Vec<Type>, Type)> {
             Type::Fn(params, ret) => Some((params, *ret)),
             _ => None,
         },
-        Binding::Local { ty, .. } => match ty {
+        Binding::Local { ty, .. } | Binding::Global { ty, .. } => match ty {
             Type::Fn(params, ret) => Some((params, *ret)),
             _ => None,
         },
@@ -481,6 +537,19 @@ impl Emitter<'_> {
                     let want = ty.as_ref().map(|ty| self.resolve(ty, true));
                     let got = self.expr(init, want.as_ref(), depth);
                     let bound = want.clone().unwrap_or(got);
+                    // A binding the top level makes lives in a slot of its
+                    // own, because a function may read it and no frame chain
+                    // reaches the frame that held it.
+                    if self.frames.len() == 1 {
+                        let symbol = format!("flint_g_{}", self.global_count);
+                        self.global_count += 1;
+                        self.globals_text
+                            .push_str(&format!("{symbol}:\n    .quad 0\n"));
+                        self.line(&format!("movq %rax, {symbol}(%rip)"));
+                        self.declare(name, Binding::Global { symbol, ty: bound }, *pos);
+                        last = Type::Unit;
+                        continue;
+                    }
                     self.slots += 1;
                     let slot = self.slots - 1;
                     let address = self.local_slot(slot);
@@ -784,6 +853,10 @@ impl Emitter<'_> {
                     self.load_local(frames, offset);
                     ty
                 }
+                Some(Binding::Global { symbol, ty }) => {
+                    self.line(&format!("movq {symbol}(%rip), %rax"));
+                    ty
+                }
                 Some(Binding::Fn { symbol, ty }) => {
                     self.line(&format!("leaq {symbol}(%rip), %rax"));
                     ty
@@ -879,13 +952,15 @@ impl Emitter<'_> {
         _pos: Pos,
         depth: usize,
     ) -> Type {
+        // The right side waits in one frame word while the left side evaluates,
+        // and the left side then waits in a register. Two frame words would
+        // reach into the locals the parameters occupy.
         let right = self.temp_slot(depth);
-        let left = self.temp_slot(depth + 1);
         let _ = self.expr(rhs, None, depth);
         self.line(&format!("movq %rax, {right}"));
         let _ = self.expr(lhs, None, depth + 1);
-        self.line(&format!("movq %rax, {left}"));
-        self.line(&format!("movq {left}, %r11"));
+        self.line("movq %rax, %r13");
+        self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdi");
         self.line("movq 8(%r11), %rsi");
         self.line(&format!("movq {right}, %r11"));
@@ -909,17 +984,18 @@ impl Emitter<'_> {
         ty: &Type,
         depth: usize,
     ) -> Type {
+        // One frame word and one register, so the comparison never reaches into
+        // the locals the parameters occupy.
         let right = self.temp_slot(depth);
-        let left = self.temp_slot(depth + 1);
         let _ = self.expr(rhs, None, depth);
         self.line(&format!("movq %rax, {right}"));
         let _ = self.expr(lhs, None, depth + 1);
-        self.line(&format!("movq %rax, {left}"));
+        self.line("movq %rax, %r13");
 
         let descriptor = self
             .record_descriptor(ty, String::new())
             .unwrap_or_default();
-        self.line(&format!("movq {left}, %rdi"));
+        self.line("movq %r13, %rdi");
         self.line(&format!("movq {right}, %rsi"));
         self.line(&format!("leaq {descriptor}(%rip), %rdx"));
         self.line("call flint_rt_record_eq");
@@ -1256,7 +1332,7 @@ impl Emitter<'_> {
         match self.lookup(name)? {
             Binding::Fn { symbol, .. } => Some(symbol),
             Binding::Extern { name, .. } => Some(name),
-            Binding::Local { .. } => None,
+            Binding::Local { .. } | Binding::Global { .. } => None,
         }
     }
 
@@ -1282,9 +1358,7 @@ impl Emitter<'_> {
             Expr::Bool { .. } => Type::Bool,
             Expr::Str { .. } => Type::Str,
             Expr::Var { name, .. } => match lookup_in(scopes, name) {
-                Some(Binding::Local { ty, .. }) => ty,
-                Some(Binding::Fn { ty, .. }) => ty,
-                Some(Binding::Extern { ty, .. }) => ty,
+                Some(binding) => binding.ty().cloned().unwrap_or(Type::Never),
                 None => Type::Never,
             },
             Expr::Unary { op, .. } => match op {
@@ -1691,11 +1765,10 @@ mod tests {
     }
 
     #[test]
-    fn a_value_from_an_outer_frame_reads_that_frames_offset() {
-        // The scratch words of `flint_main` and the scratch words of `get`
-        // differ, so a parameter of one is not read with the offsets of the
-        // other. The value `base` lives in `flint_main`, whose frame holds two
-        // words for the call below.
+    fn a_top_level_binding_is_read_through_a_global_slot() {
+        // A top-level binding lives in a slot of its own. A frame chain cannot
+        // reach it, because the caller of a function need not be the function
+        // whose frame held the binding, so the read is one load.
         let src = "let base = 1;\nfn get(): int { return base; }\nfn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(get(1));\n";
         let text = assembly(src).expect("it emits");
         let get = text
@@ -1703,8 +1776,8 @@ mod tests {
             .nth(1)
             .expect("the function is emitted")
             .to_string();
-        assert!(get.contains("movq (%rbp), %r11"), "{get}");
-        assert!(get.contains("movq -24(%r11), %rax"), "{get}");
+        assert!(get.contains("movq flint_g_0(%rip), %rax"), "{get}");
+        assert!(text.contains(".bss"), "{text}");
     }
 
     #[test]

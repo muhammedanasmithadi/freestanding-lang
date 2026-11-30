@@ -241,3 +241,15 @@ cargo run --bin flintc -- examples/codegen/if_chain.fl --run
 ## Sources
 
 `docs/research.md` lists every source, what was fetched, and when.
+
+## Design examples
+
+`examples/design/` holds four programs that each exercise one decision. Each one
+is runnable with `flintc examples/design/<name>.fl --run`.
+
+| Program | Decision it exercises |
+|---|---|
+| `pairs.fl` | Absence is a value. A lookup returns a record whose tag comes first |
+| `truthiness.fl` | A condition must be a bool. Every comparison is written out |
+| `arena.fl` | Nothing is freed, because nothing needs to be |
+| `errors.fl` | A failure travels in the return type |

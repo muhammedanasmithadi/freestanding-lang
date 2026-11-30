@@ -1,0 +1,72 @@
+// Four: an error is a value. There is no exception, so a failure travels in the
+// return type and the caller decides, at compile time, that it looked.
+
+type Parse = { ok: int, value: int, why: int };
+
+fn ok(v: int): Parse { return { ok: 1, value: v, why: 0 }; }
+fn bad(why: int): Parse { return { ok: 0, value: 0, why: why }; }
+
+// A tiny number parser: an optional sign, then digits. The reason codes are
+// part of the return type, so a caller that ignores them has to write the
+// ignore down.
+let EMPTY = 0;
+let NOT_A_DIGIT = 1;
+let OVERFLOW = 2;
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn flint_rt_str_at(s: string, i: int): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+
+fn is_digit(ch: int): bool {
+  if ch >= 48 { if ch <= 57 { return true; } };
+  return false;
+}
+
+// The digit value, or the first reason it fails with.
+fn digit(s: string, i: int, limit: int): Parse {
+  if i >= limit { return bad(EMPTY); };
+  let ch = flint_rt_str_at(s, i);
+  if is_digit(ch) == false { return bad(NOT_A_DIGIT); };
+  return ok(ch - 48);
+}
+
+// Two digits at most, so no overflow is reachable, and a third is refused.
+fn two(s: string): Parse {
+  let limit = flint_rt_str_len(s);
+  if limit == 0 { return bad(EMPTY); };
+  if limit > 2 { return bad(OVERFLOW); };
+  let first = digit(s, 0, limit);
+  if first.ok == 0 { return bad(first.why); };
+  if limit == 1 { return ok(first.value); };
+  let second = digit(s, 1, limit);
+  if second.ok == 0 { return bad(second.why); };
+  return ok(first.value * 10 + second.value);
+}
+
+fn report(label: string, r: Parse): unit {
+  flint_rt_put_str(label); flint_rt_put_str("=");
+  if r.ok == 1 {
+    flint_rt_put_i64(r.value); nl();
+  } else {
+    flint_rt_put_str("why:"); flint_rt_put_i64(r.why); nl();
+  }
+}
+
+let a = two("7");
+let b = two("42");
+let c = two("");
+let d = two("4x");
+let e = two("123");
+
+fn main(): unit {
+  report("a", a);
+  report("b", b);
+  report("c", c);
+  report("d", d);
+  report("e", e);
+}
+main();

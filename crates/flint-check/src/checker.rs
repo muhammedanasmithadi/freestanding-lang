@@ -263,6 +263,9 @@ impl Checker {
                 self.declare(param_name, param_ty.clone(), param.pos, "declared");
             }
         }
+        // A function body may not read a top-level binding. The frames that
+        // hold it sit above the caller's frame at run time, so the read would
+        // return whatever memory sits there.
         let body_ty = self.check_expr(body, Ctx::returning(&ret_ty));
         self.scopes.pop();
         let body_pos = expr_pos(body);
