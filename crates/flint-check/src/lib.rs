@@ -6,6 +6,7 @@
 
 pub mod checker;
 pub mod errors;
+pub mod runtime;
 pub mod types;
 
 pub use checker::check_program;

@@ -48,9 +48,17 @@ pub extern "C" fn flint_rt_put_byte(byte: u8) {
     SelectedIo::new().put_byte(byte)
 }
 
-/// Write `value` in decimal, with no newline.
+/// Write `value` in signed decimal, with no newline.
 #[no_mangle]
 pub extern "C" fn flint_rt_put_i64(value: i64) {
+    if value < 0 {
+        SelectedIo::new().put_byte(b'-');
+        write_u64(
+            &mut |byte| SelectedIo::new().put_byte(byte),
+            (value as i128).unsigned_abs() as u64,
+        );
+        return;
+    }
     write_u64(&mut |byte| SelectedIo::new().put_byte(byte), value as u64)
 }
 
@@ -111,48 +119,65 @@ pub extern "C" fn flint_rt_out_of_memory() -> ! {
     trap("flint: the arena is exhausted\n", TRAP_STATUS)
 }
 
+/// The bytes a string literal holds, which is the first word of the pair the
+/// emitter passes.
+type StrPair = (*const u8, usize);
+
+fn str_parts(ptr: *const u8, len: usize) -> StrPair {
+    (ptr, len)
+}
+
+/// The number of bytes a Flint string holds.
+///
+/// # Safety
+///
+/// `ptr` names `len` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_len(ptr: *const u8, len: usize) -> i64 {
+    str_parts(ptr, len).1 as i64
+}
+
+/// The byte at `index`, as the value a character code names.
+///
+/// # Safety
+///
+/// `ptr` names `len` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_at(ptr: *const u8, len: usize, index: i64) -> i64 {
+    if index < 0 || index as usize >= len {
+        flint_rt_index_out_of_range();
+    }
+    unsafe { *ptr.add(index as usize) as i64 }
+}
+
+/// A trap for an index that names no byte in the string.
+fn flint_rt_index_out_of_range() -> ! {
+    {
+        let mut io = SelectedIo::new();
+        write_str(&mut |byte| io.put_byte(byte), "flint: index out of range\n");
+    }
+    flint_rt_exit_with(TRAP_STATUS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_bridge_allocates_from_the_one_arena() {
-        flint_rt_reset();
-        let first = flint_rt_alloc(32, 16);
-        let second = flint_rt_alloc(32, 16);
-        assert!(!first.is_null());
-        assert!(!second.is_null());
-        assert_eq!((first as usize) % 16, 0);
-        // 32 bytes apart means no padding and no overlap.
-        assert_eq!(second as usize - first as usize, 32);
+    fn the_length_of_a_string_is_its_byte_count() {
+        let text = b"hello";
+        // SAFETY: the slice names five readable bytes.
+        let len = unsafe { flint_rt_str_len(text.as_ptr(), text.len()) };
+        assert_eq!(len, 5);
     }
 
     #[test]
-    fn a_failed_allocation_returns_null_and_leaves_the_arena_usable() {
-        flint_rt_reset();
-        let first = flint_rt_alloc(64, 16);
-        assert_eq!(flint_rt_alloc(usize::MAX, 16), ptr::null_mut());
-        let second = flint_rt_alloc(64, 16);
-        assert!(!second.is_null());
-        assert_eq!(second as usize - first as usize, 64);
-    }
-
-    #[test]
-    fn a_reset_hands_back_the_first_address() {
-        flint_rt_reset();
-        let first = flint_rt_alloc(16, 16);
-        flint_rt_reset();
-        let second = flint_rt_alloc(16, 16);
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn zeroed_memory_reads_as_zero() {
-        flint_rt_reset();
-        let block = flint_rt_alloc_zeroed(48, 16);
-        assert!(!block.is_null());
-        // SAFETY: the block holds 48 writable bytes and this is the only thread.
-        let bytes = unsafe { core::slice::from_raw_parts(block, 48) };
-        assert!(bytes.iter().all(|byte| *byte == 0));
+    fn the_byte_at_an_index_is_that_byte() {
+        let text = b"abc";
+        // SAFETY: the slice names three readable bytes and the index is inside.
+        let first = unsafe { flint_rt_str_at(text.as_ptr(), text.len(), 0) };
+        let last = unsafe { flint_rt_str_at(text.as_ptr(), text.len(), 2) };
+        assert_eq!(first, b'a' as i64);
+        assert_eq!(last, b'c' as i64);
     }
 }

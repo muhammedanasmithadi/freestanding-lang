@@ -22,56 +22,73 @@ const INT64_MIN: i64 = -9223372036854775808;
 
 /// A runtime symbol a Flint declaration names with an empty body.
 struct Bridge {
-    /// The Flint parameter type the declaration writes, when it takes one.
-    param: Option<&'static str>,
-    /// True when the single argument is a Flint string, which the emitter
-    /// expands into the pointer and the length the bridge takes.
-    takes_string: bool,
+    /// The Flint parameter types the declaration writes, in order.
+    params: &'static [&'static str],
+    /// The Flint return type the declaration writes.
+    ret: &'static str,
+}
+
+/// The positions of the parameters a bridge call expands, where a Flint string
+/// becomes the two words that carry it.
+fn string_params(params: &[&str]) -> Vec<usize> {
+    params
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| **name == "string")
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// The runtime bridge a program may call, and how each symbol wants its
 /// arguments.
-const BRIDGE: [(&str, Bridge); 6] = [
+const BRIDGE: &[(&str, Bridge)] = &[
     (
         "flint_rt_put_byte",
         Bridge {
-            param: Some("int"),
-            takes_string: false,
+            params: &["int"],
+            ret: "unit",
         },
     ),
     (
         "flint_rt_put_i64",
         Bridge {
-            param: Some("int"),
-            takes_string: false,
+            params: &["int"],
+            ret: "unit",
         },
     ),
     (
         "flint_rt_put_bool",
         Bridge {
-            param: Some("bool"),
-            takes_string: false,
+            params: &["bool"],
+            ret: "unit",
         },
     ),
     (
         "flint_rt_put_str",
         Bridge {
-            param: Some("string"),
-            takes_string: true,
+            params: &["string"],
+            ret: "unit",
         },
     ),
     (
         "flint_rt_exit_with",
         Bridge {
-            param: Some("int"),
-            takes_string: false,
+            params: &["int"],
+            ret: "unit",
         },
     ),
     (
-        "flint_rt_reset",
+        "flint_rt_str_len",
         Bridge {
-            param: None,
-            takes_string: false,
+            params: &["string"],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_str_at",
+        Bridge {
+            params: &["string", "int"],
+            ret: "int",
         },
     ),
 ];
@@ -93,7 +110,9 @@ enum Binding {
     Extern {
         name: String,
         ty: Type,
-        takes_string: bool,
+        /// The positions of the arguments a call expands, where a Flint string
+        /// becomes the two words that carry it.
+        string_params: Vec<usize>,
     },
 }
 
@@ -535,19 +554,20 @@ impl Emitter<'_> {
         };
         let empty = matches!(&**body, Expr::Block { stmts, .. } if stmts.is_empty());
         if empty {
-            if let Some(bridge) = BRIDGE.iter().find(|(symbol, _)| symbol == name) {
+            if let Some((symbol, bridge)) = BRIDGE.iter().find(|(symbol, _)| symbol == name) {
                 let params_ty: Vec<Type> = bridge
-                    .1
-                    .param
+                    .params
                     .iter()
                     .map(|name| self.builtin(name).unwrap_or(Type::Unit))
                     .collect();
+                let ret_ty = self.builtin(bridge.ret).unwrap_or(Type::Unit);
+                let string_positions = string_params(bridge.params);
                 self.declare(
                     name,
                     Binding::Extern {
-                        name: name.clone(),
-                        ty: Type::function(params_ty, Type::Unit),
-                        takes_string: bridge.1.takes_string,
+                        name: symbol.to_string(),
+                        ty: Type::function(params_ty, ret_ty),
+                        string_params: string_positions,
                     },
                     *pos,
                 );
@@ -1049,15 +1069,38 @@ impl Emitter<'_> {
         };
         match self.direct_symbol(callee) {
             Some(symbol) => {
-                // A bridge that takes a Flint string wants the bytes pointer and
-                // the length, so the pair the string value points at is split.
-                if self.takes_string(callee) && args.len() == 1 {
-                    self.line(&format!("movq {}, %rdi", self.temp_slot(depth)));
-                    self.line("movq (%rdi), %r11");
-                    self.line("movq 8(%rdi), %rsi");
-                    self.line("movq %r11, %rdi");
-                } else {
-                    for (index, reg) in ARG_REGS.iter().enumerate().take(args.len()) {
+                // A string argument costs two registers, because the pointer and
+                // the length travel separately, so the operands are laid out in
+                // order and only then given their registers.
+                let expands = self.string_params(callee);
+                let mut words: Vec<(usize, bool)> = Vec::new();
+                for (index, arg) in args.iter().enumerate() {
+                    words.push((index, false));
+                    if expands.contains(&index) {
+                        let _ = arg;
+                        words.push((index, true));
+                    }
+                }
+                if words.len() > ARG_REGS.len() {
+                    self.error(
+                        CodegenCode::TooManyArguments,
+                        pos,
+                        format!(
+                            "`{}` wants {} words of arguments, and six registers carry them",
+                            symbol,
+                            words.len()
+                        ),
+                    );
+                }
+                for (register, (index, is_length)) in words.iter().enumerate() {
+                    let reg = ARG_REGS[register];
+                    if *is_length {
+                        self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
+                        self.line(&format!("movq 8(%r11), {reg}"));
+                    } else if expands.contains(index) {
+                        self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
+                        self.line(&format!("movq (%r11), {reg}"));
+                    } else {
                         self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
                     }
                 }
@@ -1080,12 +1123,16 @@ impl Emitter<'_> {
         signature_in(&self.scopes, callee)
     }
 
-    /// True when the callee names a bridge that takes a Flint string.
-    fn takes_string(&self, callee: &Expr) -> bool {
+    /// The positions of the arguments a named bridge expands, where a Flint
+    /// string becomes the two words that carry it.
+    fn string_params(&self, callee: &Expr) -> Vec<usize> {
         let Expr::Var { name, .. } = callee else {
-            return false;
+            return Vec::new();
         };
-        matches!(self.lookup(name), Some(Binding::Extern { takes_string, .. }) if takes_string)
+        match self.lookup(name) {
+            Some(Binding::Extern { string_params, .. }) => string_params.clone(),
+            _ => Vec::new(),
+        }
     }
 
     /// The symbol a plain callee names, when the call can be direct.

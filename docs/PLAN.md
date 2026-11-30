@@ -44,7 +44,7 @@ recognise.
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
-| 6 | Port one TypeScript module | Outputs match the original on identical inputs | next |
+| 6 | Port one TypeScript module | Outputs match the original on identical inputs | done |
 
 A stage that cannot pass its gate does not advance. That rule exists because a
 compiler fails in ways a green build hides.
@@ -93,7 +93,12 @@ that forbids a construct and one that lints it.
 1. **Detection of a missing gate beats polish.** Stage 3 shipped a symbol check
    and a real link check. A symbol check alone says nothing about whether a
    linker can produce an image.
-2. **Strings live in read-only memory.** A string literal is a pointer to a
+2. **A port reveals grammar the examples hid.** The generated examples put an
+   `if` statement last in its block, so its trailing semicolon never appeared.
+   The port puts statements after an `if`, and the parser refuses the file. The
+   rule is real and the examples were lucky. A language whose grammar only the
+   generated tests exercise is a grammar with untested corners.
+3. **Strings live in read-only memory. A string literal is a pointer to a
    static pointer and length pair. It allocates nothing, so a program that
    prints text needs no arena at all.
 3. **One machine word per value.** Integers and booleans travel in registers.

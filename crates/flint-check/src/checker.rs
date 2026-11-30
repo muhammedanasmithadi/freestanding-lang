@@ -11,11 +11,11 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::errors::{Code, Diagnostic};
+use crate::runtime;
+use crate::types::{record, RecordField, Type};
 use flint_lexer::Pos;
 use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp};
-
-use crate::errors::{Code, Diagnostic};
-use crate::types::{record, RecordField, Type};
 
 /// Check a whole program and return every diagnostic it finds. The list is
 /// ordered by the position of the failure.
@@ -220,6 +220,42 @@ impl Checker {
     }
 
     fn check_fn(&mut self, name: &str, params: &[Param], ret: Option<&TypeExpr>, body: &Expr) {
+        // A declaration with an empty body names a runtime symbol, so its
+        // signature is compared against the table the runtime answers. Without
+        // that check the declaration is the only place a signature can drift.
+        let empty = matches!(body, Expr::Block { stmts, .. } if stmts.is_empty());
+        if empty {
+            if let Some(entry) = runtime::find(name) {
+                let (wanted_params, wanted_ret) = runtime::signature(entry);
+                let (found_params, found_ret) = self.signature(params, ret, false);
+                if found_params != wanted_params || found_ret != wanted_ret {
+                    self.diag(
+                        Code::RuntimeSignatureMismatch,
+                        format!(
+                            "`{name}` declares {} but the runtime answers {}",
+                            Spell {
+                                params: &found_params,
+                                ret: &found_ret
+                            },
+                            Spell {
+                                params: &wanted_params,
+                                ret: &wanted_ret
+                            }
+                        ),
+                        expr_pos(body),
+                    );
+                    return;
+                }
+                self.scopes.push(HashMap::new());
+                for (param, param_ty) in params.iter().zip(found_params) {
+                    if let Some(param_name) = &param.name {
+                        self.declare(param_name, param_ty, param.pos, "declared");
+                    }
+                }
+                self.scopes.pop();
+                return;
+            }
+        }
         let (param_types, ret_ty) = self.signature(params, ret, true);
         self.scopes.push(HashMap::new());
         for (param, param_ty) in params.iter().zip(param_types.iter()) {
@@ -764,5 +800,24 @@ fn expr_pos(expr: &Expr) -> Pos {
         | Expr::Record { pos, .. }
         | Expr::If { pos, .. }
         | Expr::Block { pos, .. } => *pos,
+    }
+}
+
+/// A signature spelled out for a diagnostic, as a Flint declaration writes it.
+struct Spell<'a> {
+    params: &'a [Type],
+    ret: &'a Type,
+}
+
+impl<'a> std::fmt::Display for Spell<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "(")?;
+        for (index, param) in self.params.iter().enumerate() {
+            if index > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{param}")?;
+        }
+        write!(f, ") => {}", self.ret)
     }
 }

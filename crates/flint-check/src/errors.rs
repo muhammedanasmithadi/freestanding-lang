@@ -49,6 +49,9 @@ pub enum Code {
     ReturnTypeMismatch,
     /// A `let` whose initializer type is not the annotated type.
     AnnotationMismatch,
+    /// A declaration of a runtime symbol whose signature is not the one the
+    /// runtime answers.
+    RuntimeSignatureMismatch,
     /// The two branches of an `if` have different types.
     BranchTypeMismatch,
 }
@@ -76,6 +79,7 @@ impl Code {
             Code::ArgumentTypeMismatch => "E_ARGUMENT_TYPE_MISMATCH",
             Code::ReturnTypeMismatch => "E_RETURN_TYPE_MISMATCH",
             Code::AnnotationMismatch => "E_ANNOTATION_MISMATCH",
+            Code::RuntimeSignatureMismatch => "E_RUNTIME_SIGNATURE_MISMATCH",
             Code::BranchTypeMismatch => "E_BRANCH_TYPE_MISMATCH",
         }
     }
@@ -125,6 +129,7 @@ mod tests {
         Code::ArgumentTypeMismatch,
         Code::ReturnTypeMismatch,
         Code::AnnotationMismatch,
+        Code::RuntimeSignatureMismatch,
         Code::BranchTypeMismatch,
     ];
 

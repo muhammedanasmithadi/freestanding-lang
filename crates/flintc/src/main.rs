@@ -149,10 +149,20 @@ fn parse_args(args: &[String]) -> Options {
 
 /// The workspace root, found by walking up from the working directory.
 fn workspace_root() -> Option<PathBuf> {
+    workspace_root_from(None)
+}
+
+/// The workspace root, found from the directory given, else from the directory
+/// the program was called in, else from the binary. A program that names a file
+/// inside the workspace works no matter which directory it is called from.
+fn workspace_root_from(start: Option<&Path>) -> Option<PathBuf> {
     if let Ok(root) = std::env::var("FLINT_ROOT") {
         return Some(PathBuf::from(root));
     }
-    let mut dir = std::env::current_dir().ok()?;
+    let mut dir = match start {
+        Some(dir) => dir.to_path_buf(),
+        None => std::env::current_dir().ok()?,
+    };
     loop {
         if dir
             .join("crates")
@@ -168,33 +178,37 @@ fn workspace_root() -> Option<PathBuf> {
     }
 }
 
-/// The archive the generated code links against, built for the host with no
-/// default features so the runtime carries no program of its own.
-fn runtime_archive() -> Option<PathBuf> {
-    if let Ok(target) = std::env::var("FLINT_TARGET") {
-        return Some(PathBuf::from(target).join("release").join("libflint_rt.a"));
-    }
-    workspace_root().map(|root| root.join("target").join("release").join("libflint_rt.a"))
+/// The workspace root that holds a source file.
+fn workspace_for(source: &Path) -> Option<PathBuf> {
+    let start = std::fs::canonicalize(source)
+        .ok()
+        .and_then(|path| path.parent().map(|parent| parent.to_path_buf()));
+    workspace_root_from(start.as_deref())
 }
 
-/// Build the runtime archive when it is not there, so a first build works.
-fn ensure_archive(archive: &Path) -> Result<(), String> {
-    if archive.exists() {
-        return Ok(());
+/// The archive inside a workspace the generated code links against.
+fn runtime_archive_in(root: &Path) -> PathBuf {
+    if let Ok(target) = std::env::var("FLINT_TARGET") {
+        return PathBuf::from(target).join("release").join("libflint_rt.a");
     }
-    let Some(root) = workspace_root() else {
-        return Err(format!(
-            "the runtime archive {} is missing, and no workspace holds it",
-            archive.display()
-        ));
-    };
+    root.join("target").join("release").join("libflint_rt.a")
+}
+
+/// Build the runtime archive every time, because a stale one links against
+/// symbols that no longer exist and the failure arrives as a linker message.
+/// Cargo makes the rebuild incremental, so a run that changed nothing is quick.
+fn build_archive(archive: &Path, root: &Path) -> Result<(), String> {
+    let root = root.to_path_buf();
     let status = Command::new("cargo")
         .arg("build")
+        .arg("--quiet")
         .arg("-p")
         .arg("flint-rt")
         .arg("--release")
         .arg("--no-default-features")
         .current_dir(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map_err(|err| format!("cannot run cargo: {err}"))?;
     if !status.success() {
@@ -237,11 +251,14 @@ fn assembly_path(output: &Path) -> PathBuf {
 }
 
 /// Assemble the generator's text and link it against the runtime.
-fn build_image(assembly: &Path, output: &Path) -> Result<(), String> {
-    let archive = runtime_archive().ok_or_else(|| {
-        "no workspace holds the runtime archive, so nothing can be linked".to_string()
-    })?;
-    ensure_archive(&archive)?;
+fn build_image(assembly: &Path, output: &Path, source: &Path) -> Result<(), String> {
+    let root = workspace_for(source)
+        .or_else(workspace_root)
+        .ok_or_else(|| {
+            "no workspace holds the runtime archive, so nothing can be linked".to_string()
+        })?;
+    let archive = runtime_archive_in(&root);
+    build_archive(&archive, &root)?;
     let object = output.with_extension("o");
     let assemble = Command::new("as")
         .arg(assembly)
@@ -376,7 +393,7 @@ fn main() -> ExitCode {
                     if options.mode == Mode::Emit {
                         return ExitCode::SUCCESS;
                     }
-                    if let Err(err) = build_image(&assembly, &output) {
+                    if let Err(err) = build_image(&assembly, &output, &path) {
                         eprintln!("{}: {err}", path.display());
                         return ExitCode::FAILURE;
                     }

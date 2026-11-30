@@ -1,0 +1,182 @@
+// A port of the GSTIN validator in /home/anas/Projects/gst-validator/src/gst.js.
+//
+// The TypeScript original returns a record per input, with a verdict, a reason,
+// and the parsed pieces. This port prints one line per input in the shared
+// format that scripts/ts-reference.mjs prints, and the gate is that the two
+// agree on every byte:
+//
+//   valid reason_code checksum_code length state_code entity last_char
+//
+// The language has no loop and no string comparison, so both walks are
+// recursive and every character test works on the byte the string holds.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn flint_rt_str_at(s: string, i: int): int {}
+
+fn nl(): unit { flint_rt_put_byte(10); }
+fn space(): unit { flint_rt_put_byte(32); }
+fn show(v: int): unit { flint_rt_put_i64(v); }
+
+// normalize: skip the leading spaces, then read the fifteen characters that
+// follow, uppercased as we go.
+fn first(s: string, i: int): int {
+  if i >= flint_rt_str_len(s) { return i; };
+  if flint_rt_str_at(s, i) == 32 { return first(s, i + 1); };
+  return i;
+}
+
+// The spaces the normalized string does not count, at the end.
+fn trailing(s: string, i: int): int {
+  if i < 0 { return 0; };
+  if flint_rt_str_at(s, i) == 32 { return 1 + trailing(s, i - 1); };
+  return 0;
+}
+
+// The length the TypeScript normalize produces: the raw length, less the
+// leading and trailing spaces it strips.
+fn norm_len(s: string): int {
+  let total = flint_rt_str_len(s);
+  let lead = first(s, 0);
+  if lead >= total { return 0; };
+  return total - lead - trailing(s, total - 1);
+}
+
+fn at(s: string, i: int): int {
+  let b = flint_rt_str_at(s, first(s, 0) + i);
+  if b >= 97 { return b - 32; };
+  return b;
+}
+
+// The character tests, on byte codes.
+fn is_digit(b: int): int { if b >= 48 { if b <= 57 { return 1; } }; return 0; }
+fn is_alpha(b: int): int { if b >= 65 { if b <= 90 { return 1; } }; return 0; }
+fn is_alnum(b: int): int { if is_digit(b) == 1 { return 1; }; if is_alpha(b) == 1 { return 1; }; return 0; }
+
+// The charset value of one character, or -1 when it is not in the charset.
+fn val(b: int): int {
+  if is_digit(b) == 1 { return b - 48; };
+  if is_alpha(b) == 1 { return b - 55; };
+  return -1;
+}
+
+// The checksum walk, positions 0 through 13, or -1 when a character is not in
+// the charset.
+fn sum_at(s: string, i: int): int {
+  if i == 14 { return 0; };
+  let v = val(at(s, i));
+  if v < 0 { return -1; };
+  // A conditional value, because Flint has no assignment to change a binding.
+  let w = if i % 2 == 1 { 2; } else { 1; };
+  let p = v * w;
+  let rest = sum_at(s, i + 1);
+  if rest < 0 { return -1; };
+  return p / 36 + p % 36 + rest;
+}
+
+// The character code the checksum names, or -1 when the prefix is not valid.
+fn check_char(s: string): int {
+  let sum = sum_at(s, 0);
+  if sum < 0 { return -1; };
+  let code = (36 - sum % 36) % 36;
+  if code < 10 { return 48 + code; };
+  return 55 + code;
+}
+
+// The PAN walk, positions 2 through 11: five letters, four digits, one letter.
+// Each position is a conditional value, because Flint has no assignment.
+fn pan_digit(s: string, i: int): int {
+  if i >= 2 { if i <= 6 { if is_alpha(at(s, i)) == 1 { return 1; } } };
+  if i >= 7 { if i <= 10 { if is_digit(at(s, i)) == 1 { return 1; } } };
+  if i == 11 { if is_alpha(at(s, i)) == 1 { return 1; } };
+  return 0;
+}
+
+fn pan_ok(s: string, i: int): int {
+  if i == 12 { return 1; };
+  if pan_digit(s, i) == 0 { return 0; };
+  return pan_ok(s, i + 1);
+}
+
+// The state code, as a number, or -1.
+fn state_num(s: string): int {
+  let hi = at(s, 0);
+  let lo = at(s, 1);
+  if is_digit(hi) == 0 { return -1; };
+  if is_digit(lo) == 0 { return -1; };
+  return (hi - 48) * 10 + (lo - 48);
+}
+
+type Verdict = {
+  valid: int,
+  code: int,
+  checksum: int,
+  len: int,
+  state: int,
+  entity: int,
+  last: int
+};
+
+fn verdict(s: string): Verdict {
+  let len = norm_len(s);
+  if len == 0 { return { valid: 0, code: 1, checksum: -1, len: 0, state: -1, entity: -1, last: -1 }; };
+  if len != 15 { return { valid: 0, code: 2, checksum: -1, len: len, state: -1, entity: -1, last: -1 }; };
+
+  // The checksum is computed first, because the TypeScript fills every parsed
+  // field before it decides, so an invalid verdict still reports them.
+  let want = check_char(s);
+  let got = at(s, 14);
+
+  let state = state_num(s);
+  if state < 1 { return { valid: 0, code: 3, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+  if state > 38 { return { valid: 0, code: 3, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+  if pan_ok(s, 2) == 0 { return { valid: 0, code: 4, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+  if is_alnum(at(s, 12)) == 0 { return { valid: 0, code: 5, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+  if at(s, 13) != 90 { return { valid: 0, code: 6, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+  if want != got { return { valid: 0, code: 7, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got }; };
+
+  return { valid: 1, code: 0, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
+}
+
+fn row(s: string): unit {
+  let v = verdict(s);
+  show(v.valid);
+  space();
+  show(v.code);
+  space();
+  show(v.checksum);
+  space();
+  show(v.len);
+  space();
+  show(v.state);
+  space();
+  show(v.entity);
+  space();
+  show(v.last);
+  nl();
+}
+
+fn main(): unit {
+  row("09AAFCN9008F1ZE");
+  row("09ABICS2568K1ZQ");
+  row("27AAECE1935G1ZX");
+  row(" 09aafcn9008f1ze ");
+  row("");
+  row("short");
+  row("09AAFCN9008F1Z");
+  row("00AAFCN9008F1ZE");
+  row("39AAFCN9008F1ZE");
+  row("9AAAFCN9008F1ZE");
+  row("09AAA1CN9008F1ZE");
+  row("09AAFCN9008F1YE");
+  row("09AAFCN9008F1Z1");
+  row("07AAFCN9008F1ZE");
+  row("24AAFCN9008F1ZE");
+  row("24ABICS2568K1ZV");
+  row("10AAACB8173F1ZW");
+  row("33AAAFF7015M1ZL");
+}
+
+main();

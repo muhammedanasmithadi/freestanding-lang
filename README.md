@@ -175,10 +175,28 @@ and mangled a literal backslash, the loader captured a baud divisor as output,
 and a variadic ioctl call that left the third register undefined made the kernel
 refuse the run.
 
+## What the port proved
+
+The last slice ported a real TypeScript module and measured it. The GSTIN
+validator in /home/anas/Projects/gst-validator/src/gst.js checks a fifteen
+character tax identifier with a checksum over a character set. The port lives at
+`examples/ported/gstin.fl`, and `scripts/port-check.sh` runs all of it:
+
+```
+PASS the port prints the same bytes the module prints
+PASS the port prints the same bytes on the machine with no OS
+PASS the workspace tests pass with the port in place
+```
+
+The same eighteen inputs go to the module in Node, to the port on Linux, and to
+the port booted under KVM. All three agree byte for byte.
+
 ## Slice 5 is done, and what was left open
 
-One TypeScript module ported to Flint is the last slice. The gate is that its
-outputs match the original on identical inputs.
+The module is ported and the gates pass. What the port left open is the shape of
+the language it revealed: an `if` statement needs its own semicolon when another
+statement follows, and the language has no string comparison, so a port that
+compares characters compares byte codes. Both are recorded in docs/PLAN.md.
 
 ## How to run it
 
@@ -188,6 +206,7 @@ cargo clippy --workspace --all-targets
 scripts/freestanding-check.sh
 scripts/codegen-check.sh
 scripts/boot-check.sh
+scripts/port-check.sh
 cargo run --bin flintc -- examples/hello.fl
 cargo run --bin flintc -- examples/codegen/if_chain.fl --run
 ```
