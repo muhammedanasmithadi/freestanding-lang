@@ -31,6 +31,10 @@ pub const KVM_SET_REGS: usize = 0x4090ae82;
 pub const KVM_GET_SREGS: usize = 0x8138ae83;
 /// `KVM_SET_SREGS`.
 pub const KVM_SET_SREGS: usize = 0x4138ae84;
+/// `KVM_SET_MSRS`, which writes model specific registers the guest cannot write.
+pub const KVM_SET_MSRS: usize = 0x4008ae89;
+/// `IA32_EFER`, the register that carries long mode enable.
+pub const MSR_EFER: u32 = 0xc000_0080;
 
 /// The ioctl return value that means the call failed.
 pub const IOCTL_ERROR: i32 = -1;
@@ -179,6 +183,17 @@ pub struct KvmSegment {
 }
 
 const _: () = assert!(size_of::<KvmSegment>() == 24);
+
+impl KvmSegment {
+    /// A segment register that holds nothing, which the local descriptor table
+    /// and any register the loader does not load needs.
+    pub fn unusable() -> Self {
+        Self {
+            unusable: 1,
+            ..Self::default()
+        }
+    }
+}
 
 /// `struct kvm_dtable`, the shape a GDTR or an IDTR holds.
 #[repr(C)]
@@ -381,6 +396,11 @@ impl IoAccess {
         }
     }
 
+    /// Where the kernel puts the bytes of this access.
+    pub fn data_offset(&self) -> u64 {
+        unsafe { io_data_offset(self.run) }
+    }
+
     /// Where access number `index` keeps its bytes.
     fn at(&self, index: u32) -> usize {
         // SAFETY: the buffer is mapped and the offset sits inside it.
@@ -411,6 +431,20 @@ impl RunBuffer {
     /// The io access that exit describes.
     pub fn io(&self) -> IoAccess {
         IoAccess::new(self.run)
+    }
+
+    /// Clear the flag that asks the kernel to stop at the next instruction.
+    ///
+    /// The kernel sets it while the guest is halted with an interrupt pending,
+    /// and  refuses to run again while it stays set. Clearing it before
+    /// each run costs one byte write and keeps a guest that pauses from wedging
+    /// the loader.
+    pub fn clear_immediate_exit(&self) {
+        // SAFETY: the buffer is mapped, and the flag is a byte at offset one,
+        // which the kernel documents as the immediate exit flag.
+        unsafe {
+            *(self.run as *mut u8).add(1) = 0;
+        }
     }
 }
 
@@ -449,4 +483,47 @@ pub fn sleep_ms(ms: u64) {
     // SAFETY: the request is a local the kernel reads, and no signal interrupts
     // this pause, so no backup buffer is needed.
     let _ = unsafe { nanosleep(&request, std::ptr::null_mut()) };
+}
+
+/// One model specific register write, as the kernel reads it.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct KvmMsrEntry {
+    /// The register number.
+    pub index: u32,
+    /// Padding the kernel reserves.
+    pub reserved: u32,
+    /// The value the register takes.
+    pub data: u64,
+}
+
+/// The list of register writes one `KVM_SET_MSRS` carries.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct KvmMsrs {
+    /// How many entries follow.
+    pub nmsrs: u32,
+    /// Padding the kernel reserves.
+    pub pad: u32,
+    /// The writes, in order. The kernel reads the first `nmsrs` of them.
+    pub entries: [KvmMsrEntry; 8],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_msr_shapes_match_the_kernel() {
+        assert_eq!(size_of::<KvmMsrEntry>(), 16);
+        assert_eq!(size_of::<KvmMsrs>(), 136);
+        assert_eq!(size_of::<KvmMsrs>() - 8, 8 * size_of::<KvmMsrEntry>());
+    }
+
+    #[test]
+    fn the_msrs_ioctl_names_the_right_request() {
+        // Measured from /usr/include/linux/kvm.h on the machine this runs on.
+        assert_eq!(KVM_SET_MSRS, 0x4008ae89);
+        assert_eq!(MSR_EFER, 0xc000_0080);
+    }
 }

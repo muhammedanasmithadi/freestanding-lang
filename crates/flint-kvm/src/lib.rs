@@ -71,6 +71,7 @@ pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
     let (image, _segments) = elf::load(path, guest.bytes())?;
     let pml4 = machine::write_page_tables(guest.bytes(), GUEST_MEMORY_BYTES)?;
     let gdt_base = machine::write_gdt(guest.bytes())?;
+    machine::write_trampoline(guest.bytes())?;
 
     let device = Device::open()?;
     device.check_api_version()?;
@@ -78,8 +79,11 @@ pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
     vm.attach(&guest.region())?;
     let mut vcpu = vm.create_vcpu()?;
     let run = vcpu.map_run()?;
-    vcpu.set_regs(&machine::regs(image.entry, GUEST_MEMORY_BYTES));
+    vcpu.set_regs(&machine::regs(image.entry));
     vcpu.set_sregs(&machine::sregs(pml4, gdt_base))?;
+    // Long mode enable is written after the state, and only by the host. The
+    // guest then finishes the transition itself.
+    vcpu.set_efer_lme()?;
 
     let mut output = Output::new();
     let start = sys::Clock::now();
@@ -96,6 +100,7 @@ pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
                 note: Some(deadline_note(halted, deadline_ms)),
             });
         }
+        run.clear_immediate_exit();
         vcpu.run()?;
         match run.exit_reason() {
             sys::EXIT_IO => {
@@ -186,14 +191,20 @@ impl GuestMemory {
 
 /// The bytes a guest prints and the port events that carry meaning.
 struct Output {
-    /// Every byte written to the serial port.
+    /// Every byte the guest sent as data, in the order it sent them.
     bytes: Vec<u8>,
+    /// True while the divisor latch is open, which turns a write to the data
+    /// register into a baud divisor instead of a byte on the wire.
+    divisor_latch: bool,
 }
 
 impl Output {
     /// An empty console.
     fn new() -> Self {
-        Self { bytes: Vec::new() }
+        Self {
+            bytes: Vec::new(),
+            divisor_latch: false,
+        }
     }
 
     /// Handle one io exit. The answer is the status the guest left with.
@@ -201,13 +212,23 @@ impl Output {
         if io.direction() == sys::IO_OUT {
             for index in 0..io.count() {
                 let byte = io.byte_at(index);
-                if io.port() == machine::SERIAL_DATA_PORT {
-                    self.bytes.push(byte);
-                }
-                if io.port() == machine::EXIT_PORT {
-                    // The runtime writes the exit port once and then halts, so
-                    // the first byte that arrives on it is the status.
-                    return Ok(Some(byte));
+                match io.port() {
+                    // The line control register opens and closes the latch. A
+                    // byte written to the data register while the latch is open
+                    // sets the baud divisor, so it is not a byte on the wire.
+                    machine::SERIAL_LINE_CONTROL_PORT => {
+                        self.divisor_latch = byte & 0x80 != 0;
+                    }
+                    machine::SERIAL_DATA_PORT if !self.divisor_latch => {
+                        self.bytes.push(byte);
+                    }
+                    machine::SERIAL_DATA_PORT => {}
+                    machine::EXIT_PORT => {
+                        // The runtime writes the exit port once and then halts,
+                        // so the first byte that arrives on it is the status.
+                        return Ok(Some(byte));
+                    }
+                    _ => {}
                 }
             }
             return Ok(None);
@@ -414,10 +435,43 @@ impl Vcpu {
         Ok(())
     }
 
+    /// Enable long mode in the guest, by writing `IA32_EFER` from the host.
+    ///
+    /// The register cannot travel in `KVM_SET_SREGS` and the guest cannot write
+    /// it either, so the host writes it after the state is set. The guest then
+    /// enables paging, and the processor finishes the transition on its own.
+    fn set_efer_lme(&self) -> Result<(), String> {
+        let mut request = sys::KvmMsrs {
+            nmsrs: 1,
+            pad: 0,
+            entries: [sys::KvmMsrEntry {
+                index: sys::MSR_EFER,
+                reserved: 0,
+                data: machine::EFER_LME,
+            }; 8],
+        };
+        request.entries[1] = sys::KvmMsrEntry::default();
+        let got = unsafe { sys::ioctl(self.fd, sys::KVM_SET_MSRS, &request) };
+        if got == sys::IOCTL_ERROR {
+            return Err(format!(
+                "cannot enable long mode in the guest (errno {})",
+                sys::last_error()
+            ));
+        }
+        Ok(())
+    }
+
     /// Run the guest until something stops in the loader.
+    ///
+    /// The call passes an explicit zero as its third argument, which the kernel
+    /// ignores because `KVM_RUN` is an `_IO` ioctl. Measured on this machine: a
+    /// variadic call that leaves the third register undefined makes the kernel
+    /// refuse the run with `EINVAL` after several exits, and the failure looks
+    /// like a guest crash from the outside.
     fn run(&self) -> Result<(), String> {
-        // SAFETY: the call takes no third argument.
-        let got = unsafe { sys::ioctl(self.fd, sys::KVM_RUN) };
+        // SAFETY: the call names a vcpu this machine owns, and the zero is a
+        // value the request ignores.
+        let got = unsafe { sys::ioctl(self.fd, sys::KVM_RUN, 0u64) };
         if got == sys::IOCTL_ERROR {
             return Err(format!(
                 "cannot run the guest (errno {})",

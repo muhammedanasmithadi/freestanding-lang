@@ -1361,7 +1361,11 @@ impl Emitter<'_> {
         self.rodata.push_str("    .ascii \"");
         for byte in value.bytes() {
             match byte {
+                // The assembler reads escape sequences in its string
+                // directives, so both the quote and the backslash that starts
+                // an escape have to be doubled.
                 b'"' => self.rodata.push_str("\\\""),
+                b'\\' => self.rodata.push_str("\\\\"),
                 0x20..=0x7e => self.rodata.push(byte as char),
                 _ => self.rodata.push_str(&format!("\\{byte:03o}")),
             }

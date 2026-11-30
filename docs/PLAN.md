@@ -43,8 +43,8 @@ recognise.
 | 2 | Type checker, `--check` flag, negative table | Every banned construct fails with a named code, `hello.fl` checks clean | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
-| 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | next |
-| 6 | Port one TypeScript module | Outputs match the original on identical inputs | planned |
+| 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
+| 6 | Port one TypeScript module | Outputs match the original on identical inputs | next |
 
 A stage that cannot pass its gate does not advance. That rule exists because a
 compiler fails in ways a green build hides.
@@ -85,7 +85,7 @@ that forbids a construct and one that lints it.
 | `crates/flint-rt` | Arena, guest and host console, entry point, and the C ABI bridge |
 | `crates/flint-codegen` | x86-64 emitter, from stage 4 |
 | `crates/flintc` | Driver, with the assemble and link steps |
-| `kvm/` | KVM loader, from stage 5 |
+| `crates/flint-kvm` | KVM loader, booted by `scripts/boot-check.sh` |
 | `examples/memdemo.c` | Memory model measurements behind `memory-models.md` |
 
 ## Decisions taken along the way

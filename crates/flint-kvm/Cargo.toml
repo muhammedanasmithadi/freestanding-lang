@@ -14,3 +14,7 @@ name = "flint-kvm"
 path = "src/main.rs"
 
 [dependencies]
+
+[dev-dependencies]
+# The boot test drives the driver, so cargo builds it and names its binary.
+flintc = { path = "../flintc" }

@@ -153,10 +153,32 @@ immutable. Every failure carries a line and a column. A bug that a test caught
 during slice 1: `==` was not in the operator table, only `=` was, so `n == 0`
 silently stopped parsing at `n`.
 
-Slice 5 is the KVM loader, which boots one of those images on this machine and
-reads the guest serial port. Its gate is the boot itself: a Flint program runs
-with no operating system anywhere in the picture, and its output arrives over
-the port the runtime writes to.
+## What a Flint program does with no operating system
+
+`scripts/boot-check.sh` builds a guest image from `examples/codegen/if_chain.fl`,
+boots it in a KVM virtual machine, and reads the guest serial port:
+
+```
+PASS 28 example pairs boot byte for byte and status for status
+PASS the booted image has no dynamic interpreter
+PASS a never returning recursion is stopped by the stack guard at 134
+```
+
+A Flint program now runs on this machine with no libc, no operating system, and
+no JavaScript engine anywhere in the path. The loader answers the serial line
+status register and captures the exit port, and nothing else stands between the
+program and the machine.
+
+The gate that made this real was not the link. It was the boot, and it failed in
+three places that only the boot could find: the assembler read escape sequences
+and mangled a literal backslash, the loader captured a baud divisor as output,
+and a variadic ioctl call that left the third register undefined made the kernel
+refuse the run.
+
+## Slice 5 is done, and what was left open
+
+One TypeScript module ported to Flint is the last slice. The gate is that its
+outputs match the original on identical inputs.
 
 ## How to run it
 
@@ -165,6 +187,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 scripts/freestanding-check.sh
 scripts/codegen-check.sh
+scripts/boot-check.sh
 cargo run --bin flintc -- examples/hello.fl
 cargo run --bin flintc -- examples/codegen/if_chain.fl --run
 ```
