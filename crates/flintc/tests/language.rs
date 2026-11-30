@@ -285,6 +285,31 @@ fn a_function_may_read_a_top_level_binding_from_any_caller() {
 }
 
 #[test]
+fn a_loop_runs_past_the_depth_recursion_stops_at() {
+    // The loop holds one cursor in one frame, so its count is not bounded by
+    // the stack the way a recursion is. Five million passes where 680 frames
+    // of recursion trap.
+    let src = format!(
+        "{PRELUDE}\nfn chk(i: int): int {{ let s = \"a\"; if flint_rt_str_len(s) > 0 {{ return flint_rt_str_at(s, 0); }} else {{ return -1; }} }}\nfn main(): unit {{\n  let acc = 0;\n  for i in 0..5000000 {{\n    let c = chk(i);\n    if i == 4999999 {{ show(\"last\", c); }}\n  }};\n  show(\"done\", 0);\n}}\nmain();\n"
+    );
+    let (out, status) = run("loop", &src);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("last=97"), "{out}");
+    assert!(out.contains("done"), "{out}");
+}
+
+#[test]
+fn a_loop_bound_that_is_not_an_int_is_refused() {
+    let src = format!("{PRELUDE}let s = \"x\";\nfor i in 0..s {{ let a = 1; }}\n");
+    let (out, status) = check("loopbound", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("upper bound of a loop must be an int"),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_recursion_that_never_bottoms_out_reports_the_stack() {
     let (out, status) = run(
         "deep",

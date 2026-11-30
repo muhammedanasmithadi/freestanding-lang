@@ -115,6 +115,7 @@ impl Parser {
             Tok::Type => self.parse_type_alias(),
             Tok::Fn => self.parse_fn_decl(),
             Tok::Return => self.parse_return(),
+            Tok::For => self.parse_for(),
             _ => {
                 let expr = self.parse_expr()?;
                 // A trailing semicolon may be omitted at the end of a block.
@@ -172,6 +173,46 @@ impl Parser {
             name,
             params,
             ret,
+            body: Box::new(body),
+            pos,
+        })
+    }
+
+    /// `for name in from..to { body }`.
+    ///
+    /// The range is exclusive at the top, so `0..3` is three passes. The
+    /// counter is read-only inside the body, because the language has no
+    /// assignment.
+    fn parse_for(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let (name, _) = self.expect_ident()?;
+        if !self.at(Tok::In) {
+            return self.error(format!(
+                "expected 'in' after the loop name, found '{}'",
+                self.peek_token().text
+            ));
+        }
+        self.bump();
+        let from = self.parse_expr()?;
+        if !self.at(Tok::DotDot) {
+            return self.error(format!(
+                "expected '..' after the lower bound, found '{}'",
+                self.peek_token().text
+            ));
+        }
+        self.bump();
+        let to = self.parse_expr()?;
+        let body = self.parse_block()?;
+        // A for statement ends in its own closing brace, so its semicolon is
+        // optional. One that follows a statement is required, and the parser
+        // reads the same rule the printer writes.
+        if self.at(Tok::Semi) {
+            self.bump();
+        }
+        Ok(Stmt::For {
+            name,
+            from: Box::new(from),
+            to: Box::new(to),
             body: Box::new(body),
             pos,
         })

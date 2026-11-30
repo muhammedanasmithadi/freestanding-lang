@@ -329,6 +329,11 @@ impl<'a> Emitter<'a> {
     }
 
     /// The address of scratch word `index`.
+    /// The offset of scratch word `index`, as a number.
+    fn temp_offset(&self, index: usize) -> isize {
+        -((index + 1) as isize) * WORD as isize
+    }
+
     fn temp_slot(&self, index: usize) -> String {
         self.slot_address(index + 1)
     }
@@ -466,6 +471,9 @@ fn need_block(stmts: &[Stmt]) -> usize {
             Stmt::TypeAlias { .. } => 0,
             // A nested function is emitted with a frame of its own.
             Stmt::FnDecl { .. } => 0,
+            // A loop parks its cursor in one word while the body runs, and the
+            // limit is read from wherever it was bound, so it needs one word.
+            Stmt::For { body, .. } => 1.max(need_expr(body)),
         })
         .max()
         .unwrap_or(0)
@@ -586,6 +594,55 @@ impl Emitter<'_> {
                     if is_last {
                         return last;
                     }
+                }
+                Stmt::For {
+                    name,
+                    from,
+                    to,
+                    body,
+                    ..
+                } => {
+                    // The limit is read once, before the loop starts. Nothing
+                    // the body does can change it, because the language has no
+                    // assignment, so one read is enough.
+                    let _ = self.expr(to, None, depth);
+                    let limit = self.temp_slot(depth);
+                    self.line(&format!("movq %rax, {limit}"));
+                    let _ = self.expr(from, None, depth + 1);
+                    let cursor = self.temp_slot(depth + 1);
+                    self.line(&format!("movq %rax, {cursor}"));
+
+                    let start = self.label("loop");
+                    let done = self.label("loopend");
+                    self.line(&format!("{start}:"));
+                    self.line(&format!("movq {cursor}, %rax"));
+                    self.line(&format!("movq {limit}, %rcx"));
+                    self.line("cmpq %rcx, %rax");
+                    self.line(&format!("jge {done}"));
+
+                    // The counter is read-only inside the body, so it is bound
+                    // to the cursor slot rather than to a slot of its own.
+                    self.scopes.push(HashMap::new());
+                    let cursor_offset = self.temp_offset(depth + 1);
+                    self.scopes[0].insert(
+                        name.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset: cursor_offset,
+                            ty: Type::Int,
+                        },
+                    );
+                    let _ = self.expr(body, None, depth + 2);
+                    self.scopes.pop();
+
+                    // The counter moves by one, and the loop tests it again. No
+                    // recursion, so the stack does not grow with the count.
+                    self.line(&format!("movq {cursor}, %rax"));
+                    self.line("incq %rax");
+                    self.line(&format!("movq %rax, {cursor}"));
+                    self.line(&format!("jmp {start}"));
+                    self.line(&format!("{done}:"));
+                    last = Type::Unit;
                 }
                 Stmt::Expr(expr) => {
                     last = self.expr(expr, None, depth);
@@ -1438,6 +1495,19 @@ impl Emitter<'_> {
                     }
                 }
                 Stmt::Expr(expr) => last = self.infer_in(expr, &scopes),
+                // A loop binds its counter as an int in the block's scope.
+                Stmt::For { name, body, .. } => {
+                    scopes.last_mut().expect("a scope is open").insert(
+                        name.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset: 0,
+                            ty: Type::Int,
+                        },
+                    );
+                    let _ = self.infer_in(body, &scopes);
+                    last = Type::Unit;
+                }
                 Stmt::FnDecl {
                     name,
                     params,

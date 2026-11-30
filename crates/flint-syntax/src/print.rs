@@ -182,6 +182,24 @@ impl Printer {
                 self.expr_inner(body);
                 self.out.push('\n');
             }
+            Stmt::For {
+                name,
+                from,
+                to,
+                body,
+                ..
+            } => {
+                self.push_indent();
+                self.out.push_str("for ");
+                self.out.push_str(name);
+                self.out.push_str(" in ");
+                self.expr(from, 0);
+                self.out.push_str("..");
+                self.expr(to, 0);
+                self.out.push(' ');
+                self.expr_inner(body);
+                self.out.push('\n');
+            }
             Stmt::Return { value, .. } => {
                 self.out.push_str("return ");
                 self.expr(value, 0);

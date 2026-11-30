@@ -270,3 +270,26 @@ compiler bugs, both fixed with a regression test each.
 | `wide.fl` | Ten fields of two kinds, equality at every offset |
 | `checker.fl` | Fifteen type errors, each of which must be refused with a named code |
 | `guards.fl` | A 1,000-deep recursion, which the stack floor stops |
+
+## Loops
+
+`for i in from..to { body }` is the one place the language lets anything change.
+The counter is a compiler-controlled word inside the loop's own frame; the
+program cannot name it or write it. Both bounds are read once, before the first
+pass, and because no binding can be reassigned, the body cannot move them.
+
+```
+$ flintc examples/stress/loopn.fl --run          # 5000000 passes
+last=97
+
+$ flintc examples/stress/recn.fl --run            # 681 frames of recursion
+flint: the stack is exhausted
+```
+
+Five million passes on one frame, where 681 frames of recursion trap. The loop
+carries a new code path: labels, a cursor slot, a limit read, and the body
+inline. No recursion, so the count is not bounded by the stack.
+
+The measured stack depth is 680 frames for a function that holds one parameter,
+which is 32 KiB divided by 40 bytes, less the frames `flint_main` and the
+program's own `main` take first.

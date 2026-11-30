@@ -95,8 +95,26 @@ let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
 | binding | `let name [: type] = expr;` |
 | type alias | `type Name = type;` |
 | function | `fn name(params): ret { block }` |
+| counted loop | `for name in from..to { block }` |
 | expression | `expr;` |
 | return | `return expr;` |
+
+A loop is the one place the language allows anything to change. The counter is
+a compiler-controlled word inside the loop's own frame, and the program cannot
+name it or write it. Both bounds are read once, before the first pass, and
+because nothing in the language can reassign a binding, the body cannot move
+them. A loop is therefore bounded by construction: an empty range runs zero
+passes and a descending range runs zero.
+
+```
+$ flintc examples/stress/loop.fl --run          # 5000 passes
+last odd=4999
+done 5000 passes
+$ flintc examples/stress/loopn.fl --run        # 5000000 passes
+last=97
+```
+
+Five million passes on one frame, where 680 frames of recursion trap.
 
 An `if` statement needs its own semicolon when another statement follows. The
 rule is real and it is the one a generated example never shows, because the

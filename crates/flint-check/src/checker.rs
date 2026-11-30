@@ -137,6 +137,26 @@ impl Checker {
                 body,
                 ..
             } => self.check_fn(name, params, ret.as_ref(), body),
+            Stmt::For {
+                name,
+                from,
+                to,
+                body,
+                ..
+            } => {
+                // Both bounds are ints, and the counter is read-only inside
+                // the body, so nothing the body does can move the bound.
+                let from_ty = self.check_expr(from, ctx.untyped());
+                let to_ty = self.check_expr(to, ctx.untyped());
+                self.require_int(&from_ty, from, "the lower bound of a loop");
+                self.require_int(&to_ty, to, "the upper bound of a loop");
+                // The counter binds in a scope of its own, so a body that
+                // binds the same name shadows it and leaves the counter alone.
+                self.scopes.push(HashMap::new());
+                self.declare(name, Type::Int, expr_pos(from), "bound");
+                let _ = self.check_expr(body, Ctx::new());
+                self.scopes.pop();
+            }
             Stmt::Return { value, pos } => self.check_return(value, *pos, ctx),
             Stmt::Expr(expr) => {
                 self.check_expr(expr, ctx.untyped());
@@ -773,6 +793,17 @@ impl Checker {
             msg: msg.into(),
             pos,
         });
+    }
+
+    /// Require an int where a position demands one.
+    fn require_int(&mut self, got: &Type, expr: &Expr, what: &str) {
+        if !matches!(got, Type::Int | Type::Never) {
+            self.diag(
+                Code::ArithmeticOperandNotInt,
+                format!("{what} must be an int, found {got}"),
+                expr_pos(expr),
+            );
+        }
     }
 }
 

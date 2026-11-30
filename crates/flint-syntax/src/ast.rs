@@ -172,6 +172,15 @@ pub enum Stmt {
         value: Expr,
         pos: Pos,
     },
+    /// A counted loop. The counter is read-only inside the body and is not a
+    /// binding the program can write, which is what keeps values immutable.
+    For {
+        name: String,
+        from: Box<Expr>,
+        to: Box<Expr>,
+        body: Box<Expr>,
+        pos: Pos,
+    },
     Expr(Expr),
 }
 

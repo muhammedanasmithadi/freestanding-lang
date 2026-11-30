@@ -39,6 +39,8 @@ pub enum Tok {
     Fn,
     If,
     Else,
+    For,
+    In,
     Return,
     True,
     False,
@@ -54,6 +56,7 @@ pub enum Tok {
     Colon,
     Semi,
     Dot,
+    DotDot,
     Arrow,
     Eq,
     EqEq,
@@ -100,6 +103,8 @@ fn keyword(word: &str) -> Option<Tok> {
         "fn" => Tok::Fn,
         "if" => Tok::If,
         "else" => Tok::Else,
+        "for" => Tok::For,
+        "in" => Tok::In,
         "return" => Tok::Return,
         "true" => Tok::True,
         "false" => Tok::False,
@@ -292,6 +297,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
 
         let two = cur.peek_at(1);
         let (kind, len) = match (c, two) {
+            ('.', Some('.')) => (Tok::DotDot, 2),
             ('=', Some('=')) => (Tok::EqEq, 2),
             ('=', Some('>')) => (Tok::Arrow, 2),
             ('!', Some('=')) => (Tok::BangEq, 2),
