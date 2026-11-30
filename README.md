@@ -253,3 +253,20 @@ is runnable with `flintc examples/design/<name>.fl --run`.
 | `truthiness.fl` | A condition must be a bool. Every comparison is written out |
 | `arena.fl` | Nothing is freed, because nothing needs to be |
 | `errors.fl` | A failure travels in the return type |
+
+## Stress corpus
+
+`examples/stress/` holds programs that combine features rather than exercise
+one at a time, and a driver runs each one twice, once on Linux and once booted
+with no OS, and requires the two to agree. Two of these programs found real
+compiler bugs, both fixed with a regression test each.
+
+| Program | What it combines |
+|---|---|
+| `arith.fl` | Every arithmetic operator at negative and boundary values, against a C oracle |
+| `nest.fl` | Records three deep, comparisons at each depth, a global read inside a call |
+| `edges.fl` | Empty strings, single bytes, calls reading globals from different callers |
+| `fnfield.fl` | Function-typed fields, called directly and through a function |
+| `wide.fl` | Ten fields of two kinds, equality at every offset |
+| `checker.fl` | Fifteen type errors, each of which must be refused with a named code |
+| `guards.fl` | A 1,000-deep recursion, which the stack floor stops |

@@ -95,6 +95,21 @@ fn arithmetic_traps_instead_of_wrapping() {
 }
 
 #[test]
+fn negating_the_minimum_quiet_integer_traps() {
+    // The minimum quiet integer has no negation inside the type, so the wrap a
+    // bare negq performs is an overflow and reports like every other one.
+    // Caught on 2026-12-01 by a stress program that printed INT64_MIN twice.
+    let (out, status) = run(
+        "negmin",
+        &format!(
+            "{PRELUDE}fn minv(): int {{ return -9223372036854775807 - 1; }}\nfn main(): unit {{ let a = minv(); let b = -a; flint_rt_put_byte(10); }}\nmain();\n"
+        ),
+    );
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: integer overflow\n");
+}
+
+#[test]
 fn division_by_zero_reports() {
     let (out, status) = run(
         "divzero",

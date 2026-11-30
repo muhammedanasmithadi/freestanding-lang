@@ -1,0 +1,4 @@
+fn id(x: int): int { return x; }
+fn big(): int { return 9223372036854775807; }
+fn main(): unit { let a = big(); let b = a - 1; }
+main();

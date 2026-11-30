@@ -879,6 +879,16 @@ impl Emitter<'_> {
                 match op {
                     UnOp::Neg => {
                         self.line("negq %rax");
+                        // The minimum quiet integer has no negation inside the
+                        // type, so the wrap that a bare negq performs is an
+                        // overflow, and it reports like every other one.
+                        let trap = self.label("negoverflow");
+                        let done = self.label("negdone");
+                        self.line(&format!("jo {trap}"));
+                        self.line(&format!("jmp {done}"));
+                        self.line(&format!("{trap}:"));
+                        self.line("call flint_rt_overflow");
+                        self.line(&format!("{done}:"));
                         Type::Int
                     }
                     UnOp::Not => {

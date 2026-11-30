@@ -1,0 +1,36 @@
+// Arithmetic edge cases against the C oracle, so a rounding or a rounding
+// direction cannot drift without a test failing.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(v: int): unit { flint_rt_put_i64(v); nl(); }
+fn show2(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn showb(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+
+fn neg5(): int { return -5; }
+fn neg5x2(): int { return -5 * 2; }
+
+fn main(): unit {
+  show2("div_neg", -7 / 2);
+  show2("rem_neg", -7 % 3);
+  show2("rem_neg2", 7 % -3);
+  show2("div_min", -9223372036854775807 / 2);
+  show2("neg_neg", -neg5());
+  show2("neg_neg2", -neg5x2());
+  show2("big_mult", 1000000000 * 1000000000);
+  show2("chain", 1 + 2 * 3 - 4 / 2 + 5 % 3);
+  showb("cmp_lt", 3 < 5);
+  showb("cmp_le", 5 <= 5);
+  showb("cmp_gt", 5 > 3);
+  showb("cmp_ge", 3 >= 4);
+  showb("cmp_eq", 3 == 3);
+  showb("cmp_ne", 3 != 3);
+  showb("not_true", !true);
+  showb("not_false", !false);
+  showb("not_bool_value", ! (3 < 5));
+  showb("dbl_neg_bool", ! (3 > 5));
+}
+main();

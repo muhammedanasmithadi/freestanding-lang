@@ -1,0 +1,4 @@
+fn id(x: int): int { return x; }
+fn minv(): int { return -9223372036854775807 - 1; }
+fn main(): unit { let a = minv(); let b = a / 2; let c = a / -1; let d = a % 2; }
+main();

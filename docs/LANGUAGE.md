@@ -169,6 +169,12 @@ whether one holds a value, and no program can build one yet. The refusal is
 | Signed overflow in `+`, `-`, `*` | `flint: integer overflow` | 134 |
 | Division or remainder by zero | `flint: division by zero` | 134 |
 | A recursion deeper than the floor | `flint: the stack is exhausted` | 134 |
+| The negation of the minimum quiet integer | `flint: integer overflow` | 134 |
+
+One measured number a user needs: one frame is 40 bytes for a function that
+holds a parameter, so a 32 KiB stack carries about 680 frames. The number is
+measured, not derived, because `flint_main` and the program's own `main` take
+frames of their own before the recursion starts.
 | A string index outside the string | `flint: index out of range` | 134 |
 | An arena allocation that does not fit | `flint: the arena is exhausted` | 134 |
 

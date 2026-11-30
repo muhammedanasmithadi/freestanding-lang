@@ -1,0 +1,26 @@
+// A field that holds a function, called through the record, in a comparison
+// and as an argument.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+
+fn double(x: int): int { return x * 2; }
+fn square(x: int): int { return x * x; }
+
+type Ops = { f: (int) => int };
+type Box = { name: string, ops: Ops };
+
+fn apply(ops: Ops, x: int): int { return ops.f(x); }
+
+fn main(): unit {
+  let b: Box = { name: "double", ops: { f: double } };
+  let s: Box = { name: "square", ops: { f: square } };
+  show("direct", b.ops.f(5));
+  show("through_fn", apply(b.ops, 21));
+  show("mixed", apply(s.ops, 5) + apply(b.ops, 5));
+}
+main();

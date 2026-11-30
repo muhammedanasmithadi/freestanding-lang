@@ -1,0 +1,39 @@
+// A wide record, so the offsets cross quarter-cache boundaries, and equality
+// walks a descriptor with ten entries of three kinds.
+
+type Wide = { a: string, b: int, c: string, d: int, e: string, f: int, g: string, h: int, i: string, j: int };
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+
+fn build1(): Wide {
+  return { a: "one", b: 1, c: "two", d: 2, e: "three", f: 3, g: "four", h: 4, i: "five", j: 5 };
+}
+fn build2(): Wide {
+  return { a: "one", b: 1, c: "two", d: 2, e: "three", f: 3, g: "four", h: 4, i: "five", j: 5 };
+}
+fn build3(): Wide {
+  return { a: "one", b: 1, c: "two", d: 2, e: "three", f: 3, g: "four", h: 4, i: "FIVE", j: 5 };
+}
+fn build4(): Wide {
+  return { a: "one", b: 1, c: "two", d: 2, e: "three", f: 3, g: "four", h: 4, i: "five", j: 999 };
+}
+
+fn main(): unit {
+  let x = build1();
+  let y = build2();
+  let z = build3();
+  let w = build4();
+  show_b("ten_equal", x == y);
+  show_b("nine_equal_one_str_differs", x == z);
+  show_b("nine_equal_one_int_differs", x == w);
+  show_b("differ_in_one_field", z == w);
+  show_b("not_equal", x != z);
+  show("last_field", w.j);
+}
+main();

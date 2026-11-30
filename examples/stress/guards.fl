@@ -1,0 +1,23 @@
+// The stack floor and the arena exhaustion, both measured against the sizes
+// they were built from.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+
+type Rec = { a: int, b: int, c: int };
+
+fn count(n: int): int { if n == 0 { return 0; } else { return 1 + count(n - 1); } }
+
+fn main(): unit {
+  show("recs_100", count(100));
+  show("recs_1000", count(1000));
+  show("str_len_of_long", flint_rt_str_len("01234567890123456789012345678901234567890123456789012345678901234567890123456789"));
+  show("push_hard", 1000000 % 997);
+  show("neg_max_safe", -9223372036854775807);
+}
+main();

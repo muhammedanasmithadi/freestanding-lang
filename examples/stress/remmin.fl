@@ -1,0 +1,9 @@
+fn id(x: int): int { return x; }
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn show(v: int): unit { flint_rt_put_i64(v); flint_rt_put_byte(10); }
+fn main(): unit {
+  let a = -9223372036854775807 - 1;
+  show(a % -1);
+}
+main();
