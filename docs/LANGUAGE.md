@@ -1,0 +1,221 @@
+# The Flint language
+
+Reference. One document, one mode: this one describes the language as the
+compiler implements it today, and every example can be run.
+
+Every line below came from the compiler on 2026-11-30. Where a behavior is a
+deliberate refusal, this document says so and names the error code.
+
+## A program
+
+A file is one program. There are no imports, no modules, and no separate
+compilation units. Run one:
+
+```
+flintc examples/demo/gst.fl --run
+```
+
+A program is a list of top-level statements. Order matters for types, because a
+type alias must be declared before it is named, while a function may call one
+declared later, because every signature is collected before any body is checked.
+
+## Types
+
+| Type | Values | Notes |
+|---|---|---|
+| `int` | 64-bit signed integers | Traps on overflow instead of wrapping |
+| `bool` | `true`, `false` | The only type a condition may hold |
+| `string` | Byte strings, UTF-8 in practice | Immutable, and no operations beyond the ones below |
+| `unit` | The value of a statement that produces none | Written `unit` |
+| `never` | The value of a path that cannot finish | Absorbed everywhere, which is what stops error cascades |
+| `Point` style records | Named fields, each its own type | Exact, ordered as declared |
+| `(int) => bool` style functions | A function value | Named inside a `type` alias, or written bare as a parameter |
+
+There is no `any`. There is no `null` and no `undefined`. There is no array, no
+map, no set, and no tuple. There is no `float`.
+
+### Records
+
+```flint
+type Point = { x: int, y: int };
+
+let origin: Point = { x: 3, y: 4 };
+let moved = { x: 0, y: 5 };
+```
+
+A record literal must name every field exactly once, with no extra field and no
+missing one. Field order in the literal does not matter for the type, because a
+record's fields are matched by name, but the layout follows the declared order.
+
+A field access is a single load, and the offset comes from the type:
+
+```flint
+origin.x
+```
+
+## Bindings
+
+```flint
+let a = 1;
+let b: int = 2;
+```
+
+A `let` binds once. There is no assignment, no rebinding, and no `+=`. A second
+`let` of the same name in the same scope is `E_DUPLICATE_LET`. A new scope, which
+a block introduces, may shadow.
+
+## Expressions
+
+Precedence, from loosest to tightest:
+
+| Level | Operators |
+|---|---|
+| 1 | `==`, `!=`, `<`, `<=`, `>`, `>=` |
+| 2 | `+`, `-` |
+| 3 | `*`, `/`, `%` |
+| 4 | `-x`, `!b` |
+| 5 | `f(args)`, `r.field`, `(x)` |
+
+There is no `&&` and no `||`. Writing `a && b` is a lexer error,
+`unexpected character '&'`, not a rule. A program that needs short-circuit logic
+writes nested `if` expressions, which forces both branches to be typed.
+
+Every expression has a type and produces a value. `if` is an expression, so both
+branches must agree on a type, and a missing `else` gives the whole expression
+the type `unit`:
+
+```flint
+let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
+```
+
+## Statements
+
+| Statement | Shape |
+|---|---|
+| binding | `let name [: type] = expr;` |
+| type alias | `type Name = type;` |
+| function | `fn name(params): ret { block }` |
+| expression | `expr;` |
+| return | `return expr;` |
+
+An `if` statement needs its own semicolon when another statement follows. The
+rule is real and it is the one a generated example never shows, because the
+generated examples always put the `if` last:
+
+```flint
+fn val(ch: int): int {
+  if ch >= 48 { if ch <= 57 { return ch - 48; } };   // the semicolon belongs to the if
+  return -1;
+}
+```
+
+There is no loop of any kind. Recursion replaces one, and every function
+prologue checks a stack floor, so a recursion that never bottoms out reports
+`flint: the stack is exhausted` and exits 134 instead of running off the stack.
+
+## Functions
+
+```flint
+fn dist2(p: Point): int { return p.x * p.x + p.y * p.y; }
+fn id(x: int): int { return x; }
+let g = id;
+let r = g(21);
+```
+
+A function value is a code pointer. A call through a plain name is a direct
+`call`; a call through any other expression is an indirect `call *%r11`.
+
+Six parameters fit in six registers. A seventh is
+`E_CODEGEN_TOO_MANY_PARAMETERS` at compile time, never a silent spill.
+
+## Strings
+
+A string literal is a pointer into read-only memory at a pair holding the bytes
+and the length. A string literal allocates nothing. The escapes the lexer reads
+are `\n`, `\t`, `\r`, `\\`, `\"`, and `\ooo` in octal for a byte outside the
+printable range.
+
+The whole string surface, because it is small:
+
+| Operation | Effect |
+|---|---|
+| `flint_rt_put_str(s)` | Write the bytes |
+| `flint_rt_str_len(s)` | The byte count |
+| `flint_rt_str_at(s, i)` | The byte at `i`, or a trap when `i` is out of range |
+
+A program declares each runtime call it uses with an empty body, and the type
+checker compares that declaration against the runtime itself. A wrong signature
+is `E_RUNTIME_SIGNATURE_MISMATCH` and names both sides:
+
+```
+E_RUNTIME_SIGNATURE_MISMATCH 1,40: `flint_rt_str_len` declares (string) => string
+                               but the runtime answers (string) => int
+```
+
+## Equality
+
+`==` and `!=` work on `int`, `bool`, and `string`. Two strings compare byte for
+byte. Two records compare field by field, following a descriptor, so a record of
+any depth compares.
+
+The one aggregate refused is the option, because a comparison cannot read
+whether one holds a value, and no program can build one yet. The refusal is
+`E_CODEGEN_EQUALITY_ON_AGGREGATE`.
+
+## What the runtime traps instead of producing
+
+| Condition | Message | Status |
+|---|---|---|
+| Signed overflow in `+`, `-`, `*` | `flint: integer overflow` | 134 |
+| Division or remainder by zero | `flint: division by zero` | 134 |
+| A recursion deeper than the floor | `flint: the stack is exhausted` | 134 |
+| A string index outside the string | `flint: index out of range` | 134 |
+| An arena allocation that does not fit | `flint: the arena is exhausted` | 134 |
+
+A trap is a message on the serial port and a status. It is never a wrapped
+value, and it is never a crash the program cannot see.
+
+## What the language does not contain
+
+These are absent from the grammar rather than forbidden by a rule, so no flag
+turns them on:
+
+`any`, casts, non-null assertions, assignment, `null`, `undefined`, truthiness,
+`NaN`, `-0`, implicit conversion, floats, arrays, maps, tuples, `for`, `while`,
+`for..in`, `delete`, `eval`, `this`, prototypes, getters, setters, exceptions,
+ambient globals, `&&`, `||`, `switch`, `try`, `class`, and inheritance.
+
+## Error codes
+
+The checker reports 21 codes, and the emitter nine more. Each is stable, so a
+test or an editor matches on the string rather than on a message. The full list:
+
+```
+E_UNKNOWN_NAME                    E_DUPLICATE_LET
+E_UNKNOWN_TYPE_NAME               E_CONDITION_NOT_BOOL
+E_NOT_OPERAND_NOT_BOOL            E_ARITHMETIC_OPERAND_NOT_INT
+E_COMPARISON_OPERAND_NOT_INT      E_EQUALITY_OPERAND_MISMATCH
+E_RECORD_FIELD_MISMATCH           E_RECORD_EXTRA_FIELD
+E_RECORD_MISSING_FIELD            E_DUPLICATE_RECORD_FIELD
+E_FIELD_ACCESS_NOT_RECORD         E_UNKNOWN_FIELD
+E_CALL_NOT_FUNCTION               E_ARGUMENT_COUNT_MISMATCH
+E_ARGUMENT_TYPE_MISMATCH          E_RETURN_TYPE_MISMATCH
+E_ANNOTATION_MISMATCH             E_RUNTIME_SIGNATURE_MISMATCH
+E_BRANCH_TYPE_MISMATCH
+E_CODEGEN_TOO_MANY_PARAMETERS     E_CODEGEN_TOO_MANY_ARGUMENTS
+E_CODEGEN_EQUALITY_ON_AGGREGATE   E_CODEGEN_RECORD_ALIAS_UNRESOLVED
+E_CODEGEN_UNKNOWN_TYPE_NAME       E_CODEGEN_UNKNOWN_RECORD_FIELD
+E_CODEGEN_UNKNOWN_NAME            E_CODEGEN_UNKNOWN_BRIDGE
+E_CODEGEN_BRIDGE_ARITY
+```
+
+## Memory, as the language shows it
+
+One arena, one MiB, static memory. A record is an allocation. A string literal
+is not, because it points into read-only memory. Values are immutable, so no
+reference cycle can exist, which is why there is no collector and no reference
+count. Freeing is dropping the arena, and nothing drops it while the program
+runs.
+
+The compiler carries a stack floor so a program that runs out of stack reports
+exhaustion rather than walking into whatever memory sits below.

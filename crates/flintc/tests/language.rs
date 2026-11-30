@@ -1,0 +1,241 @@
+//! Every claim in docs/LANGUAGE.md, checked by running code.
+//!
+//! The reference describes the language as the compiler implements it. This
+//! test drives the same surface a user drives, so a claim that stops holding
+//! fails here instead of silently aging in the document.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn driver() -> PathBuf {
+    let candidate = workspace().join("target/debug/flintc");
+    assert!(candidate.exists(), "the driver must be built first");
+    candidate
+}
+
+fn workspace() -> PathBuf {
+    let mut at = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+    loop {
+        let manifest = at.join("Cargo.toml");
+        if let Ok(text) = fs::read_to_string(&manifest) {
+            if text.contains("[workspace]") {
+                return at;
+            }
+        }
+        let Some(parent) = at.parent() else {
+            panic!("no workspace root above the test crate");
+        };
+        at = parent.to_path_buf();
+    }
+}
+
+/// Build a source file inside the workspace, since the driver links the runtime
+/// archive it finds beside the source.
+fn source(name: &str, body: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("flint-lang-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create the temp dir");
+    let path = dir.join(format!("{name}.fl"));
+    fs::write(&path, body).expect("write the source");
+    path
+}
+
+/// Run a file to completion and return its stdout and status.
+fn run(name: &str, body: &str) -> (String, i32) {
+    let path = source(name, body);
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .output()
+        .expect("the driver runs");
+    (
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        output.status.code().unwrap_or(-1),
+    )
+}
+
+/// Check a file and return the diagnostics.
+fn check(name: &str, body: &str) -> (String, i32) {
+    let path = source(name, body);
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--check")
+        .output()
+        .expect("the driver runs");
+
+    // A lexer or parser failure reports on stderr and a type failure reports on
+    // stdout, so both streams carry diagnostics.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (text, output.status.code().unwrap_or(-1))
+}
+
+const PRELUDE: &str = "\
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn flint_rt_str_at(s: string, i: int): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn show(s: string, v: int): unit { flint_rt_put_str(s); flint_rt_put_str(\"=\"); flint_rt_put_i64(v); nl(); }
+";
+
+#[test]
+fn arithmetic_traps_instead_of_wrapping() {
+    let (out, status) = run(
+        "overflow",
+        &format!("{PRELUDE}fn id(x: int): int {{ return x; }}\nlet big = id(9223372036854775807);\nlet sum = big + 1;\n"),
+    );
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: integer overflow\n");
+}
+
+#[test]
+fn division_by_zero_reports() {
+    let (out, status) = run(
+        "divzero",
+        &format!("{PRELUDE}fn id(x: int): int {{ return x; }}\nlet seven = id(7);\nlet bad = seven / 0;\n"),
+    );
+    assert_eq!(status, 134);
+    assert_eq!(out, "flint: division by zero\n");
+}
+
+#[test]
+fn a_string_index_outside_the_string_traps() {
+    let (out, status) = run(
+        "index",
+        &format!("{PRELUDE}let s = \"ab\";\nlet bad = flint_rt_str_at(s, 2);\n"),
+    );
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: index out of range\n");
+}
+
+#[test]
+fn a_condition_must_be_a_bool() {
+    let (out, status) = check(
+        "condition",
+        &format!("{PRELUDE}let n = 1;\nlet x = if n {{ 1; }} else {{ 2; }};\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_CONDITION_NOT_BOOL"), "{out}");
+}
+
+#[test]
+fn truthiness_has_no_symbol() {
+    let (out, status) = check("andand", "let a = true;\nlet b = false;\nlet c = a && b;\n");
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("unexpected character '&'"), "{out}");
+}
+
+#[test]
+fn arithmetic_requires_int_on_both_sides() {
+    let (out, status) = check(
+        "arith",
+        &format!("{PRELUDE}let a = 1;\nlet b = true;\nlet c = a + b;\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_ARITHMETIC_OPERAND_NOT_INT"), "{out}");
+}
+
+#[test]
+fn an_annotation_that_disagrees_named_the_code() {
+    let (out, status) = check("annotation", &format!("{PRELUDE}let s: string = 1;\n"));
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_ANNOTATION_MISMATCH"), "{out}");
+    assert!(
+        out.contains("declares string but the initializer is int"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_wrong_runtime_signature_names_both_sides() {
+    let (out, status) = check(
+        "runtime",
+        &format!("{PRELUDE}fn flint_rt_str_len(s: string): string {{}}\nlet n = flint_rt_str_len(\"hi\");\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_RUNTIME_SIGNATURE_MISMATCH"), "{out}");
+    assert!(out.contains("the runtime answers (string) => int"), "{out}");
+}
+
+#[test]
+fn an_if_statement_needs_its_semicolon() {
+    let (out, status) = check(
+        "semicolon",
+        "fn f(n: int): int { if n > 0 { return 1; } return 0; }\nlet x = f(1);\n",
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("expected ';'"), "{out}");
+}
+
+#[test]
+fn strings_compare_byte_for_byte() {
+    let (out, status) = run(
+        "streq",
+        &format!("{PRELUDE}let a = \"Ana\";\nlet b = \"Ana\";\nlet c = \"Bob\";\nshow(\"eq\", if a == b {{ 1; }} else {{ 0; }});\nshow(\"differ\", if a == c {{ 1; }} else {{ 0; }});\n"),
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "eq=1\ndiffer=0\n");
+}
+
+#[test]
+fn records_compare_field_by_field() {
+    let (out, status) = run(
+        "receq",
+        &format!("{PRELUDE}type Card = {{ name: string, n: int }};\nlet one: Card = {{ name: \"Ana\", n: 1 }};\nlet two: Card = {{ name: \"Ana\", n: 1 }};\nshow(\"eq\", if one == two {{ 1; }} else {{ 0; }});\n"),
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "eq=1\n");
+}
+
+#[test]
+fn string_escapes_are_the_ones_the_lexer_reads() {
+    let (out, status) = run(
+        "escapes",
+        &format!("{PRELUDE}flint_rt_put_str(\"a\\tb\\nc\\\"d\\\\e\");\n"),
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "a\tb\nc\"d\\e");
+}
+
+#[test]
+fn a_record_literal_names_every_field_once() {
+    let (out, status) = check(
+        "missing",
+        &format!("{PRELUDE}type P = {{ x: int, y: int }};\nlet p: P = {{ x: 1 }};\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_RECORD_MISSING_FIELD"), "{out}");
+
+    let (out, status) = check(
+        "extra",
+        &format!("{PRELUDE}type P = {{ x: int, y: int }};\nlet p: P = {{ x: 1, y: 2, z: 3 }};\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_RECORD_EXTRA_FIELD"), "{out}");
+}
+
+#[test]
+fn a_function_may_call_one_declared_later() {
+    let (out, status) = run(
+        "forward",
+        &format!("{PRELUDE}fn main(): unit {{ show(\"later\", other(1)); }}\nfn other(x: int): int {{ return x + 41; }}\nmain();\n"),
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "later=42\n");
+}
+
+#[test]
+fn a_recursion_that_never_bottoms_out_reports_the_stack() {
+    let (out, status) = run(
+        "deep",
+        &format!("{PRELUDE}fn down(n: int): int {{ if n == 0 {{ return 0; }} else {{ return down(n + 1); }} }}\ndown(1);\n"),
+    );
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: the stack is exhausted\n");
+}

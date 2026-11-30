@@ -223,6 +223,10 @@ yet.
 
 ## How to run it
 
+The language itself is described in `docs/LANGUAGE.md`, and
+`crates/flintc/tests/language.rs` checks every claim in it by running code, so
+the document cannot drift from the compiler.
+
 ```
 cargo test --workspace
 cargo clippy --workspace --all-targets
