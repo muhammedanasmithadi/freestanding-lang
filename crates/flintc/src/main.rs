@@ -197,8 +197,42 @@ fn runtime_archive_in(root: &Path) -> PathBuf {
 /// Build the runtime archive every time, because a stale one links against
 /// symbols that no longer exist and the failure arrives as a linker message.
 /// Cargo makes the rebuild incremental, so a run that changed nothing is quick.
+/// True when the archive is newer than every file it was built from, so the
+/// spawn that checks can be skipped.
+///
+/// The archive is a release build of the runtime crate, so the files that can
+/// change it are its manifest and its sources. A file newer than the archive
+/// means the archive may be stale, and then cargo runs.
+fn archive_is_current(archive: &Path, root: &Path) -> bool {
+    let Ok(archive_time) = archive.metadata().and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    let runtime = root.join("crates").join("flint-rt");
+    let mut sources = vec![runtime.join("Cargo.toml")];
+    let Ok(entries) = fs::read_dir(runtime.join("src")) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            sources.push(path);
+        }
+    }
+    sources.iter().all(|path| {
+        path.metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|time| time <= archive_time)
+    })
+}
+
 fn build_archive(archive: &Path, root: &Path) -> Result<(), String> {
     let root = root.to_path_buf();
+    // A current archive needs no spawn at all. The spawn costs about forty
+    // milliseconds even when cargo decides nothing changed, and every program
+    // run pays it.
+    if archive.exists() && archive_is_current(archive, &root) {
+        return Ok(());
+    }
     let status = Command::new("cargo")
         .arg("build")
         .arg("--quiet")
