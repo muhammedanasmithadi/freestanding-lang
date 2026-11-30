@@ -4,8 +4,11 @@ A language with TypeScript-like syntax, none of the JavaScript or TypeScript
 quirks, compiled ahead of time to freestanding machine code. No OS. No libc. No
 JavaScript engine anywhere in the pipeline.
 
-Status: slice 1 complete. Lexer, parser, AST, and printer work. No type
-checker yet and no code generator yet.
+Status: slices 1 to 6 complete. Syntax, type checker, freestanding
+runtime, x86-64 code generator, KVM bare-metal boot, and a ported
+TypeScript module all work. Open: bridge signatures are still
+unchecked; the follow-up is a signature table in the runtime, checked
+by the type checker.
 
 The language is called Flint. Files use the `.fl` extension.
 
@@ -89,7 +92,7 @@ flint-codegen   ~1820 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~130 lines   driver, plus CLI integration tests
 ```
 
-115 tests pass, `cargo clippy` is clean across all targets, and
+136 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
