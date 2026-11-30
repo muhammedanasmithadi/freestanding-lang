@@ -144,30 +144,41 @@ else
     report ok "no image was written"
 fi
 
-step "check 5: equality on two records is refused"
+step "check 5: equality on two records is answered, not refused"
+# Records compare field by field and strings compare byte for byte, so the one
+# aggregate with no honest comparison is the option, which no program can build
+# yet. Until one can, this check proves the record case works instead of proving
+# a refusal that is unreachable.
 records="$WORK/records.fl"
 cat >"$records" <<'EOF'
-type P = { x: int, y: int };
-let a: P = { x: 1, y: 2 };
-let b: P = { x: 3, y: 4 };
-let c = a == b;
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn label(s: string): unit { flint_rt_put_str(s); flint_rt_put_str("="); }
+fn show(s: string, v: int): unit { label(s); flint_rt_put_i64(v); nl(); }
+type Card = { name: string };
+let one: Card = { name: "Ana" };
+let two: Card = { name: "Ana" };
+let three: Card = { name: "Bob" };
+show("equal", if one == two { 1; } else { 0; });
+show("differ", if one == three { 1; } else { 0; });
 EOF
-FLINT_ROOT="$PWD" "$FLINTC" "$records" -o "$WORK/records.elf" >"$WORK/records.stdout" 2>"$WORK/records.stderr"
+FLINT_ROOT="$PWD" "$FLINTC" "$records" --run >"$WORK/records.stdout" 2>"$WORK/records.stderr"
 status=$?
-if [ "$status" != 0 ]; then
-    report ok "the driver refuses it with status $status"
+if [ "$status" = "0" ]; then
+    report ok "the driver compares two records with status 0"
 else
-    report bad "the driver compared two records"
+    report bad "the driver refused two records with status $status"
+    sed 's/^/     /' "$WORK/records.stderr"
 fi
-if grep -q 'E_CODEGEN_EQUALITY_ON_AGGREGATE' "$WORK/records.stderr"; then
-    report ok "stderr names E_CODEGEN_EQUALITY_ON_AGGREGATE"
+want='equal=1
+differ=0'
+if [ "$(cat "$WORK/records.stdout")" = "$want" ]; then
+    report ok "the record comparison answers what the program asked"
 else
-    report bad "stderr does not name the code"
-fi
-if [ -s "$WORK/records.stdout" ]; then
-    report bad "stdout is not empty"
-else
-    report ok "stdout holds nothing"
+    report bad "the record comparison printed another answer"
+    diff -u <(printf '%s' "$want") "$WORK/records.stdout" | sed 's/^/     /'
 fi
 
 step "check 6: the emitted text is deterministic"

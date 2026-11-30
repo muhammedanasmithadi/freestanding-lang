@@ -1,0 +1,9 @@
+equal_points=1
+one_field_differs=0
+nested_record_equal=1
+nested_record_differs=0
+string_field_equal=1
+string_field_differs=0
+through_a_call=0
+not_equal=1
+not_equal_on_equal=0

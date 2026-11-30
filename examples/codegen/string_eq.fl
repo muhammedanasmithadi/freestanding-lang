@@ -1,0 +1,21 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn label(s: string): unit { flint_rt_put_str(s); flint_rt_put_str("="); }
+fn show(s: string, v: bool): unit { label(s); flint_rt_put_bool(v); nl(); }
+
+fn same_bytes(a: string, b: string): bool { return a == b; }
+
+let one = "GSTIN";
+let two = "GSTIN";
+let three = "gstin";
+
+show("two_literals_equal", one == two);
+show("different_bytes_differ", one == three);
+show("not_equal_operator", one != three);
+show("not_equal_on_equal", one != two);
+show("through_a_call", same_bytes(one, two));
+show("call_sees_difference", same_bytes(one, three));
+show("empty_strings", "" == "");
+show("empty_and_full", "" == "x");

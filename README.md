@@ -198,6 +198,26 @@ the language it revealed: an `if` statement needs its own semicolon when another
 statement follows, and the language has no string comparison, so a port that
 compares characters compares byte codes. Both are recorded in docs/PLAN.md.
 
+## Equality, now answered for values that can answer it
+
+Two aggregates had no comparison at all, so the compiler refused them. Both now
+answer, and the answer is honest:
+
+```
+$ flintc examples/codegen/record_eq.fl --run
+equal_points=1
+one_field_differs=0
+nested_record_equal=1
+string_field_equal=1
+not_equal_on_equal=0
+```
+
+Strings compare byte for byte. Records compare field by field, following a
+descriptor in read-only memory, so a record of any depth compares without the
+emitter walking it inline. The one aggregate left with no comparison is the
+option, whose holding a comparison cannot read, and which no program can build
+yet.
+
 ## How to run it
 
 ```

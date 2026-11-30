@@ -1,0 +1,32 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn label(s: string): unit { flint_rt_put_str(s); flint_rt_put_str("="); }
+fn show(s: string, v: bool): unit { label(s); flint_rt_put_bool(v); nl(); }
+
+type Point = { x: int, y: int };
+type Person = { name: string, age: int };
+type Line = { from: Point, to: Point };
+
+fn same_line(a: Line, b: Line): bool { return a == b; }
+
+let origin: Point = { x: 0, y: 0 };
+let other: Point = { x: 0, y: 0 };
+let moved: Point = { x: 1, y: 0 };
+let ana: Person = { name: "Ana", age: 34 };
+let antoo: Person = { name: "Ana", age: 34 };
+let bob: Person = { name: "Bob", age: 34 };
+let flat: Line = { from: origin, to: origin };
+let flat_again: Line = { from: other, to: other };
+let tilted: Line = { from: origin, to: moved };
+
+show("equal_points", origin == other);
+show("one_field_differs", origin == moved);
+show("nested_record_equal", flat == flat_again);
+show("nested_record_differs", flat == tilted);
+show("string_field_equal", ana == antoo);
+show("string_field_differs", ana == bob);
+show("through_a_call", same_line(flat, tilted));
+show("not_equal", origin != moved);
+show("not_equal_on_equal", origin != other);

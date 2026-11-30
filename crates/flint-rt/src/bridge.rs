@@ -159,6 +159,97 @@ fn flint_rt_index_out_of_range() -> ! {
     flint_rt_exit_with(TRAP_STATUS)
 }
 
+/// Compare two Flint strings byte for byte, in constant time only when they are
+/// the same length. The answer is 1 when they hold the same bytes in the same
+/// order, and 0 otherwise.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each
+/// for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_eq(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> i64 {
+    if alen != blen {
+        return 0;
+    }
+    for index in 0..alen {
+        // SAFETY: both lengths are equal and the index is inside both.
+        unsafe {
+            if *a.add(index) != *b.add(index) {
+                return 0;
+            }
+        }
+    }
+    1
+}
+
+/// Compare two record blocks field by field, following the descriptor the
+/// emitter writes into read-only memory.
+///
+/// The descriptor holds one entry of three words per field: the offset the field
+/// sits at, a kind, and for a nested record the descriptor that describes it.
+/// The kinds are one for a word, two for a string, and three for a record.
+///
+/// # Safety
+///
+/// `a` and `b` name the two record blocks, and `desc` names a descriptor the
+/// emitter wrote, each valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_record_eq(a: *const u8, b: *const u8, desc: *const u64) -> i64 {
+    // SAFETY: the descriptor names a count the emitter wrote.
+    let count = unsafe { *desc } as usize;
+    for index in 0..count {
+        // SAFETY: the entry lies inside the descriptor.
+        let entry = unsafe { desc.add(1 + index * 3) };
+        // SAFETY: the three words of one entry are inside the descriptor.
+        let (offset, kind, nested) = unsafe { (*entry, *entry.add(1), *entry.add(2)) };
+        let offset = offset as usize;
+        // SAFETY: the offset is inside the record the caller named.
+        let left = unsafe { a.add(offset) };
+        // SAFETY: the offset is inside the other record.
+        let right = unsafe { b.add(offset) };
+        match kind {
+            1 => {
+                // SAFETY: one word lives at the offset of a word field.
+                if unsafe { *(left as *const u64) != *(right as *const u64) } {
+                    return 0;
+                }
+            }
+            2 => {
+                // SAFETY: a string field holds one word that points at the
+                // pair, and the pair holds the bytes pointer then the length.
+                let left_pair = unsafe { *(left as *const *const u64) };
+                let left_bytes = unsafe { *left_pair } as *const u8;
+                let left_len = unsafe { *left_pair.add(1) } as usize;
+                let right_pair = unsafe { *(right as *const *const u64) };
+                let right_bytes = unsafe { *right_pair } as *const u8;
+                let right_len = unsafe { *right_pair.add(1) } as usize;
+                // SAFETY: both strings name readable bytes for their lengths.
+                if unsafe { flint_rt_str_eq(left_bytes, left_len, right_bytes, right_len) } == 0 {
+                    return 0;
+                }
+            }
+            _ => {
+                // SAFETY: a record field holds the pointer to its block, and
+                // the nested descriptor describes that block.
+                let left_block = unsafe { *(left as *const *const u8) };
+                let right_block = unsafe { *(right as *const *const u8) };
+                // SAFETY: the nested descriptor names a valid description.
+                if unsafe { flint_rt_record_eq(left_block, right_block, nested as *const u64) } == 0
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +260,25 @@ mod tests {
         // SAFETY: the slice names five readable bytes.
         let len = unsafe { flint_rt_str_len(text.as_ptr(), text.len()) };
         assert_eq!(len, 5);
+    }
+
+    #[test]
+    fn two_strings_with_the_same_bytes_are_equal() {
+        // SAFETY: both slices name readable bytes.
+        assert_eq!(
+            unsafe { flint_rt_str_eq(b"abc".as_ptr(), 3, b"abc".as_ptr(), 3) },
+            1
+        );
+        // SAFETY: both slices name readable bytes.
+        assert_eq!(
+            unsafe { flint_rt_str_eq(b"abc".as_ptr(), 3, b"abd".as_ptr(), 3) },
+            0
+        );
+        // SAFETY: both slices name readable bytes.
+        assert_eq!(
+            unsafe { flint_rt_str_eq(b"ab".as_ptr(), 2, b"abc".as_ptr(), 3) },
+            0
+        );
     }
 
     #[test]

@@ -104,9 +104,11 @@ that forbids a construct and one that lints it.
 3. **One machine word per value.** Integers and booleans travel in registers.
    Records are arena blocks with fixed field offsets taken from the resolved
    type. Nothing is boxed and no tag word exists.
-4. **Equality on records refuses to compile** rather than comparing addresses,
-   which would report two equal immutable copies as unequal. Named codegen
-   error. Structural equality is a follow-up, as are strings.
+4. **Equality on records compares field by field**, following a descriptor in
+   read-only memory, and equality on strings compares byte for byte. Both were
+   refused before, because comparing two immutable copies by address would
+   report equal values as unequal. The option stays refused, because a
+   comparison cannot read whether one holds a value, and no program builds one.
 5. **The stage 4 emission target is assembly text.** The driver assembles with
    `as` and links with `ld -e _start` against the `flint-rt` archive. A direct
    ELF emitter is rejected for now: it encodes x86-64 opcode tables by hand and

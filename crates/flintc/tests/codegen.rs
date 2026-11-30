@@ -192,27 +192,19 @@ fn seven_parameters_are_refused_with_their_code_and_nothing_on_stdout() {
 }
 
 #[test]
-fn equality_on_two_records_is_refused_with_its_code() {
+fn equality_on_two_records_is_answered_not_refused() {
+    // Records compare field by field and strings compare byte for byte, so the
+    // one aggregate with no honest comparison is the option, which no program
+    // builds yet. Until one can, this asserts the record case answers.
     let path = temp_source(
         "recordeq.fl",
-        "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 3, y: 4 };\nlet c = a == b;\n",
+        "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 1, y: 2 };\nlet c = a == b;\n",
     );
     let work = temp_dir("flintc-codegen-eq");
     let image = work.join("eq.elf");
     let output = run(&[path.as_path(), Path::new("-o"), image.as_path()]);
-    assert!(
-        !output.status.success(),
-        "aggregate equality must be refused"
-    );
-    assert!(stdout_of(&output).is_empty(), "stdout holds something");
-    assert!(
-        stderr_of(&output).contains("E_CODEGEN_EQUALITY_ON_AGGREGATE"),
-        "stderr: {}",
-        stderr_of(&output)
-    );
-    assert!(!image.exists(), "an image was written anyway");
+    assert!(output.status.success(), "the record comparison must build");
 }
-
 #[test]
 fn a_file_that_does_not_check_is_refused_before_any_assembly_is_written() {
     let path = temp_source("bad.fl", "let x = 1\nlet y = 2;\n");

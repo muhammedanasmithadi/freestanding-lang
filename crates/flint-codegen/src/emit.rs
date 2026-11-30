@@ -165,6 +165,8 @@ struct Emitter<'a> {
     declared: Vec<Declaration>,
     /// Assembly for the function being emitted.
     out: String,
+    /// One descriptor per record type the program compares, in need order.
+    record_descriptors: Vec<(Type, String)>,
 }
 
 impl<'a> Emitter<'a> {
@@ -182,6 +184,7 @@ impl<'a> Emitter<'a> {
             temps: 0,
             declared: Vec::new(),
             out: String::new(),
+            record_descriptors: Vec::new(),
         }
     }
 
@@ -864,11 +867,121 @@ impl Emitter<'_> {
         }
         self.line(&format!("movq {offset}(%r11), %rax"));
     }
+    /// Two strings, compared byte for byte through the runtime.
+    ///
+    /// A Flint string is a pointer to its bytes, so comparing the pointers
+    /// would call two equal strings unequal. The bytes are compared instead.
+    fn string_equality(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        _pos: Pos,
+        depth: usize,
+    ) -> Type {
+        let right = self.temp_slot(depth);
+        let left = self.temp_slot(depth + 1);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line(&format!("movq %rax, {left}"));
+        self.line(&format!("movq {left}, %r11"));
+        self.line("movq (%r11), %rdi");
+        self.line("movq 8(%r11), %rsi");
+        self.line(&format!("movq {right}, %r11"));
+        self.line("movq (%r11), %rdx");
+        self.line("movq 8(%r11), %rcx");
+        self.line("call flint_rt_str_eq");
+        if matches!(op, BinOp::NotEq) {
+            self.line("xorq $1, %rax");
+        }
+        Type::Bool
+    }
+
+    /// Two records, compared field by field through the descriptor the runtime
+    /// walks, because a Flint record is a pointer and comparing the pointers
+    /// would call two equal records unequal.
+    fn record_equality(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        ty: &Type,
+        depth: usize,
+    ) -> Type {
+        let right = self.temp_slot(depth);
+        let left = self.temp_slot(depth + 1);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line(&format!("movq %rax, {left}"));
+
+        let descriptor = self
+            .record_descriptor(ty, String::new())
+            .unwrap_or_default();
+        self.line(&format!("movq {left}, %rdi"));
+        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("leaq {descriptor}(%rip), %rdx"));
+        self.line("call flint_rt_record_eq");
+        if matches!(op, BinOp::NotEq) {
+            self.line("xorq $1, %rax");
+        }
+        Type::Bool
+    }
+
+    /// The descriptor a record comparison walks, emitted once per type.
+    ///
+    /// Each entry names the offset a field sits at, its kind, and for a nested
+    /// record the descriptor that describes the nested type, so a record of any
+    /// depth compares without the emitter walking it inline.
+    fn record_descriptor(&mut self, ty: &Type, path: String) -> Option<String> {
+        let layout = RecordLayout::of(ty)?;
+        if let Some((_, name)) = self
+            .record_descriptors
+            .iter()
+            .find(|(existing, _)| existing == ty)
+        {
+            return Some(name.clone());
+        }
+        let name = format!(".Lrec_{}", self.record_descriptors.len());
+        self.record_descriptors.push((ty.clone(), name.clone()));
+
+        let slots = layout.fields.clone();
+        let mut body = format!("    .quad {}\n", slots.len());
+        for slot in &slots {
+            let kind = match &slot.ty {
+                Type::Str => 2,
+                Type::Record(_) => 3,
+                _ => 1,
+            };
+            let nested = if kind == 3 {
+                self.record_descriptor(&slot.ty, format!("{path}->{}", slot.name))
+            } else {
+                None
+            };
+            // Every entry is three words, stride fixed, so the runtime walks
+            // them without reading the kind first.
+            match nested {
+                Some(nested) => {
+                    body.push_str(&format!("    .quad {}, {kind}, {nested}\n", slot.offset))
+                }
+                None => body.push_str(&format!("    .quad {}, {kind}, 0\n", slot.offset)),
+            }
+        }
+        self.rodata.push_str(&format!("{name}:\n{body}"));
+        Some(name)
+    }
 
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, pos: Pos, depth: usize) -> Type {
         if matches!(op, BinOp::Eq | BinOp::NotEq) {
             let left = self.infer(lhs);
             let right = self.infer(rhs);
+            if matches!(left, Type::Str) && matches!(right, Type::Str) {
+                return self.string_equality(op, lhs, rhs, pos, depth);
+            }
+            if matches!(left, Type::Record(_)) && matches!(right, Type::Record(_)) {
+                return self.record_equality(op, lhs, rhs, &left, depth);
+            }
             if is_aggregate(&left) || is_aggregate(&right) {
                 self.error(
                     CodegenCode::EqualityOnAggregate,
@@ -1487,10 +1600,36 @@ mod tests {
     }
 
     #[test]
-    fn equality_on_two_records_is_a_codegen_error() {
+    fn equality_on_two_records_walks_a_descriptor() {
+        // The record comparison is a call into the runtime with a descriptor in
+        // read-only memory, and the descriptor names each field's offset and
+        // its kind, which is the shape the runtime walks.
         let src = "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 3, y: 4 };\nlet c = a == b;\n";
-        let errors = assembly(src).expect_err("no aggregate equality");
-        assert_eq!(errors[0].code.name(), "E_CODEGEN_EQUALITY_ON_AGGREGATE");
+        let text = assembly(src).expect("the record comparison lowers");
+        assert!(text.contains("call flint_rt_record_eq"), "{text}");
+        assert!(text.contains("leaq .Lrec_0(%rip), %rdx"), "{text}");
+        // Two fields, each a word, three words to an entry.
+        assert!(
+            text.contains(".quad 2\n    .quad 0, 1, 0\n    .quad 8, 1, 0"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn equality_on_two_records_with_a_string_field_compares_bytes() {
+        let src = "type Card = { name: string };\nlet a: Card = { name: \"Ana\" };\nlet b: Card = { name: \"Ana\" };\nlet c = a == b;\n";
+        let text = assembly(src).expect("the record comparison lowers");
+        assert!(text.contains("call flint_rt_record_eq"), "{text}");
+        // The string field carries kind two, and the comparison itself is the
+        // runtime call, not a pointer comparison.
+        assert!(text.contains(".quad 0, 2, 0"), "{text}");
+    }
+
+    #[test]
+    fn equality_on_two_strings_calls_the_byte_comparator() {
+        let src = "let a = \"Ana\";\nlet b = \"Ana\";\nlet c = a == b;\n";
+        let text = assembly(src).expect("the string comparison lowers");
+        assert!(text.contains("call flint_rt_str_eq"), "{text}");
     }
 
     #[test]

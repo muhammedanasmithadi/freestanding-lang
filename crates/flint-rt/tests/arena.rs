@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use core::ptr::NonNull;
 
 use flint_rt::arena::{Arena, GUEST_ARENA_ALIGN, GUEST_ARENA_BYTES};
+use flint_rt::bridge::flint_rt_record_eq;
 
 /// Bytes each test arena owns. A multiple of the page size.
 const TEST_CAP: usize = 8192;
@@ -263,4 +264,41 @@ fn the_guest_arena_honors_a_page_aligned_request() {
     assert_eq!(addr(block) % GUEST_ARENA_ALIGN, 0);
     assert_eq!(guest.bytes_used(), GUEST_ARENA_ALIGN);
     guest.reset();
+}
+
+/// A descriptor the emitter would write: one string field at offset zero.
+#[test]
+fn a_record_comparison_walks_a_descriptor() {
+    let pair: [u64; 2] = [b"Ana".as_ptr() as u64, 3];
+    let nested_pair: [u64; 2] = [b"Ana".as_ptr() as u64, 3];
+    let other_pair: [u64; 2] = [b"Bob".as_ptr() as u64, 3];
+
+    // One entry of three words: offset zero, kind two, no nested descriptor.
+    let descriptor: [u64; 4] = [1, 0, 2, 0];
+
+    // Each field holds two words: the pointer to the bytes, then the length.
+    let left = [pair.as_ptr() as u64, 0];
+    let right = [nested_pair.as_ptr() as u64, 0];
+    let different = [other_pair.as_ptr() as u64, 0];
+
+    unsafe {
+        let a = flint_rt_record_eq(
+            left.as_ptr().cast(),
+            right.as_ptr().cast(),
+            descriptor.as_ptr(),
+        );
+        assert_eq!(a, 1, "equal strings in equal records must compare equal");
+        let b = flint_rt_record_eq(
+            left.as_ptr().cast(),
+            different.as_ptr().cast(),
+            descriptor.as_ptr(),
+        );
+        assert_eq!(b, 0, "different strings must compare unequal");
+        let c = flint_rt_record_eq(
+            left.as_ptr().cast(),
+            right.as_ptr().cast(),
+            descriptor.as_ptr(),
+        );
+        assert_eq!(c, 1);
+    }
 }
