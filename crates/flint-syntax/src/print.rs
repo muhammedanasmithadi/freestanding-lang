@@ -26,6 +26,9 @@ fn precedence(expr: &Expr) -> u8 {
 }
 
 struct Printer {
+    /// The statements that follow the one being printed. Empty means
+    /// nothing follows, which is when a trailing semicolon is optional.
+    trailing_statements: Vec<Stmt>,
     out: String,
     indent: usize,
 }
@@ -118,7 +121,8 @@ impl Printer {
             Expr::Block { stmts, .. } => {
                 self.out.push_str("{\n");
                 self.indent += 1;
-                for stmt in stmts {
+                for (index, stmt) in stmts.iter().enumerate() {
+                    self.trailing_statements = stmts[index + 1..].to_vec();
                     self.stmt(stmt);
                 }
                 self.indent -= 1;
@@ -184,9 +188,18 @@ impl Printer {
                 self.out.push_str(";\n");
             }
             Stmt::Expr(expr) => {
+                // Whether anything follows is read before the expression is
+                // printed, because a nested block overwrites the list while it
+                // prints its own statements.
+                let followed = !self.trailing_statements.is_empty();
                 self.expr(expr, 0);
-                // A block or an if expression ends in its own closing brace.
-                if !matches!(expr, Expr::Block { .. } | Expr::If { .. }) {
+                // A block or an if expression ends in its own closing brace, so
+                // its semicolon is dropped only when nothing follows it. Every
+                // other expression keeps its semicolon, and a block or an if
+                // that something follows needs one too, which is the same rule
+                // the parser reads.
+                let drops = matches!(expr, Expr::Block { .. } | Expr::If { .. }) && !followed;
+                if !drops {
                     self.out.push(';');
                 }
                 self.out.push('\n');
@@ -236,8 +249,10 @@ pub fn print_program(program: &Program) -> String {
     let mut printer = Printer {
         out: String::new(),
         indent: 0,
+        trailing_statements: Vec::new(),
     };
-    for stmt in &program.stmts {
+    for (index, stmt) in program.stmts.iter().enumerate() {
+        printer.trailing_statements = program.stmts[index + 1..].to_vec();
         printer.stmt(stmt);
     }
     printer.out

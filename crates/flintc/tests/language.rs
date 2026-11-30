@@ -189,6 +189,29 @@ fn an_if_statement_needs_its_semicolon() {
 }
 
 #[test]
+fn the_canonical_print_reparses_to_itself() {
+    // The printer emits canonical source, so printing a file and printing that
+    // output must give the same bytes. An if statement that another statement
+    // followed lost its mandatory semicolon, so the printer's own output failed
+    // to parse. Caught on 2026-12-01 by examples/stress/print.fl, which is the
+    // fixture here.
+    let source = workspace().join("examples/stress/print.fl");
+    let first = Command::new(driver())
+        .arg(&source)
+        .output()
+        .expect("prints");
+    assert!(first.status.success(), "the program must print");
+    let printed = std::env::temp_dir().join("flint-lang-roundtrip.fl");
+    fs::write(&printed, &first.stdout).expect("write the printed file");
+    let second = Command::new(driver())
+        .arg(&printed)
+        .output()
+        .expect("prints again");
+    assert!(second.status.success(), "the printed file must parse again");
+    assert_eq!(first.stdout, second.stdout, "two prints must agree");
+}
+
+#[test]
 fn strings_compare_byte_for_byte() {
     let (out, status) = run(
         "streq",

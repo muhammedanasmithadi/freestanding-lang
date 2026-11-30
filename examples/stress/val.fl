@@ -1,0 +1,17 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn val(ch: int): int {
+  if ch >= 48 { if ch <= 57 { return ch - 48; } };
+  if ch >= 65 { if ch <= 90 { return ch - 55; } };
+  return -1;
+}
+fn main(): unit {
+  show("val_72", val(72));
+  show("val_65", val(65));
+  show("val_53", val(53));
+  show("val_122", val(122));
+}
+main();

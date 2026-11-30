@@ -1,0 +1,23 @@
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn flint_rt_str_at(s: string, i: int): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn val(ch: int): int {
+  if ch >= 48 { if ch <= 57 { return ch - 48; } };
+  if ch >= 65 { if ch <= 90 { return ch - 55; } };
+  return -1;
+}
+let word = "checksum";
+fn main(): unit {
+  show("at0", flint_rt_str_at(word, 0));
+  show("at1", flint_rt_str_at(word, 1));
+  show("val_at1", val(flint_rt_str_at(word, 1)));
+  show("val_at1_x2", val(flint_rt_str_at(word, 1)) * 2);
+  let raw = flint_rt_str_at(word, 1);
+  show("let_then_val", val(raw));
+  show("let_then_x2", val(raw) * 2);
+}
+main();
