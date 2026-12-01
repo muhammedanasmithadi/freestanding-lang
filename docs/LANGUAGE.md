@@ -200,6 +200,37 @@ frames of their own before the recursion starts.
 A trap is a message on the serial port and a status. It is never a wrapped
 value, and it is never a crash the program cannot see.
 
+## Option
+
+Absence is a value. `None` carries nothing and `Some(v)` carries one, and the
+payload is reached only through `Some`, so a program cannot read what is not
+there.
+
+```
+let present: Option(int) = Some(41);
+let absent: Option(int) = None;
+
+match present {
+    None => say("no value"),
+    Some(v) => show("present", v),
+}
+
+absent == absent            // true
+present == Some(41)         // true
+present == Some(7)          // false
+present == absent           // false
+```
+
+An option is a two-word block: the tag, then the payload. `Some` writes one and
+`None` writes zero, and a comparison reads the tag before the payload. Two
+options are equal when their tags are equal and, when a value is present, their
+payloads are equal by the rule the payload's own kind carries, so a record
+payload compares field by field and a string payload byte by byte.
+
+The payload is bound only in the present arm. The absent arm has no name to
+bind, which is why `Some(p) => p.a` compiles and no equivalent on `None`
+exists.
+
 ## What the language does not contain
 
 These are absent from the grammar rather than forbidden by a rule, so no flag
