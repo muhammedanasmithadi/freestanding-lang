@@ -96,6 +96,7 @@ let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
 | type alias | `type Name = type;` |
 | function | `fn name(params): ret { block }` |
 | counted loop | `for name in from..to { block }` |
+| match | `match subject { None => body, Some(name) => body }` |
 | expression | `expr;` |
 | return | `return expr;` |
 
