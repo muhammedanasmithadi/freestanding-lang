@@ -171,6 +171,8 @@ struct Emitter<'a> {
     out: String,
     /// One descriptor per record type the program compares, in need order.
     record_descriptors: Vec<(Type, String)>,
+    /// One descriptor per option type the program compares, in need order.
+    option_descriptors: Vec<(Type, String)>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -193,6 +195,7 @@ impl<'a> Emitter<'a> {
             declared: Vec::new(),
             out: String::new(),
             record_descriptors: Vec::new(),
+            option_descriptors: Vec::new(),
             global_count: 0,
             globals_text: String::new(),
         }
@@ -428,8 +431,20 @@ fn frame_bytes(slots: usize, temps: usize) -> usize {
 /// Scratch words one expression needs at depth zero.
 fn need_expr(expr: &Expr) -> usize {
     match expr {
-        Expr::Int { .. } | Expr::Bool { .. } | Expr::Str { .. } | Expr::Var { .. } => 0,
+        Expr::Int { .. }
+        | Expr::Bool { .. }
+        | Expr::Str { .. }
+        | Expr::Var { .. }
+        | Expr::None { .. } => 0,
+        // A None and a subject each wait in one word while an arm runs.
+        Expr::Match { subject, arms, .. } => 4
+            .max(need_expr(subject))
+            .max(arms.iter().map(|a| need_expr(&a.body)).max().unwrap_or(0)),
         Expr::Unary { operand, .. } => need_expr(operand),
+        // A present option holds its block in one word and the payload in
+        // another while the allocation runs.
+        Expr::Some { value, .. } => 2 + need_expr(value),
+
         // The right operand waits in one word while the left side evaluates.
         Expr::Binary { lhs, rhs, .. } => need_expr(rhs).max(1 + need_expr(lhs)),
         // The block base waits in one word while the field values evaluate.
@@ -896,6 +911,111 @@ impl Emitter<'_> {
                 self.line(&format!("movq ${value}, %rax"));
                 Type::Int
             }
+            Expr::None { .. } => {
+                // An absent option is a two-word block whose tag is zero and
+                // whose payload is zero. Nothing ever reads that payload, so
+                // zero is the only value that is safe to put there.
+                let block = self.temp_slot(depth);
+                self.line("movl $16, %edi");
+                self.line("movl $8, %esi");
+                self.line("call flint_rt_alloc");
+                self.line("testq %rax, %rax");
+                let oom = self.label("optnoneoom");
+                let done = self.label("optnonedone");
+                self.line(&format!("jz {oom}"));
+                self.line(&format!("movq %rax, {block}"));
+                self.line("xorq %rax, %rax");
+                self.line(&format!("movq {block}, %rcx"));
+                self.line("movq %rax, 0(%rcx)");
+                self.line("movq %rax, 8(%rcx)");
+                self.line(&format!("movq {block}, %rax"));
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{oom}:"));
+                self.line("call flint_rt_out_of_memory");
+                self.line(&format!("{done}:"));
+                Type::Option(Box::new(Type::Never))
+            }
+            Expr::Some { value, .. } => {
+                // A present option holds the payload in its second word. The
+                // payload is evaluated first and parked, because the allocation
+                // that follows clobbers the register it would be in.
+                let payload = self.temp_slot(depth + 1);
+                let inner = self.expr(value, None, depth + 2);
+                self.line(&format!("movq %rax, {payload}"));
+                let block = self.temp_slot(depth);
+                self.line("movl $16, %edi");
+                self.line("movl $8, %esi");
+                self.line("call flint_rt_alloc");
+                self.line("testq %rax, %rax");
+                let oom = self.label("optsomeoom");
+                let done = self.label("optsomedone");
+                self.line(&format!("jz {oom}"));
+                self.line(&format!("movq %rax, {block}"));
+                self.line("movq $1, %rax");
+                self.line(&format!("movq {block}, %rcx"));
+                self.line("movq %rax, 0(%rcx)");
+                self.line(&format!("movq {payload}, %rax"));
+                self.line(&format!("movq {block}, %rcx"));
+                self.line("movq %rax, 8(%rcx)");
+                self.line(&format!("movq {block}, %rax"));
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{oom}:"));
+                self.line("call flint_rt_out_of_memory");
+                self.line(&format!("{done}:"));
+                Type::Option(Box::new(inner))
+            }
+            Expr::Match { subject, arms, .. } => {
+                // The tag decides the arm, and the payload is bound only in the
+                // present arm, so a body that reads it in the absent arm never
+                // compiles.
+                let slot = self.temp_slot(depth);
+                let _ = self.expr(subject, None, depth + 4);
+                self.line(&format!("movq %rax, {slot}"));
+                self.line(&format!("movq {slot}, %rax"));
+                self.line("movq 0(%rax), %rax");
+                self.line("movq $1, %rcx");
+                self.line("cmpq %rcx, %rax");
+
+                let present = self.label("matchsome");
+                let done = self.label("matchend");
+                self.line(&format!("je {present}"));
+                // A tag of one means a value is present, so the present arm
+                // runs when the comparison matches and the fall-through is the
+                // absent arm.
+                // The absent arm runs with no binding in scope.
+                let mut keep = self.scopes.clone();
+                keep.push(HashMap::new());
+                let outer0 = std::mem::replace(&mut self.scopes, keep);
+                let _ = self.expr(&arms[0].body, None, depth + 1);
+                self.scopes = outer0;
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{present}:"));
+                let mut scopes = self.scopes.clone();
+                scopes.push(HashMap::new());
+                let outer = std::mem::replace(&mut self.scopes, scopes);
+                let inner = match self.infer_in_match(subject) {
+                    Type::Option(inner) => *inner,
+                    _ => Type::Never,
+                };
+                let payload_slot = self.temp_slot(depth + 2);
+                self.line(&format!("movq {slot}, %rax"));
+                self.line("movq 8(%rax), %rax");
+                self.line(&format!("movq %rax, {payload_slot}"));
+                let binding = Binding::Local {
+                    frames: 0,
+                    offset: self.temp_offset(depth + 2),
+                    ty: inner,
+                };
+                let name = arms[1].binding.clone();
+                self.scopes
+                    .last_mut()
+                    .expect("a scope is open")
+                    .insert(name, binding);
+                let _ = self.expr(&arms[1].body, None, depth + 3);
+                self.scopes = outer;
+                self.line(&format!("{done}:"));
+                Type::Never
+            }
             Expr::Bool { value, .. } => {
                 self.line(&format!("movq ${}, %rax", i64::from(*value)));
                 Type::Bool
@@ -1007,6 +1127,80 @@ impl Emitter<'_> {
         }
         self.line(&format!("movq {offset}(%r11), %rax"));
     }
+    /// Two options, compared by their tag and then by their payload.
+    ///
+    /// A pointer comparison would call two equal options unequal, so the tag
+    /// and the payload are read. The payload is compared by the rule its own
+    /// kind carries, which is what makes a nested option or record compare
+    /// correctly.
+    fn option_equality(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        ty: &Type,
+        depth: usize,
+    ) -> Type {
+        let right = self.temp_slot(depth);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        let descriptor = self.option_descriptor(ty);
+        self.line("movq %r13, %rdi");
+        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("leaq {descriptor}(%rip), %rdx"));
+        self.line("call flint_rt_option_eq");
+        if matches!(op, BinOp::NotEq) {
+            self.line("xorq $1, %rax");
+        }
+        Type::Bool
+    }
+
+    /// The descriptor an option comparison walks, emitted once per type.
+    fn option_descriptor(&mut self, ty: &Type) -> String {
+        let Type::Option(inner) = ty else {
+            return String::new();
+        };
+        if let Some(name) = self
+            .option_descriptors
+            .iter()
+            .find(|(existing, _)| existing == ty)
+        {
+            return name.1.clone();
+        }
+        let name = format!(".Lopt_{}", self.option_descriptors.len());
+        self.option_descriptors.push((ty.clone(), name.clone()));
+
+        // The tag is the first word and the payload is the second, because an
+        // option is a two-word block built by Some and None.
+        let kind = match &**inner {
+            Type::Str => 2,
+            Type::Record(_) => 3,
+            Type::Option(_) => 4,
+            _ => 1,
+        };
+        // The nested descriptor only exists for a payload that carries one,
+        // and both helpers return an option of their own.
+        // Both nested helpers answer with an option, and a payload without a
+        // nested descriptor carries none.
+        let nested = match &**inner {
+            Type::Record(_) => self.record_descriptor(inner, String::new()),
+            Type::Option(_) => Some(self.option_descriptor(inner)),
+            _ => None,
+        };
+        match nested {
+            Some(nested) => self.rodata.push_str(&format!(
+                "{name}:\n    .quad 1\n    .quad 0, 8, {kind}, {nested}\n"
+            )),
+            None => self.rodata.push_str(&format!(
+                "{name}:\n    .quad 1\n    .quad 0, 8, {kind}, 0\n"
+            )),
+        }
+        name
+    }
+
     /// Two strings, compared byte for byte through the runtime.
     ///
     /// A Flint string is a pointer to its bytes, so comparing the pointers
@@ -1124,6 +1318,9 @@ impl Emitter<'_> {
             }
             if matches!(left, Type::Record(_)) && matches!(right, Type::Record(_)) {
                 return self.record_equality(op, lhs, rhs, &left, depth);
+            }
+            if matches!(left, Type::Option(_)) && matches!(right, Type::Option(_)) {
+                return self.option_equality(op, lhs, rhs, &left, depth);
             }
             if is_aggregate(&left) || is_aggregate(&right) {
                 self.error(
@@ -1424,6 +1621,15 @@ impl Emitter<'_> {
             Expr::Int { .. } => Type::Int,
             Expr::Bool { .. } => Type::Bool,
             Expr::Str { .. } => Type::Str,
+            Expr::None { .. } => Type::Option(Box::new(Type::Never)),
+            Expr::Some { value, .. } => Type::Option(Box::new(self.infer_in(value, scopes))),
+            Expr::Match { subject, arms, .. } => {
+                let _ = self.infer_in(subject, scopes);
+                for arm in arms {
+                    let _ = self.infer_in(&arm.body, scopes);
+                }
+                Type::Unit
+            }
             Expr::Var { name, .. } => match lookup_in(scopes, name) {
                 Some(binding) => binding.ty().cloned().unwrap_or(Type::Never),
                 None => Type::Never,
@@ -1542,6 +1748,7 @@ impl Emitter<'_> {
     /// Resolve a type expression without recording anything.
     fn resolve_pure(&self, ty: &TypeExpr) -> Type {
         match ty {
+            TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve_pure(inner))),
             TypeExpr::Name { name, .. } => match self.builtin(name) {
                 Some(builtin) => builtin,
                 None => self.aliases.get(name).cloned().unwrap_or(Type::Never),
@@ -1581,9 +1788,17 @@ impl Emitter<'_> {
         })
     }
 
+    /// The type of the subject a match runs on, with its bindings resolved.
+    fn infer_in_match(&self, subject: &Expr) -> Type {
+        // Every scope the match sits in resolves the subject, which is what
+        // lets it name a top-level binding.
+        self.infer_in(subject, &self.scopes)
+    }
+
     /// Resolve a type annotation against the aliases in source order.
     fn resolve(&mut self, ty: &TypeExpr, report: bool) -> Type {
         match ty {
+            TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve(inner, report))),
             TypeExpr::Name { name, pos } => match self.builtin(name) {
                 Some(builtin) => builtin,
                 None => match self.aliases.get(name) {

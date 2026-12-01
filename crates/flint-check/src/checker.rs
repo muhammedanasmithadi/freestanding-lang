@@ -319,6 +319,32 @@ impl Checker {
         match expr {
             Expr::Int { .. } => Type::Int,
             Expr::Bool { .. } => Type::Bool,
+            // The inner type of a None is unknown until an annotation fixes
+            // it, so the checker refuses a None with nothing to fix it against
+            // rather than guessing.
+            Expr::None { pos } => match ctx.expected {
+                Some(Type::Option(inner)) => Type::Option(inner.clone()),
+                Some(Type::Never) | None => {
+                    self.diag(
+                        Code::UnknownTypeName,
+                        "None has no payload, so a type must name what it holds",
+                        *pos,
+                    );
+                    Type::Never
+                }
+                Some(other) => {
+                    self.diag(
+                        Code::AnnotationMismatch,
+                        format!("None holds no value and an option of {other} is required here",),
+                        *pos,
+                    );
+                    Type::Never
+                }
+            },
+            Expr::Some { value, .. } => {
+                let inner = self.check_expr(value, ctx.untyped());
+                Type::Option(Box::new(inner))
+            }
             Expr::Str { .. } => Type::Str,
             Expr::Var { name, pos } => match self.lookup(name) {
                 Some(ty) => ty.clone(),
@@ -329,6 +355,41 @@ impl Checker {
             },
             Expr::Unary { op, operand, pos } => self.check_unary(*op, operand, *pos, ctx),
             Expr::Binary { op, lhs, rhs, pos } => self.check_binary(*op, lhs, rhs, *pos, ctx),
+            // A match runs one of two arms. The subject must be an option, the
+            // absent arm binds nothing, and the present arm binds the payload,
+            // so the body sees a value of the inner type.
+            Expr::Match { subject, arms, pos } => {
+                let subject_ty = self.check_expr(subject, ctx.untyped());
+                let Type::Option(inner) = subject_ty.clone() else {
+                    self.diag(
+                        Code::ConditionNotBool,
+                        format!("a match needs an option, found {subject_ty}"),
+                        *pos,
+                    );
+                    return Type::Never;
+                };
+                let mut result = Type::Never;
+                for arm in arms {
+                    // The arm sees every scope the match saw, plus one of its
+                    // own for the binding. Dropping the outer scopes here would
+                    // hide every top-level function.
+                    let mut scopes = self.scopes.clone();
+                    let mut scope = HashMap::new();
+                    if !arm.binding.is_empty() {
+                        scope.insert(arm.binding.clone(), (*inner).clone());
+                    }
+                    scopes.push(scope);
+                    let outer = std::mem::replace(&mut self.scopes, scopes);
+                    let arm_ty = self.check_expr(&arm.body, ctx);
+                    self.scopes = outer;
+                    result = if matches!(result, Type::Never) {
+                        arm_ty
+                    } else {
+                        result
+                    };
+                }
+                result
+            }
             Expr::If {
                 cond,
                 then_branch,
@@ -733,6 +794,10 @@ impl Checker {
                 }
                 None
             }
+            TypeExpr::Option { inner, .. } => Some(Type::Option(Box::new(
+                self.resolve_type_checked(inner, report)
+                    .unwrap_or(Type::Never),
+            ))),
             TypeExpr::Record { fields, .. } => {
                 let mut resolved: Vec<RecordField> = Vec::new();
                 for field in fields {
@@ -825,6 +890,9 @@ fn expr_pos(expr: &Expr) -> Pos {
     match expr {
         Expr::Int { pos, .. }
         | Expr::Bool { pos, .. }
+        | Expr::None { pos, .. }
+        | Expr::Some { pos, .. }
+        | Expr::Match { pos, .. }
         | Expr::Str { pos, .. }
         | Expr::Var { pos, .. }
         | Expr::Unary { pos, .. }

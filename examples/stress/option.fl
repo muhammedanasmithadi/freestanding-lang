@@ -1,0 +1,48 @@
+// The option, end to end: build one, read the payload, and compare two.
+
+type Pair = { a: int, b: int };
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+
+
+fn unwrap(o: Option(int)): int {
+  match o {
+    None => -1,
+    Some(v) => v,
+  }
+}
+
+fn is_some(o: Option(int)): bool {
+  match o {
+    None => false,
+    Some(v) => true,
+  }
+}
+
+fn main(): unit {
+  let present: Option(int) = Some(41);
+  let absent: Option(int) = None;
+  show("present", unwrap(present));
+  show("absent", unwrap(absent));
+  show_b("is_some", is_some(present));
+  show_b("is_some_absent", is_some(absent));
+
+  let nested: Option(Pair) = Some({ a: 2, b: 3 });
+  match nested {
+    None => say("no pair"),
+    Some(p) => show("pair_a", p.a),
+  };
+
+  let second: Option(Pair) = Some({ a: 2, b: 3 });
+  match nested {
+    None => say("no second"),
+    Some(p) => { say("second"); show("pair_b", p.b); }
+  };
+}
+main();

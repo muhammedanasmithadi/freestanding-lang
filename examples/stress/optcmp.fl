@@ -1,0 +1,25 @@
+type Pair = { a: int, b: int };
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+fn main(): unit {
+  let p: Option(int) = Some(41);
+  let q: Option(int) = Some(41);
+  let r: Option(int) = Some(7);
+  let absent: Option(int) = None;
+  show_b("same_value", p == q);
+  show_b("different_value", p == r);
+  show_b("absent_eq_absent", absent == absent);
+  show_b("absent_ne_value", absent == p);
+  show_b("value_ne_absent", p != absent);
+  let pr: Option(Pair) = Some({ a: 1, b: 2 });
+  let ps: Option(Pair) = Some({ a: 1, b: 2 });
+  let pt: Option(Pair) = Some({ a: 1, b: 9 });
+  show_b("record_payload_eq", pr == ps);
+  show_b("record_payload_differs", pr == pt);
+}
+main();

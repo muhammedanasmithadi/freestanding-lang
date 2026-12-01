@@ -1,0 +1,2 @@
+type Pair = { a: int, b: int };
+let n = Some({ a: 2, b: 3 });

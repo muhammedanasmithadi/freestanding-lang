@@ -78,6 +78,11 @@ pub struct RecordField {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
+    /// The type of a value that may be absent, with the type it holds.
+    Option {
+        inner: Box<TypeExpr>,
+        pos: Pos,
+    },
     Name {
         name: String,
         pos: Pos,
@@ -101,6 +106,23 @@ pub enum Expr {
     },
     Bool {
         value: bool,
+        pos: Pos,
+    },
+    /// An absent value. It carries no payload, so nothing can read one.
+    None {
+        pos: Pos,
+    },
+    /// A present value. The payload is the only thing inside, and it is typed
+    /// the same way the option's inner type is.
+    Some {
+        value: Box<Expr>,
+        pos: Pos,
+    },
+    /// A branch on which variant an option holds. Two arms, no default, so the
+    /// check is exhaustive by construction.
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<Arm>,
         pos: Pos,
     },
     Str {
@@ -187,4 +209,15 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub stmts: Vec<Stmt>,
+}
+
+/// One arm of a match: the pattern it answers, and the body it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arm {
+    /// The name the payload binds inside the body, empty for the absent arm.
+    pub binding: String,
+    /// The body this arm runs when the pattern answers.
+    pub body: Box<Expr>,
+    /// Where the arm starts, for a diagnostic about this arm.
+    pub pos: Pos,
 }

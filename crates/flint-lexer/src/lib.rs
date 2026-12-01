@@ -41,6 +41,9 @@ pub enum Tok {
     Else,
     For,
     In,
+    None,
+    Some,
+    Match,
     Return,
     True,
     False,
@@ -108,6 +111,9 @@ fn keyword(word: &str) -> Option<Tok> {
         "return" => Tok::Return,
         "true" => Tok::True,
         "false" => Tok::False,
+        "None" => Tok::None,
+        "Some" => Tok::Some,
+        "match" => Tok::Match,
         _ => return None,
     })
 }

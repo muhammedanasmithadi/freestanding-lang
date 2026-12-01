@@ -293,3 +293,28 @@ inline. No recursion, so the count is not bounded by the stack.
 The measured stack depth is 680 frames for a function that holds one parameter,
 which is 32 KiB divided by 40 bytes, less the frames `flint_main` and the
 program's own `main` take first.
+
+## Option and match
+
+Absence is a value. `None` carries nothing, `Some(v)` carries one value, and the
+payload is reached only through `Some`, so a program cannot read what is not
+there.
+
+```
+$ flintc examples/stress/option.fl --run
+present=41
+absent=-1
+is_some=1
+is_some_absent=0
+pair_a=2
+
+$ flintc examples/stress/optcmp.fl --run
+same_value=1
+different_value=0
+absent_eq_absent=1
+record_payload_eq=1
+```
+
+Two options compare by their tag, then by their payload, and a record payload
+compares field by field, so nested values compare correctly rather than being
+called unequal because two copies live at two addresses.

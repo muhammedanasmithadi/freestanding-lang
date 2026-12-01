@@ -56,6 +56,38 @@ impl Printer {
             Expr::Int { value, .. } => {
                 let _ = write!(self.out, "{value}");
             }
+            Expr::None { .. } => {
+                self.out.push_str("None");
+            }
+            Expr::Some { value, .. } => {
+                self.out.push_str("Some(");
+                self.expr(value, 0);
+                self.out.push(')');
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.out.push_str("match ");
+                self.expr(subject, 0);
+                self.out.push_str(" {\n");
+                self.indent += 1;
+                for (index, arm) in arms.iter().enumerate() {
+                    self.push_indent();
+                    if arm.binding.is_empty() {
+                        self.out.push_str("None => ");
+                    } else {
+                        self.out.push_str("Some(");
+                        self.out.push_str(&arm.binding);
+                        self.out.push_str(") => ");
+                    }
+                    self.expr(&arm.body, 0);
+                    if index + 1 < arms.len() {
+                        self.out.push(',');
+                    }
+                    self.out.push('\n');
+                }
+                self.indent -= 1;
+                self.push_indent();
+                self.out.push('}');
+            }
             Expr::Bool { value, .. } => {
                 let _ = write!(self.out, "{value}");
             }
@@ -228,6 +260,11 @@ impl Printer {
     fn type_expr(&mut self, ty: &TypeExpr) {
         match ty {
             TypeExpr::Name { name, .. } => self.out.push_str(name),
+            TypeExpr::Option { inner, .. } => {
+                self.out.push_str("Option(");
+                self.type_expr(inner);
+                self.out.push(')');
+            }
             TypeExpr::Record { fields, .. } => {
                 self.out.push_str("{ ");
                 for (index, field) in fields.iter().enumerate() {

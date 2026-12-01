@@ -259,6 +259,17 @@ impl Parser {
         match self.peek() {
             Tok::Ident => {
                 let (name, pos) = self.expect_ident()?;
+                // The option type names what it holds, so a parenthesised
+                // parameter after the name is the inner type.
+                if name == "Option" && self.at(Tok::LParen) {
+                    self.bump();
+                    let inner = self.parse_type()?;
+                    self.expect(Tok::RParen, "')'")?;
+                    return Ok(TypeExpr::Option {
+                        inner: Box::new(inner),
+                        pos,
+                    });
+                }
                 Ok(TypeExpr::Name { name, pos })
             }
             Tok::LBrace => {
@@ -432,6 +443,21 @@ impl Parser {
                     pos: token.pos,
                 })
             }
+            Tok::None => {
+                let pos = self.bump().pos;
+                Ok(Expr::None { pos })
+            }
+            Tok::Some => {
+                let pos = self.bump().pos;
+                self.expect(Tok::LParen, "'('")?;
+                let value = self.parse_expr()?;
+                self.expect(Tok::RParen, "')'")?;
+                Ok(Expr::Some {
+                    value: Box::new(value),
+                    pos,
+                })
+            }
+            Tok::Match => self.parse_match(),
             Tok::True => {
                 self.bump();
                 Ok(Expr::Bool {
@@ -490,6 +516,96 @@ impl Parser {
         }
         self.expect(Tok::RBrace, "'}'")?;
         Ok(Expr::Record { fields, pos })
+    }
+
+    /// `match subject { None => body, Some(name) => body }`.
+    ///
+    /// Both arms are required, so the check is exhaustive by construction. The
+    /// absent arm binds nothing, because there is nothing to bind.
+    fn parse_match(&mut self) -> Result<Expr, ParseError> {
+        let pos = self.bump().pos;
+        let subject = self.parse_expr()?;
+        self.expect(Tok::LBrace, "'{'")?;
+        let mut arms = Vec::new();
+        if !self.at(Tok::RBrace) {
+            loop {
+                let arm_pos = self.expect_arm_head()?;
+                self.expect(Tok::Arrow, "'=>'")?;
+                // An arm body is an expression, but a brace may open a record
+                // literal or a block of statements. The two are told apart by
+                // what follows the brace: a field name and a colon open a
+                // record, anything else opens a block.
+                let body = if self.at(Tok::LBrace) && self.looks_like_record() {
+                    self.parse_expr()?
+                } else if self.at(Tok::LBrace) {
+                    self.parse_block()?
+                } else {
+                    self.parse_expr()?
+                };
+                arms.push(Arm {
+                    binding: arm_pos.0,
+                    body: Box::new(body),
+                    pos: arm_pos.1,
+                });
+                if self.at(Tok::Comma) {
+                    self.bump();
+                    // A trailing comma is allowed, so the loop ends when the
+                    // closing brace follows the comma.
+                    if self.at(Tok::RBrace) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(Tok::RBrace, "'}'")?;
+        Ok(Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            pos,
+        })
+    }
+
+    /// True when the brace ahead opens a record literal rather than a block.
+    ///
+    /// A record opens with a name and a colon. Anything else, including an empty
+    /// brace, opens a block.
+    fn looks_like_record(&self) -> bool {
+        if !self.at(Tok::LBrace) {
+            return false;
+        }
+        let mut at = self.idx + 1;
+        if !matches!(
+            self.tokens.get(at).map(|token| token.kind),
+            Some(Tok::Ident)
+        ) {
+            return false;
+        }
+        at += 1;
+        matches!(
+            self.tokens.get(at).map(|token| token.kind),
+            Some(Tok::Colon)
+        )
+    }
+
+    /// The pattern at the head of a match arm, plus the name it binds.
+    fn expect_arm_head(&mut self) -> Result<(String, Pos), ParseError> {
+        if self.at(Tok::None) {
+            let pos = self.bump().pos;
+            return Ok((String::new(), pos));
+        }
+        if self.at(Tok::Some) {
+            let start = self.bump().pos;
+            self.expect(Tok::LParen, "'('")?;
+            let (name, _) = self.expect_ident()?;
+            self.expect(Tok::RParen, "')'")?;
+            return Ok((name, start));
+        }
+        self.error(format!(
+            "expected 'None' or 'Some(name)' at the head of an arm, found '{}'",
+            self.peek_token().text
+        ))
     }
 
     fn parse_if(&mut self) -> Result<Expr, ParseError> {
