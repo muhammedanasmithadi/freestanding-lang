@@ -363,6 +363,25 @@ The canonical print shows the file as it was written, with its uses, so a round
 trip through the printer reproduces the `use` a program started from. The
 expansion happens before anything checks or emits, so by the time a type is
 resolved a program is one flat tree.
+## Assertions
+
+A program checks itself, and a message travels with the check so a failure says
+what it expected rather than where it happened.
+
+```flint
+assert twice(21) == 42, "twice doubles";
+assert flint_rt_str_trim("  hi  ") == "hi", "trim removes the space around";
+```
+
+The condition must be a bool and the message must be a string, which are the
+same two rules every other condition and every other written-down string
+carries. A failing assertion writes `flint: assertion failed: <message>` to the
+serial port and exits 134, the same status every trap carries, so a program that
+fails its own check and a program that runs off the end agree on the number.
+
+`examples/stress/assert_suite.fl` asserts the language's corners in one file,
+and `examples/stress/assertfail.fl` asserts one thing that does not hold so the
+trap itself is measured. Both run on the host and boot on the guest.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

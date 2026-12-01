@@ -111,6 +111,7 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         match self.peek() {
+            Tok::Assert => self.parse_assert(),
             Tok::Let => self.parse_let(),
             Tok::Use => self.parse_use(),
             Tok::Type => self.parse_type_alias(),
@@ -143,6 +144,21 @@ impl Parser {
         self.expect(Tok::Semi, "';'")?;
         Ok(Stmt::Use {
             path: token.text,
+            pos,
+        })
+    }
+
+    /// "assert cond, message;" checks a program about itself, and a message
+    /// travels with the failure so a failing one says what it expected.
+    fn parse_assert(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let cond = self.parse_expr()?;
+        self.expect(Tok::Comma, "','")?;
+        let message = self.parse_expr()?;
+        self.expect(Tok::Semi, "';'")?;
+        Ok(Stmt::Assert {
+            cond: Box::new(cond),
+            message: Box::new(message),
             pos,
         })
     }

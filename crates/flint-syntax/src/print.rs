@@ -195,6 +195,14 @@ impl Printer {
     fn stmt(&mut self, stmt: &Stmt) {
         self.push_indent();
         match stmt {
+            Stmt::Assert { cond, message, .. } => {
+                self.out.push_str("assert ");
+                self.expr(cond, 0);
+                self.out.push_str(", ");
+                self.expr(message, 0);
+                self.out.push(';');
+                self.out.push(NEWLINE);
+            }
             Stmt::Use { path, .. } => {
                 self.out.push_str("use ");
                 self.out.push('"');

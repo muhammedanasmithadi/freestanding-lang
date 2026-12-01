@@ -266,9 +266,6 @@ struct Emitter<'a> {
     /// The return type of the function whose body is being written, which is
     /// what a returned value is built against.
     writing_ret: Option<Type>,
-    /// The bridge, bound once, so a program may call a runtime symbol without
-    /// writing the declaration out.
-    bridge: HashMap<String, Binding>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -294,7 +291,6 @@ impl<'a> Emitter<'a> {
             option_descriptors: Vec::new(),
             array_descriptors: Vec::new(),
             writing_ret: None,
-            bridge: bridge_bindings(&HashMap::new()),
             global_count: 0,
             globals_text: String::new(),
         }
@@ -589,6 +585,7 @@ fn need_block(stmts: &[Stmt]) -> usize {
             Stmt::Let { init, .. } => need_expr(init),
             Stmt::Return { value, .. } => need_expr(value),
             Stmt::Expr(expr) => need_expr(expr),
+            Stmt::Assert { cond, message, .. } => need_expr(cond).max(need_expr(message)),
             Stmt::Use { .. } => 0,
             Stmt::TypeAlias { .. } => 0,
             // A nested function is emitted with a frame of its own.
@@ -607,6 +604,7 @@ fn lookup_in(scopes: &[HashMap<String, Binding>], name: &str) -> Option<Binding>
         .iter()
         .rev()
         .find_map(|scope| scope.get(name).cloned())
+        .or_else(|| bridge_of(name))
 }
 
 /// The type a bridge entry spells, read as a type expression.
@@ -676,28 +674,41 @@ fn builtin_type(name: &str) -> Option<Type> {
     })
 }
 
-/// The bridge, bound once, so a program may call a runtime symbol without
+/// The bridge, built once, so a program may call a runtime symbol without
 /// writing the declaration out.
-fn bridge_bindings(aliases: &HashMap<String, Type>) -> HashMap<String, Binding> {
-    BRIDGE
-        .iter()
-        .map(|(symbol, bridge)| {
-            let params_ty: Vec<Type> = bridge
-                .params
-                .iter()
-                .map(|name| bridge_type_free(name, aliases))
-                .collect();
-            let ret_ty = bridge_type_free(bridge.ret, aliases);
-            (
-                symbol.to_string(),
-                Binding::Extern {
-                    name: symbol.to_string(),
-                    ty: Type::function(params_ty, ret_ty),
-                    string_params: string_params(bridge.params),
-                },
-            )
-        })
-        .collect()
+///
+/// The walk that infers a call's type is a free function and a table cannot
+/// hold a borrow of the emitter that is still being built, so the bindings live
+/// in a static instead. The entry types carry no alias, because an alias a
+/// program writes cannot name a runtime symbol's shape.
+static BRIDGE_SCOPE: std::sync::LazyLock<HashMap<String, Binding>> =
+    std::sync::LazyLock::new(|| {
+        let aliases = HashMap::new();
+        BRIDGE
+            .iter()
+            .map(|(symbol, bridge)| {
+                let params_ty: Vec<Type> = bridge
+                    .params
+                    .iter()
+                    .map(|name| bridge_type_free(name, &aliases))
+                    .collect();
+                let ret_ty = bridge_type_free(bridge.ret, &aliases);
+                (
+                    symbol.to_string(),
+                    Binding::Extern {
+                        name: symbol.to_string(),
+                        ty: Type::function(params_ty, ret_ty),
+                        string_params: string_params(bridge.params),
+                    },
+                )
+            })
+            .collect()
+    });
+
+/// A name no scope holds, which a runtime symbol answers with the signature the
+/// bridge table carries.
+fn bridge_of(name: &str) -> Option<Binding> {
+    BRIDGE_SCOPE.get(name).cloned()
 }
 
 /// The parameter types and the return type a callee names, in a scope stack.
@@ -800,6 +811,31 @@ impl Emitter<'_> {
                     self.register_once(stmt, *pos);
                     self.emit_function(stmt);
                     last = Type::Unit;
+                }
+                Stmt::Assert { cond, message, .. } => {
+                    // A message is written down before the condition, so it
+                    // does not have to be recomputed when the condition fails.
+                    let message_ty = self.expr(message, None, depth);
+                    let slot = self.temp_slot(depth);
+                    self.line(&format!("movq %rax, {slot}"));
+                    let cond_ty = self.expr(cond, None, depth + 1);
+                    let _ = cond_ty;
+                    let _ = message_ty;
+                    // A condition that does not hold answers with zero, so the
+                    // branch runs only on a failure.
+                    let passed = self.label("assertok");
+                    self.line("testq %rax, %rax");
+                    self.line(&format!("jnz {passed}"));
+                    self.line(&format!("movq {slot}, %r11"));
+                    self.line("movq (%r11), %rdi");
+                    self.line(&format!("movq {slot}, %r11"));
+                    self.line("movq 8(%r11), %rsi");
+                    self.line("call flint_rt_assert_failed");
+                    self.line(&format!("{passed}:"));
+                    last = Type::Unit;
+                    if is_last {
+                        return last;
+                    }
                 }
                 Stmt::Return { value, pos } => {
                     // A returned value is built against the function's own
@@ -2211,12 +2247,6 @@ impl Emitter<'_> {
         signature_in(&self.scopes, callee)
     }
 
-    /// A name the scopes do not hold, which a runtime symbol answers with the
-    /// signature the bridge table carries.
-    fn bridge_of(&self, name: &str) -> Option<Binding> {
-        self.bridge.get(name).cloned()
-    }
-
     /// The positions of the arguments a named bridge expands, where a Flint
     /// string becomes the two words that carry it.
     fn string_params(&self, callee: &Expr) -> Vec<usize> {
@@ -2242,11 +2272,7 @@ impl Emitter<'_> {
     }
 
     fn lookup(&self, name: &str) -> Option<Binding> {
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name).cloned())
-            .or_else(|| self.bridge_of(name))
+        lookup_in(&self.scopes, name)
     }
 
     /// The type an expression produces, for the decisions that need a type
@@ -2377,6 +2403,7 @@ impl Emitter<'_> {
         for (index, stmt) in stmts.iter().enumerate() {
             let is_last = index + 1 == stmts.len();
             match stmt {
+                Stmt::Assert { .. } => {}
                 Stmt::Let { name, ty, init, .. } => {
                     let got = self.infer_in(init, &scopes);
                     let bound = ty.as_ref().map(|ty| self.resolve_pure(ty)).unwrap_or(got);

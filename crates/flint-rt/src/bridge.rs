@@ -1047,6 +1047,34 @@ pub unsafe extern "C" fn flint_rt_int_to_text(value: i64) -> *mut u8 {
     unsafe { str_copy(base.add(at), 24 - at) }
 }
 
+/// The trap for an assertion that did not hold.
+///
+/// The message travels with the assertion, so a failing one says what it
+/// expected rather than only where it failed. The exit status is the same one
+/// every trap carries, so a test that fails and a program that runs off the end
+/// agree on the number.
+///
+/// # Safety
+///
+/// `message` names `len` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_assert_failed(message: *const u8, len: usize) -> ! {
+    let mut io = SelectedIo::new();
+    write_str(&mut |byte| io.put_byte(byte), "flint: assertion failed: ");
+    // SAFETY: the message names this many readable bytes.
+    for index in 0..len {
+        // SAFETY: the index is inside the message.
+        let byte = unsafe { *message.add(index) };
+        io.put_byte(byte);
+    }
+    write_str(
+        &mut |byte| io.put_byte(byte),
+        "
+",
+    );
+    flint_rt_exit_with(TRAP_STATUS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

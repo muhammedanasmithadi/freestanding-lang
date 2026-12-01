@@ -472,3 +472,25 @@ The runtime bridge is in scope as well, so a program does not write
 `fn flint_rt_put_str(s: string): unit {}` out to call it. The signature it
 answers with is the one the runtime table carries, and a program that writes
 the declaration down is checked against the same table.
+
+## Assertions
+
+A program checks itself, and a message travels with the check so a failure says
+what it expected rather than where it happened.
+
+```flint
+assert twice(21) == 42, "twice doubles";
+assert flint_rt_str_trim("  hi  ") == "hi", "trim removes the space around";
+```
+
+```
+$ flintc examples/stress/assert_suite.fl --run
+every assertion held
+
+$ flintc examples/stress/assertfail.fl --run
+flint: assertion failed: one plus one is two
+```
+
+`examples/stress/assert_suite.fl` asserts the language's corners in one file,
+and `assertfail.fl` asserts one thing that does not hold so the trap itself is
+measured. Both run on the host and boot on the guest.

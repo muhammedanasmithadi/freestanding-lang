@@ -737,3 +737,54 @@ fn run_in(dir: &Path, name: &str, body: &str) -> (String, i32) {
     );
     (text, output.status.code().unwrap_or(-1))
 }
+
+#[test]
+fn the_assertion_suite_holds_every_invariant_it_states() {
+    // The language's corners, asserted rather than printed, so a failure names
+    // the invariant instead of a line of output to read.
+    // The suite runs from where it lives, because it uses a library file beside
+    // its own directory and a copy beside the test could not name it.
+    let path = workspace().join("examples/stress/assert_suite.fl");
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .output()
+        .expect("the driver runs");
+    let out = String::from_utf8_lossy(&output.stdout).to_string();
+    let status = output.status.code().unwrap_or(-1);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "every assertion held\n");
+}
+
+#[test]
+fn an_assertion_that_does_not_hold_names_what_it_expected() {
+    let src = format!(
+        "{PRELUDE}fn main(): unit {{ assert 1 + 1 == 3, \"one plus one is two\"; }}\nmain();\n"
+    );
+    let (out, status) = run("assertbad", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: assertion failed: one plus one is two\n");
+}
+
+#[test]
+fn an_assertion_whose_condition_is_not_a_bool_is_refused() {
+    let (out, status) = check(
+        "assertcond",
+        &format!("{PRELUDE}fn main(): unit {{ assert 1, \"not a bool\"; }}\nmain();\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("the condition of an assert"), "{out}");
+}
+
+#[test]
+fn an_assertion_whose_message_is_not_a_string_is_refused() {
+    let (out, status) = check(
+        "assertmsg",
+        &format!("{PRELUDE}fn main(): unit {{ assert 1 == 1, 42; }}\nmain();\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("the message of an assert must be a string, found int"),
+        "{out}"
+    );
+}

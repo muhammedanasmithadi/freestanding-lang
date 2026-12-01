@@ -36,6 +36,7 @@ pub enum Tok {
     // Keywords
     Let,
     Use,
+    Assert,
     Type,
     Fn,
     If,
@@ -103,6 +104,7 @@ impl std::error::Error for LexError {}
 fn keyword(word: &str) -> Option<Tok> {
     Some(match word {
         "let" => Tok::Let,
+        "assert" => Tok::Assert,
         "use" => Tok::Use,
         "type" => Tok::Type,
         "fn" => Tok::Fn,

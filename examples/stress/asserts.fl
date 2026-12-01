@@ -1,0 +1,10 @@
+use "../design/prelude.fl";
+
+fn twice(v: int): int { return v * 2; }
+
+fn main(): unit {
+  assert twice(21) == 42, "twice doubles";
+  assert 1 + 1 == 2, "arithmetic holds";
+  say("every assertion held");
+}
+main();

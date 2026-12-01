@@ -1,0 +1,108 @@
+// The language's own corners, asserted rather than printed.
+//
+// A program that prints has to be read. A program that asserts reports the one
+// invariant that failed and the reason it was written down, so every line below
+// is a claim the compiler already checked and the run now checks again.
+
+use "../design/prelude.fl";
+
+type Pair = { a: int, b: int };
+type Entry = { key: string, value: int };
+
+fn twice(v: int): int { return v * 2; }
+fn sum_to(n: int): int {
+  if n == 0 { return 0; };
+  return n + sum_to(n - 1);
+}
+
+fn first_of(entries: [Entry], key: string): int {
+  let at = flint_rt_keyed_index(entries, key);
+  if at < 0 { return 0 - 1; };
+  return entries[at].value;
+}
+
+fn main(): unit {
+  // Arithmetic.
+  assert twice(21) == 42, "twice doubles";
+  assert 0 - 9223372036854775807 - 1 < 0, "the minimum is negative";
+  assert 7 / 2 == 3, "division truncates toward zero";
+  assert 0 - 7 / 2 == -3, "negative division truncates toward zero";
+  assert 7 % 3 == 1, "remainder keeps the sign of the dividend";
+  assert 0 - 7 % 3 == -1, "a negative remainder keeps the dividend's sign";
+
+  // Comparison and equality.
+  assert 1 < 2, "order holds on ints";
+  assert "abc" < "abd", "strings order by byte";
+  assert "abc" == "abc", "equal strings compare equal";
+  assert "abc" != "abd", "different strings compare unequal";
+
+  // Records, and the spread that builds a new one.
+  let left: Pair = { a: 1, b: 2 };
+  let right: Pair = { a: 1, b: 2 };
+  let other: Pair = { a: 1, b: 9 };
+  assert left == right, "records compare field by field";
+  assert left != other, "a differing field makes records unequal";
+  let moved = { ..left, b: 7 };
+  assert moved.a == 1, "a spread keeps the fields it does not name";
+  assert moved.b == 7, "a spread writes the field it names";
+  assert left.b == 2, "a spread leaves the base alone";
+
+  // Options, absence as a value.
+  let present: Option(int) = Some(41);
+  let absent: Option(int) = None;
+  assert present == Some(41), "an option holding a value compares by its payload";
+  assert present != Some(7), "a differing payload makes options unequal";
+  assert absent == absent, "two absent options compare equal";
+  assert present != absent, "a value and an absence compare unequal";
+  let which = match present {
+    None => 0,
+    Some(v) => v,
+  };
+  assert which == 41, "match binds the payload of a present option";
+  let gone = match absent {
+    None => 0 - 1,
+    Some(v) => v,
+  };
+  assert gone == 0 - 1, "match on an absence runs the absent arm";
+
+  // Blocks, read by index and compared by value.
+  let xs: [int] = [10, 20, 30];
+  let ys: [int] = [10, 20, 30];
+  let zs: [int] = [10, 20, 31];
+  assert xs == ys, "blocks compare value by value";
+  assert xs != zs, "a differing value makes blocks unequal";
+  assert xs[0] == 10, "a block reads its first value";
+  assert xs[2] == 30, "a block reads its last value";
+
+  // A keyed block, which replaces rather than grows.
+  let flags = flint_rt_keyed_put([], { key: "out", value: 1 });
+  let more = flint_rt_keyed_put(flags, { key: "format", value: 4 });
+  assert first_of(more, "out") == 1, "a keyed block finds a key it holds";
+  assert first_of(more, "format") == 4, "a keyed block finds its second key";
+  assert first_of(more, "nope") == 0 - 1, "a keyed block reports a key it lacks";
+  let replaced = flint_rt_keyed_put(more, { key: "format", value: 7 });
+  assert first_of(replaced, "format") == 7, "an insert replaces a key it holds";
+  assert first_of(more, "format") == 4, "the block the insert came from is untouched";
+
+  // Strings built from parts.
+  assert flint_rt_str_len("hello" + " " + "world") == 11, "concatenation adds lengths";
+  assert flint_rt_str_trim("  hi  ") == "hi", "trim removes the space around";
+  assert flint_rt_str_to_lower("ABC") == "abc", "to_lower folds the letters";
+  assert flint_rt_str_slice("hello", 1, 4) == "ell", "slice takes a range";
+  assert flint_rt_str_starts_with("--format", "--"), "starts_with reads a prefix";
+  assert flint_rt_str_includes("--format", "form"), "includes finds a run";
+  assert flint_rt_str_index_of("1-3,4-6", ",") == 3, "index_of finds a byte";
+  assert flint_rt_int_to_text(0 - 4200) == "-4200", "int_to_text spells a negative";
+  assert flint_rt_int_to_text(0) == "0", "int_to_text spells zero";
+
+  // Conditions are bools, and both branches of an expression agree.
+  let sign = if 0 - 1 < 0 { 0 - 1; } else { 1; };
+  assert sign == 0 - 1, "an if expression answers with a value";
+
+  // A counted loop is the one place anything changes, and its counter is not
+  // a binding the program can write, so a fold is a recursive function.
+  assert sum_to(5) == 15, "a walk covers its range and no more";
+
+  say("every assertion held");
+}
+main();

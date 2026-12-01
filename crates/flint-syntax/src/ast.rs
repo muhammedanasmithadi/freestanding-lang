@@ -193,6 +193,13 @@ pub enum Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
+    /// A check a program makes about itself, with a message that travels with
+    /// the failure.
+    Assert {
+        cond: Box<Expr>,
+        message: Box<Expr>,
+        pos: Pos,
+    },
     /// A file whose declarations this file's declarations use. The path is
     /// resolved relative to the file that writes it, and the used file's
     /// statements are laid out before this file's own.

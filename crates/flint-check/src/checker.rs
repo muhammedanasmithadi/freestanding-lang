@@ -135,6 +135,27 @@ impl Checker {
             // A \ is replaced before anything checks against it, so this
             // arm holds the shape that survives a program that reaches it
             // anyway: nothing.
+            Stmt::Assert { cond, message, pos } => {
+                // The condition must be a bool and the message a string, which
+                // is the same pair of rules every other condition and every
+                // other written-down string carries.
+                let found = self.check_expr(cond, Ctx::new());
+                self.require(
+                    Code::ConditionNotBool,
+                    &found,
+                    &Type::Bool,
+                    *pos,
+                    format_args!("the condition of an assert must be a bool"),
+                );
+                let message_ty = self.check_expr(message, Ctx::new());
+                if !Type::assignable(&message_ty, &Type::Str) {
+                    self.diag(
+                        Code::AnnotationMismatch,
+                        format!("the message of an assert must be a string, found {message_ty}"),
+                        *pos,
+                    );
+                }
+            }
             Stmt::Use { .. } => {}
             Stmt::Let {
                 name,
