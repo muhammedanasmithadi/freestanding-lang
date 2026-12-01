@@ -494,3 +494,28 @@ flint: assertion failed: one plus one is two
 `examples/stress/assert_suite.fl` asserts the language's corners in one file,
 and `assertfail.fl` asserts one thing that does not hold so the trap itself is
 measured. Both run on the host and boot on the guest.
+
+## The ports
+
+Three programs written elsewhere, rewritten in Flint, each gated against the
+original's own answers:
+
+| Port | Original | Gate | Cases |
+|---|---|---|---|
+| `examples/ported/gstin.fl` | the GSTIN validator | `port-check.sh` | 18 |
+| `examples/ported/args.fl` | the CLI argument parser | `port-args-check.sh` | 61 |
+| `examples/ported/normalize.fl` | parts of the listing normalizer | `port-normalize-check.sh` | 25 |
+
+The third one is the honest report. It covers what the language's absences leave
+standing, and it names what they take away:
+
+| The original writes | Flint |
+|---|---|
+| money and percentage as floating point | a word holds an integer |
+| a value typed `unknown` | a field of a keyed block, or nothing |
+| `new URL(url).pathname` | the path after the first slash past the host |
+| eight regular expressions | byte classification |
+| `Math.imul(31, h) | 0` | `flint_rt_wrap_mul`, because the language traps |
+
+The port agrees with the original on all twenty-five cases it prints, on the
+host.

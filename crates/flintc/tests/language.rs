@@ -788,3 +788,111 @@ fn an_assertion_whose_message_is_not_a_string_is_refused() {
         "{out}"
     );
 }
+
+#[test]
+fn the_normalize_port_agrees_with_the_original_it_ports() {
+    // The port runs from where it lives, because it uses a library file beside
+    // its own directory and a copy beside the test could not name it.
+    let path = workspace().join("examples/ported/normalize.fl");
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .output()
+        .expect("the driver runs");
+    let out = String::from_utf8_lossy(&output.stdout).to_string();
+    let status = output.status.code().unwrap_or(-1);
+    assert_eq!(status, 0, "{out}");
+    // The cases the original answers, in the order it answers them.
+    for line in [
+        "U1 Redmi Note 13 Pro 5G",
+        "U6 Not A",
+        "U8 POCO X6 5G 12gb 512gb",
+        "U15 ABC12D",
+        "P1 flipkart",
+        "P5 flipkart",
+        "P9 -",
+        "P10 -",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+    // A card with no title is dropped before its platform is stamped, so the
+    // line carries a dash.
+    assert!(out.contains("P9 -"), "{out}");
+}
+
+#[test]
+fn a_wrapping_product_keeps_the_low_word_where_the_language_would_trap() {
+    // The language traps on overflow, so a program that wants the wrapping kind
+    // asks for it by name.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_wrap_mul(a: int, b: int): int {{}}\nfn main(): unit {{\n\
+  show(\"small\", flint_rt_wrap_mul(31, 1));\n\
+  show(\"big\", flint_rt_wrap_mul(31, 1000000));\n\
+  show(\"wrap\", flint_rt_wrap_mul(31, 1000000000));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("wrapmul", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["small=31", "big=31000000", "wrap=935228928"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_number_spells_itself_in_any_base_from_two_to_thirty_six() {
+    let src = format!(
+        "{PRELUDE}fn flint_rt_int_to_base(v: int, base: int): string {{}}\nfn main(): unit {{\n\
+  say(flint_rt_int_to_base(255, 16));\n\
+  say(flint_rt_int_to_base(255, 2));\n\
+  say(flint_rt_int_to_base(35, 36));\n\
+  say(flint_rt_int_to_base(0 - 255, 16));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("tobase", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["ff", "11111111", "z", "-ff"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_block_grows_by_one_append_and_leaves_the_original_alone() {
+    // A block literal has the length it was written with, so a program that
+    // builds one piece by piece asks for the append, and the answer is a new
+    // block.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_append(b: [never], v: never): [never] {{}}\n\
+fn flint_rt_block_len(b: [never]): int {{}}\n\
+fn main(): unit {{\n\
+  let start: [int] = [1, 2];\n\
+  let grown: [int] = flint_rt_block_append(start, 3);\n\
+  show(\"start\", flint_rt_block_len(start));\n\
+  show(\"grown\", flint_rt_block_len(grown));\n\
+  show(\"third\", grown[2]);\n\
+  show(\"first_unchanged\", start[0]);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("append", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["start=2", "grown=3", "third=3", "first_unchanged=1"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_byte_becomes_the_one_byte_string_it_names() {
+    // A word is rebuilt from bytes, so a byte has to be able to become a string
+    // again.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_char_text(b: int): string {{}}\nfn main(): unit {{\n\
+  say(flint_rt_char_text(104) + flint_rt_char_text(105));\n\
+  show(\"len\", flint_rt_str_len(flint_rt_char_text(65)));\n\
+  show(\"value\", flint_rt_str_at(flint_rt_char_text(65), 0));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("chartext", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["hi", "len=1", "value=65"] {
+        assert!(out.contains(line), "{out}");
+    }
+}

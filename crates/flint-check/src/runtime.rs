@@ -103,6 +103,13 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["block", "string"],
         ret: "int",
     },
+    // A block literal has the length it was written with, so a program that
+    // builds one piece by piece needs a way to say "and this one too".
+    Runtime {
+        symbol: "flint_rt_block_append",
+        params: &["block", "never"],
+        ret: "block",
+    },
     Runtime {
         symbol: "flint_rt_keyed_put",
         params: &["block", "never"],
@@ -110,6 +117,27 @@ pub const RUNTIME: &[Runtime] = &[
     },
     // The decimal text of an integer, so a program can build a sentence from a
     // number rather than printing one to the port.
+    // A hash needs the wrapping kind of product, because a trap would stop a
+    // program doing exactly what it was written to do.
+    Runtime {
+        symbol: "flint_rt_wrap_mul",
+        params: &["int", "int"],
+        ret: "int",
+    },
+    // The digits of a number in a base from two through thirty-six, because a
+    // hash spells itself in base thirty-six and ten is only the usual case.
+    Runtime {
+        symbol: "flint_rt_int_to_base",
+        params: &["int", "int"],
+        ret: "string",
+    },
+    // A word is rebuilt from bytes, so a byte has to be able to become a
+    // string again.
+    Runtime {
+        symbol: "flint_rt_char_text",
+        params: &["int"],
+        ret: "string",
+    },
     Runtime {
         symbol: "flint_rt_int_to_text",
         params: &["int"],

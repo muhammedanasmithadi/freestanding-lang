@@ -1075,6 +1075,130 @@ pub unsafe extern "C" fn flint_rt_assert_failed(message: *const u8, len: usize) 
     flint_rt_exit_with(TRAP_STATUS)
 }
 
+/// The low thirty-two bits of a product, as a signed word.
+///
+/// The language traps on overflow rather than wrapping, so a program that wants
+/// the wrapping kind has to ask for it by name. A hash needs it: the original
+/// multiplies a running value by a constant and keeps the low word, and a trap
+/// there would stop a program that is doing exactly what it was written to do.
+///
+/// # Safety
+///
+/// Always safe; the answer is the low word of the product.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_wrap_mul(a: i64, b: i64) -> i64 {
+    ((a as i128) * (b as i128)) as i64 as u32 as i64
+}
+
+/// The digits of a number in a base, with a minus sign when it is negative.
+///
+/// The base runs from two through thirty-six, because a hash spells itself in
+/// base thirty-six and ten is only the usual case. A base outside that range
+/// answers with an empty pair rather than a wrong one.
+///
+/// # Safety
+///
+/// Always safe; the answer is a fresh pair in the arena.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_int_to_base(value: i64, base: i64) -> *mut u8 {
+    let base = if (2..=36).contains(&base) {
+        base as u64
+    } else {
+        return unsafe { str_pair(core::ptr::null(), 0) };
+    };
+    // The magnitude is the two's complement word turned around, which needs no
+    // branch for the minimum and no negation that could panic.
+    let negative = value < 0;
+    let bits = value as u64;
+    let mut digits: u64 = if negative { bits.wrapping_neg() } else { bits };
+    let mut bytes: [u8; 64] = [0; 64];
+    let base_ptr = bytes.as_mut_ptr();
+    let mut at = 64usize;
+    if digits == 0 {
+        at -= 1;
+        // SAFETY: the buffer holds sixty-four bytes and at is inside it.
+        unsafe { *base_ptr.add(at) = b'0' };
+    }
+    while digits > 0 {
+        at -= 1;
+        let digit = (digits % base) as u8;
+        // SAFETY: the buffer holds sixty-four bytes and at is inside it.
+        let written = if digit < 10 {
+            b'0' + digit
+        } else {
+            b'a' + (digit - 10)
+        };
+        unsafe { *base_ptr.add(at) = written };
+        digits /= base;
+    }
+    if negative {
+        at -= 1;
+        // SAFETY: the buffer holds sixty-four bytes and at is inside it.
+        unsafe { *base_ptr.add(at) = b'-' };
+    }
+    // The digits land in the arena, because the buffer they were built in is a
+    // stack word and dies when this call returns.
+    // SAFETY: the surviving range is inside the buffer, and the arena answers
+    // with a fresh pair.
+    unsafe { str_copy(base_ptr.add(at), 64 - at) }
+}
+
+/// The one-byte string a byte names.
+///
+/// A word is rebuilt from bytes, and a byte is not a string, so a program that
+/// uppercases one character of a title needs a way to turn a byte back into
+/// something it can concatenate. The answer is a fresh pair in the arena holding
+/// one byte, laid out like every other string.
+///
+/// # Safety
+///
+/// Always safe; the answer is a fresh pair in the arena.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_char_text(byte: i64) -> *mut u8 {
+    let value = byte as u8;
+    // SAFETY: the arena is writable for one byte on success.
+    let Some(bytes) = arena().alloc(1, 1) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds one writable byte.
+    unsafe {
+        *bytes.as_ptr() = value;
+    }
+    // SAFETY: the byte is inside the arena and stays live.
+    unsafe { str_pair(bytes.as_ptr(), 1) }
+}
+
+/// The block with one more value after it.
+///
+/// A block literal has the length it was written with, so a program that wants
+/// to build one piece by piece has no way to say "and this one too" without a
+/// primitive. The answer is a new block, because a block is a value and a value
+/// does not change, and the original block is untouched.
+///
+/// # Safety
+///
+/// `block` names a block pair and `value` is one word, each valid for the
+/// duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_block_append(block: *const u8, value: *const u8) -> *mut u8 {
+    // SAFETY: the block names two readable words.
+    let (base, count) = unsafe { pair_base_len(block) };
+    // SAFETY: the arena answers with one more word than the block held.
+    let Some(fresh) = arena().alloc((count + 1) * 8, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the fresh block holds one writable word more than the old.
+    unsafe {
+        for index in 0..count {
+            let held = *(base.add(index * 8) as *const *const u8);
+            *(fresh.as_ptr().add(index * 8) as *mut *mut u8) = held as *mut u8;
+        }
+        *(fresh.as_ptr().add(count * 8) as *mut *mut u8) = value as *mut u8;
+    }
+    // SAFETY: the fresh block is inside the arena and stays live.
+    unsafe { str_pair(fresh.as_ptr(), count + 1) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
