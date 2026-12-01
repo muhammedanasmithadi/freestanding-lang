@@ -19,6 +19,9 @@ pub enum Type {
     /// A value that is either present or absent. No null exists in the
     /// language, so nothing else can stand for absence.
     Option(Box<Type>),
+    /// A fixed block of values in the arena, with a length the reader checks.
+    /// Every value is one word, so every element is eight bytes wide.
+    Array(Box<Type>),
     /// An exact record. Two record types are equal when they name the same
     /// fields with the same types, in any order.
     Record(Vec<RecordField>),
@@ -81,7 +84,10 @@ impl fmt::Display for Type {
             Type::Str => write!(f, "string"),
             Type::Unit => write!(f, "unit"),
             Type::Never => write!(f, "never"),
-            Type::Option(inner) => write!(f, "?{inner}"),
+            // The spelling matches the syntax, so a diagnostic that names the
+            // type can be copied back into a program.
+            Type::Option(inner) => write!(f, "Option({inner})"),
+            Type::Array(inner) => write!(f, "[{inner}]"),
             Type::Record(fields) => {
                 // An empty record prints as `{}`, so the spaces belong to the
                 // field list rather than to the braces.
@@ -163,7 +169,7 @@ mod tests {
         assert_eq!(Type::Str.to_string(), "string");
         assert_eq!(Type::Unit.to_string(), "unit");
         assert_eq!(Type::Never.to_string(), "never");
-        assert_eq!(Type::option(Type::Int).to_string(), "?int");
+        assert_eq!(Type::option(Type::Int).to_string(), "Option(int)");
         assert_eq!(
             record(vec![field("y", Type::Bool), field("x", Type::Int)]).to_string(),
             "{ x: int, y: bool }"

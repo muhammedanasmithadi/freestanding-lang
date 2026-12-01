@@ -1,0 +1,18 @@
+// What a block refuses: a read past its end, and a read before its start.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_exit_with(code: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+
+fn main(): unit {
+  let xs: [int] = [1, 2, 3];
+  let i: int = 3;
+  say("before");
+  let v: int = xs[i];
+  flint_rt_put_i64(v);
+  flint_rt_exit_with(0);
+}
+main();

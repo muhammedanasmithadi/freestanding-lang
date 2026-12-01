@@ -107,6 +107,22 @@ impl Printer {
                 self.out.push(' ');
                 self.expr(rhs, prec + 1);
             }
+            Expr::Index { object, index, .. } => {
+                self.expr(object, 5);
+                self.out.push('[');
+                self.expr(index, 0);
+                self.out.push(']');
+            }
+            Expr::Array { elements, .. } => {
+                self.out.push('[');
+                for (index, element) in elements.iter().enumerate() {
+                    if index > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.expr(element, 0);
+                }
+                self.out.push(']');
+            }
             Expr::Call { callee, args, .. } => {
                 self.expr(callee, 4);
                 self.out.push('(');
@@ -264,6 +280,11 @@ impl Printer {
                 self.out.push_str("Option(");
                 self.type_expr(inner);
                 self.out.push(')');
+            }
+            TypeExpr::Array { inner, .. } => {
+                self.out.push('[');
+                self.type_expr(inner);
+                self.out.push(']');
             }
             TypeExpr::Record { fields, .. } => {
                 self.out.push_str("{ ");

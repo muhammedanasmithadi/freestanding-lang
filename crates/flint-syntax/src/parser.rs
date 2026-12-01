@@ -218,6 +218,27 @@ impl Parser {
         })
     }
 
+    /// A block of values, written with brackets and separated by commas.
+    fn parse_array_literal(&mut self) -> Result<Expr, ParseError> {
+        let pos = self.bump().pos;
+        let mut elements = Vec::new();
+        if !self.at(Tok::RBracket) {
+            loop {
+                elements.push(self.parse_expr()?);
+                if self.at(Tok::Comma) {
+                    self.bump();
+                    if self.at(Tok::RBracket) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(Tok::RBracket, "']'")?;
+        Ok(Expr::Array { elements, pos })
+    }
+
     fn parse_return(&mut self) -> Result<Stmt, ParseError> {
         let pos = self.bump().pos;
         let value = self.parse_expr()?;
@@ -257,6 +278,15 @@ impl Parser {
 
     fn parse_type(&mut self) -> Result<TypeExpr, ParseError> {
         match self.peek() {
+            Tok::LBracket => {
+                let pos = self.bump().pos;
+                let inner = self.parse_type()?;
+                self.expect(Tok::RBracket, "']'")?;
+                Ok(TypeExpr::Array {
+                    inner: Box::new(inner),
+                    pos,
+                })
+            }
             Tok::Ident => {
                 let (name, pos) = self.expect_ident()?;
                 // The option type names what it holds, so a parenthesised
@@ -380,7 +410,7 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_primary()?;
-        while self.at(Tok::LParen) || self.at(Tok::Dot) {
+        while self.at(Tok::LParen) || self.at(Tok::Dot) || self.at(Tok::LBracket) {
             if self.at(Tok::Dot) {
                 let pos = self.bump().pos;
                 let token = self.peek_token().clone();
@@ -391,6 +421,17 @@ impl Parser {
                 expr = Expr::FieldAccess {
                     object: Box::new(expr),
                     name: token.text,
+                    pos,
+                };
+                continue;
+            }
+            if self.at(Tok::LBracket) {
+                let pos = self.bump().pos;
+                let index = self.parse_expr()?;
+                self.expect(Tok::RBracket, "']'")?;
+                expr = Expr::Index {
+                    object: Box::new(expr),
+                    index: Box::new(index),
                     pos,
                 };
                 continue;
@@ -485,6 +526,7 @@ impl Parser {
                 self.expect(Tok::RParen, "')'")?;
                 Ok(inner)
             }
+            Tok::LBracket => self.parse_array_literal(),
             Tok::LBrace => self.parse_record(),
             Tok::If => self.parse_if(),
             _ => self.error(format!("expected an expression, found '{}'", token.text)),

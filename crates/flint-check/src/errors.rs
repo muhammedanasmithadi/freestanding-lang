@@ -29,6 +29,12 @@ pub enum Code {
     EqualityOperandMismatch,
     /// A field value does not have the type the record type declares.
     RecordFieldMismatch,
+    /// An index applied to a value that is not an array.
+    IndexNotOnArray,
+    /// An index that is not an int.
+    IndexNotAnInt,
+    /// Two elements of one array literal with different types.
+    ArrayElementTypeMismatch,
     /// A field the record type does not declare.
     RecordExtraField,
     /// A field the record type declares and the literal leaves out.
@@ -81,6 +87,9 @@ impl Code {
             Code::AnnotationMismatch => "E_ANNOTATION_MISMATCH",
             Code::RuntimeSignatureMismatch => "E_RUNTIME_SIGNATURE_MISMATCH",
             Code::BranchTypeMismatch => "E_BRANCH_TYPE_MISMATCH",
+            Code::IndexNotOnArray => "E_INDEX_NOT_ON_ARRAY",
+            Code::IndexNotAnInt => "E_INDEX_NOT_AN_INT",
+            Code::ArrayElementTypeMismatch => "E_ARRAY_ELEMENT_TYPE_MISMATCH",
         }
     }
 }
@@ -131,6 +140,9 @@ mod tests {
         Code::AnnotationMismatch,
         Code::RuntimeSignatureMismatch,
         Code::BranchTypeMismatch,
+        Code::IndexNotOnArray,
+        Code::IndexNotAnInt,
+        Code::ArrayElementTypeMismatch,
     ];
 
     #[test]

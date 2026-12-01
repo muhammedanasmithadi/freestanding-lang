@@ -173,6 +173,8 @@ struct Emitter<'a> {
     record_descriptors: Vec<(Type, String)>,
     /// One descriptor per option type the program compares, in need order.
     option_descriptors: Vec<(Type, String)>,
+    /// One descriptor per block type the program compares, in need order.
+    array_descriptors: Vec<(Type, String)>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -196,6 +198,7 @@ impl<'a> Emitter<'a> {
             out: String::new(),
             record_descriptors: Vec::new(),
             option_descriptors: Vec::new(),
+            array_descriptors: Vec::new(),
             global_count: 0,
             globals_text: String::new(),
         }
@@ -455,6 +458,13 @@ fn need_expr(expr: &Expr) -> usize {
                 .max()
                 .unwrap_or(0)
         }
+        // One block is built from its elements: the block pointer waits in one
+        // word while each element evaluates, and the pair that carries the
+        // block waits in another while the block fills.
+        Expr::Array { elements, .. } => 2 + elements.iter().map(need_expr).max().unwrap_or(0),
+        // An index parks the pair while its index evaluates, and the index
+        // parks in a word of its own while the bounds check runs.
+        Expr::Index { object, index, .. } => 1 + need_expr(object).max(1 + need_expr(index)),
         // Every argument parks in its own word before the registers load.
         Expr::Call { callee, args, .. } => {
             let mut need = args.len() + need_expr(callee);
@@ -540,7 +550,9 @@ fn function_type(binding: Binding) -> Option<(Vec<Type>, Type)> {
 /// True when a value of this type is more than one word, so comparing it as a
 /// word would compare addresses.
 fn is_aggregate(ty: &Type) -> bool {
-    matches!(ty, Type::Record(_) | Type::Option(_))
+    // A block is an aggregate too, so comparing one against an int is refused
+    // rather than comparing two addresses as numbers.
+    matches!(ty, Type::Record(_) | Type::Option(_) | Type::Array(_))
 }
 
 impl Emitter<'_> {
@@ -1103,6 +1115,8 @@ impl Emitter<'_> {
                     }
                 }
             }
+            Expr::Array { elements, pos } => self.array(elements, *pos, want, depth),
+            Expr::Index { object, index, pos } => self.index(object, index, *pos, depth),
             Expr::Record { fields, pos } => self.record(fields, *pos, want, depth),
             Expr::If {
                 cond,
@@ -1156,6 +1170,81 @@ impl Emitter<'_> {
             self.line("xorq $1, %rax");
         }
         Type::Bool
+    }
+
+    /// Two blocks, compared element by element.
+    ///
+    /// A block is a pair, so a pointer comparison would call two equal blocks
+    /// unequal. The runtime reads the length first, refuses blocks of different
+    /// lengths, and then compares every element by the rule its own kind
+    /// carries, which is what makes a block of records or of strings compare
+    /// correctly.
+    fn array_equality(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        ty: &Type,
+        depth: usize,
+    ) -> Type {
+        let right = self.temp_slot(depth);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        let descriptor = self.array_descriptor(ty);
+        self.line("movq %r13, %rdi");
+        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("leaq {descriptor}(%rip), %rdx"));
+        self.line("call flint_rt_array_eq");
+        if matches!(op, BinOp::NotEq) {
+            self.line("xorq $1, %rax");
+        }
+        Type::Bool
+    }
+
+    /// The descriptor a block comparison walks, emitted once per type.
+    fn array_descriptor(&mut self, ty: &Type) -> String {
+        let Type::Array(inner) = ty else {
+            return String::new();
+        };
+        if let Some(name) = self
+            .array_descriptors
+            .iter()
+            .find(|(existing, _)| existing == ty)
+        {
+            return name.1.clone();
+        }
+        let name = format!(".Larr_{}", self.array_descriptors.len());
+        self.array_descriptors.push((ty.clone(), name.clone()));
+
+        // Every element is one word at stride eight, so the descriptor names
+        // the base offset and the kind of an element.
+        let kind = match &**inner {
+            Type::Str => 2,
+            Type::Record(_) => 3,
+            Type::Array(_) => 4,
+            Type::Option(_) => 5,
+            _ => 1,
+        };
+        // A payload that carries a descriptor of its own needs it here, so a
+        // block of blocks compares all the way down.
+        let nested = match &**inner {
+            Type::Record(_) => self.record_descriptor(inner, String::new()),
+            Type::Array(_) => Some(self.array_descriptor(inner)),
+            Type::Option(_) => Some(self.option_descriptor(inner)),
+            _ => None,
+        };
+        match nested {
+            Some(nested) => self.rodata.push_str(&format!(
+                "{name}:\n    .quad 1\n    .quad 0, 8, {kind}, {nested}\n"
+            )),
+            None => self.rodata.push_str(&format!(
+                "{name}:\n    .quad 1\n    .quad 0, 8, {kind}, 0\n"
+            )),
+        }
+        name
     }
 
     /// The descriptor an option comparison walks, emitted once per type.
@@ -1400,6 +1489,9 @@ impl Emitter<'_> {
             if matches!(left, Type::Option(_)) && matches!(right, Type::Option(_)) {
                 return self.option_equality(op, lhs, rhs, &left, depth);
             }
+            if matches!(left, Type::Array(_)) && matches!(right, Type::Array(_)) {
+                return self.array_equality(op, lhs, rhs, &left, depth);
+            }
             if is_aggregate(&left) || is_aggregate(&right) {
                 self.error(
                     CodegenCode::EqualityOnAggregate,
@@ -1537,6 +1629,110 @@ impl Emitter<'_> {
     }
 
     /// A record literal: allocate, then store every field at its offset.
+    /// Build one block of values from its elements.
+    ///
+    /// A block is a pair in the arena: the first word names the values, laid out
+    /// one per word, and the second names how many there are. The pair is what a
+    /// value of type `[T]` holds, and the length travels with it so a reader can
+    /// check a bound.
+    fn array(&mut self, elements: &[Expr], pos: Pos, want: Option<&Type>, depth: usize) -> Type {
+        let _ = pos;
+        let count = elements.len();
+        let element = match want.and_then(|ty| match ty {
+            Type::Array(inner) => Some((**inner).clone()),
+            _ => None,
+        }) {
+            Some(inner) => Some(inner),
+            None => elements.first().map(|expr| self.infer(expr)),
+        };
+
+        // The block holds one word per element, so an empty block allocates no
+        // bytes and the pair still carries a length of zero.
+        let size = count * WORD;
+        let block_slot = self.temp_slot(depth);
+        let pair_slot = self.temp_slot(depth + 1);
+        let done = self.label("arraydone");
+        let oom = self.label("arrayoom");
+        self.line(&format!("movl ${size}, %edi"));
+        self.line("movl $8, %esi");
+        self.line("call flint_rt_alloc");
+        self.line("testq %rax, %rax");
+        self.line(&format!("jz {oom}"));
+        self.line(&format!("movq %rax, {block_slot}"));
+        for (index, element_expr) in elements.iter().enumerate() {
+            let want = element.clone();
+            let _ = self.expr(element_expr, want.as_ref(), depth + 1);
+            let offset = index * WORD;
+            self.line(&format!("movq {block_slot}, %rcx"));
+            self.line(&format!("movq %rax, {offset}(%rcx)"));
+        }
+
+        // The pair that carries the block, laid out like every other pair: the
+        // base first and the length second.
+        self.line("movl $16, %edi");
+        self.line("movl $8, %esi");
+        self.line("call flint_rt_alloc");
+        self.line("testq %rax, %rax");
+        self.line(&format!("jz {oom}"));
+        self.line(&format!("movq %rax, {pair_slot}"));
+        self.line(&format!("movq {pair_slot}, %rcx"));
+        self.line(&format!("movq {block_slot}, %rax"));
+        self.line("movq %rax, 0(%rcx)");
+        self.line(&format!("movq ${count}, %rax"));
+        self.line("movq %rax, 8(%rcx)");
+        self.line(&format!("movq {pair_slot}, %rax"));
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{oom}:"));
+        self.line("call flint_rt_out_of_memory");
+        self.line(&format!("{done}:"));
+        // The result is parked so an enclosing expression reads it from a
+        // stable place while its own evaluation runs.
+        self.line(&format!("movq %rax, {pair_slot}"));
+        self.line(&format!("movq {pair_slot}, %rax"));
+        Type::Array(Box::new(element.unwrap_or(Type::Never)))
+    }
+
+    /// Read one element of a block.
+    ///
+    /// The length travels with the block, so the read checks it before it
+    /// happens. An index outside the block stops the program rather than
+    /// reading whatever follows the arena.
+    fn index(&mut self, object: &Expr, index: &Expr, pos: Pos, depth: usize) -> Type {
+        let pair_slot = self.temp_slot(depth);
+        let index_slot = self.temp_slot(depth + 1);
+        let inner = match self.infer(object) {
+            Type::Array(inner) => (*inner).clone(),
+            _ => Type::Never,
+        };
+
+        // The pair waits in one word while its index evaluates, because an
+        // index expression is itself allowed to be an array read.
+        let _ = self.expr(object, None, depth);
+        self.line(&format!("movq %rax, {pair_slot}"));
+        let _ = self.expr(index, None, depth + 1);
+        self.line(&format!("movq %rax, {index_slot}"));
+
+        // A negative index as an unsigned number is enormous, so one unsigned
+        // comparison refuses both ends at once.
+        self.line(&format!("movq {pair_slot}, %rax"));
+        self.line("movq 8(%rax), %rcx");
+        self.line(&format!("movq {index_slot}, %rax"));
+        self.line("cmpq %rcx, %rax");
+        let trap = self.label("indexoob");
+        self.line(&format!("jae {trap}"));
+        self.line(&format!("movq {pair_slot}, %rcx"));
+        self.line("movq 0(%rcx), %rcx");
+        self.line(&format!("movq {index_slot}, %rax"));
+        self.line("movq (%rcx,%rax,8), %rax");
+        let done = self.label("indexdone");
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{trap}:"));
+        self.line("call flint_rt_index_out_of_range");
+        self.line(&format!("{done}:"));
+        let _ = pos;
+        inner
+    }
+
     fn record(&mut self, fields: &[Field], pos: Pos, want: Option<&Type>, depth: usize) -> Type {
         let _ = pos;
         let expected = want.and_then(RecordLayout::of);
@@ -1749,6 +1945,18 @@ impl Emitter<'_> {
                 Some((_, ret)) => ret,
                 None => Type::Never,
             },
+            Expr::Array { elements, .. } => {
+                let first = match elements.first() {
+                    Some(expr) => self.infer_in(expr, scopes),
+                    None => Type::Never,
+                };
+                Type::Array(Box::new(first))
+            }
+            // An index answers with the type every element holds.
+            Expr::Index { object, .. } => match self.infer_in(object, scopes) {
+                Type::Array(inner) => (*inner).clone(),
+                _ => Type::Never,
+            },
             Expr::FieldAccess { object, name, .. } => {
                 let ty = self.infer_in(object, scopes);
                 RecordLayout::of(&ty)
@@ -1851,6 +2059,7 @@ impl Emitter<'_> {
     /// Resolve a type expression without recording anything.
     fn resolve_pure(&self, ty: &TypeExpr) -> Type {
         match ty {
+            TypeExpr::Array { inner, .. } => Type::Array(Box::new(self.resolve_pure(inner))),
             TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve_pure(inner))),
             TypeExpr::Name { name, .. } => match self.builtin(name) {
                 Some(builtin) => builtin,
@@ -1901,6 +2110,7 @@ impl Emitter<'_> {
     /// Resolve a type annotation against the aliases in source order.
     fn resolve(&mut self, ty: &TypeExpr, report: bool) -> Type {
         match ty {
+            TypeExpr::Array { inner, .. } => Type::Array(Box::new(self.resolve(inner, report))),
             TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve(inner, report))),
             TypeExpr::Name { name, pos } => match self.builtin(name) {
                 Some(builtin) => builtin,

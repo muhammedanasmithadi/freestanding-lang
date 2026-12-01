@@ -78,6 +78,11 @@ pub struct RecordField {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
+    /// The type of a block of values, with the type each one holds.
+    Array {
+        inner: Box<TypeExpr>,
+        pos: Pos,
+    },
     /// The type of a value that may be absent, with the type it holds.
     Option {
         inner: Box<TypeExpr>,
@@ -147,6 +152,18 @@ pub enum Expr {
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+        pos: Pos,
+    },
+    /// One element of a block. The index is checked against the block length
+    /// before the load, so a read outside the block stops the program.
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
+        pos: Pos,
+    },
+    /// A block of values, built from its elements.
+    Array {
+        elements: Vec<Expr>,
         pos: Pos,
     },
     FieldAccess {

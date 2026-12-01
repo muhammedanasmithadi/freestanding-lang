@@ -97,6 +97,7 @@ let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
 | function | `fn name(params): ret { block }` |
 | counted loop | `for name in from..to { block }` |
 | match | `match subject { None => body, Some(name) => body }` |
+| block read | `block[i]` |
 | expression | `expr;` |
 | return | `return expr;` |
 
@@ -202,6 +203,40 @@ frames of their own before the recursion starts.
 A trap is a message on the serial port and a status. It is never a wrapped
 value, and it is never a crash the program cannot see.
 
+## Blocks
+
+A block holds one value per slot, and it holds how many. Both travel together,
+so a reader checks a bound and a comparison compares values rather than
+addresses.
+
+```flint
+let xs: [int] = [10, 20, 30];
+show("first", xs[0]);        // 10
+show("last", xs[2]);         // 30
+
+let names: [string] = ["ann", "bo", "cy"];
+say(names[1]);               // bo
+```
+
+A block is a pair in the arena: the first word names the values, laid out one
+per word, and the second names how many there are. Every value is one word wide,
+so a block is a list of words and not a list of bytes.
+
+| Operation | Effect |
+|---|---|
+| `[a, b, c]` | A block of three values, in the arena |
+| `xs[i]` | The value at index `i`, or a trap when `i` is out of range |
+| `xs == ys` | True when both hold the same number of values and every pair is equal |
+
+Three consequences follow from the shape. One block holds one type, so
+`[1, "two"]` is refused at the literal rather than coerced. An index is checked
+against the length before the read, so a program that walks too far reports the
+index instead of reading whatever follows the arena. And a comparison follows
+the values, so `[{x:1}] == [{x:1}]` is true where a pointer comparison would
+call the two unequal.
+
+An empty block needs its type from the annotation, as in `let empty: [int] = []`,
+because an empty literal has nothing to infer from.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the
@@ -239,7 +274,7 @@ These are absent from the grammar rather than forbidden by a rule, so no flag
 turns them on:
 
 `any`, casts, non-null assertions, assignment, `null`, `undefined`, truthiness,
-`NaN`, `-0`, implicit conversion, floats, arrays, maps, tuples, `for`, `while`,
+`NaN`, `-0`, implicit conversion, floats, maps, tuples, `for`, `while`,
 `for..in`, `delete`, `eval`, `this`, prototypes, getters, setters, exceptions,
 ambient globals, `&&`, `||`, `switch`, `try`, `class`, and inheritance.
 

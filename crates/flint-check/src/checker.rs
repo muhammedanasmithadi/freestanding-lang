@@ -402,6 +402,11 @@ impl Checker {
                 self.check_field_access(object, name, *pos, ctx)
             }
             Expr::Record { fields, pos } => self.check_record(fields, *pos, ctx),
+            Expr::Array { elements, pos } => self.check_array(elements, *pos, ctx),
+            // An index reads one element of a block. The object must be an
+            // array and the index must be an int, and the answer is the type
+            // every element holds.
+            Expr::Index { object, index, pos } => self.check_index(object, index, *pos, ctx),
         }
     }
 
@@ -611,6 +616,75 @@ impl Checker {
         }
     }
 
+    /// A block of values. Every element must hold the same type, and an empty
+    /// block takes its element type from what the annotation says, because an
+    /// empty literal has nothing to infer from.
+    fn check_array(&mut self, elements: &[Expr], pos: Pos, ctx: Ctx<'_>) -> Type {
+        let mut element: Option<Type> = None;
+        for item in elements {
+            let found = match &element {
+                Some(want) => self.check_expr(item, ctx.expecting(want)),
+                None => self.check_expr(item, ctx.untyped()),
+            };
+            match &element {
+                Some(want) => {
+                    if !Type::assignable(&found, want) {
+                        self.diag(
+                            Code::ArrayElementTypeMismatch,
+                            format!("one block holds one type, found {want} and {found}"),
+                            pos,
+                        );
+                        return Type::Never;
+                    }
+                }
+                None => element = Some(found),
+            }
+        }
+        let inner = match element {
+            Some(found) => found,
+            // An empty block is only a shape until an annotation fills it.
+            None => match ctx.expected {
+                Some(Type::Array(inner)) => (**inner).clone(),
+                _ => {
+                    self.diag(
+                        Code::AnnotationMismatch,
+                        "an empty block needs a type, as in `let xs: [int] = []`",
+                        pos,
+                    );
+                    Type::Never
+                }
+            },
+        };
+        Type::Array(Box::new(inner))
+    }
+
+    /// One element of a block, read by index.
+    fn check_index(&mut self, object: &Expr, index: &Expr, pos: Pos, ctx: Ctx<'_>) -> Type {
+        let object_ty = self.check_expr(object, ctx.untyped());
+        let index_ty = self.check_expr(index, ctx.untyped());
+        if !Type::assignable(&index_ty, &Type::Int) {
+            self.diag(
+                Code::IndexNotAnInt,
+                format!("an index must be an int, found {index_ty}"),
+                pos,
+            );
+            return Type::Never;
+        }
+        match object_ty {
+            Type::Array(inner) => (*inner).clone(),
+            // An index on a record or a string has no block behind it, so it is
+            // refused rather than read as something else.
+            other => {
+                self.diag(
+                    Code::IndexNotOnArray,
+                    format!("an index reads a block, and {other} is not one"),
+                    pos,
+                );
+                Type::Never
+            }
+        }
+    }
+
     fn check_record(&mut self, fields: &[Field], pos: Pos, ctx: Ctx<'_>) -> Type {
         let wanted = ctx
             .expected
@@ -802,6 +876,10 @@ impl Checker {
                 }
                 None
             }
+            TypeExpr::Array { inner, .. } => Some(Type::Array(Box::new(
+                self.resolve_type_checked(inner, report)
+                    .unwrap_or(Type::Never),
+            ))),
             TypeExpr::Option { inner, .. } => Some(Type::Option(Box::new(
                 self.resolve_type_checked(inner, report)
                     .unwrap_or(Type::Never),
@@ -908,6 +986,8 @@ fn expr_pos(expr: &Expr) -> Pos {
         | Expr::Call { pos, .. }
         | Expr::FieldAccess { pos, .. }
         | Expr::Record { pos, .. }
+        | Expr::Index { pos, .. }
+        | Expr::Array { pos, .. }
         | Expr::If { pos, .. }
         | Expr::Block { pos, .. } => *pos,
     }

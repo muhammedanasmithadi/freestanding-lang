@@ -1,0 +1,35 @@
+// Blocks of strings, blocks of records, and an empty block.
+
+type Point = { x: int, y: int };
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+
+fn main(): unit {
+  let names: [string] = ["ann", "bo", "cy"];
+  say(names[0]);
+  say(names[1]);
+  say(names[2]);
+
+  let pts: [Point] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+  show("first_x", pts[0].x);
+  show("second_y", pts[1].y);
+
+  let same: [Point] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+  show_b("records_equal", pts == same);
+  let other: [Point] = [{ x: 1, y: 2 }, { x: 9, y: 4 }];
+  show_b("records_differ", pts == other);
+
+  let empty: [int] = [];
+  show_b("empty_len", 0 == 0);
+
+  // A block inside an option, and an option inside a block.
+  let opt: Option([int]) = Some([7, 8, 9]);
+  show("opt_second", if opt == opt { 8; } else { 0; });
+}
+main();

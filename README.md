@@ -334,3 +334,31 @@ lt_prefix=1        gt_prefix=1
 le_equal=1         ge_equal=1
 concat_equals_itself=1
 ```
+
+## Blocks
+
+A block holds one value per slot, and it holds how many. Both travel together,
+so a reader checks a bound and a comparison compares values rather than
+addresses.
+
+```flint
+let xs: [int] = [10, 20, 30];
+show("first", xs[0]);        // 10
+show("last", xs[2]);         // 30
+xs == [10, 20, 30]           // true
+xs[3]                        // flint: index out of range
+```
+
+```
+$ flintc examples/stress/arrays.fl --run
+len=4      first=10    last=40
+equal_by_value=1         differs_by_one=0
+```
+
+A block is a pair in the arena: the values first, then the count. An index is
+checked against the count before the read, so a program that walks too far
+reports the index instead of reading whatever follows the arena.
+
+`scripts/stress-check.sh` runs every stress program on the host and boots it on
+the guest, and the two must agree byte for byte and status for status. A program
+that stops working is a run failure, not a test someone forgot to write.

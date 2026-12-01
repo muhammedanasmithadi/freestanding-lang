@@ -82,6 +82,7 @@ fn flint_rt_str_len(s: string): int {}
 fn flint_rt_str_at(s: string, i: int): int {}
 fn nl(): unit { flint_rt_put_byte(10); }
 fn show(s: string, v: int): unit { flint_rt_put_str(s); flint_rt_put_str(\"=\"); flint_rt_put_i64(v); nl(); }
+fn show_b(s: string, v: bool): unit { flint_rt_put_str(s); flint_rt_put_str(\"=\"); flint_rt_put_bool(v); nl(); }
 ";
 
 #[test]
@@ -317,4 +318,72 @@ fn a_recursion_that_never_bottoms_out_reports_the_stack() {
     );
     assert_eq!(status, 134, "{out}");
     assert_eq!(out, "flint: the stack is exhausted\n");
+}
+
+#[test]
+fn a_block_holds_one_value_per_slot_and_reads_by_index() {
+    // A block is a pair in the arena: the values first, then the count. Both
+    // travel together, so a reader checks a bound and a comparison compares.
+    let src = format!(
+        "{PRELUDE}\nfn main(): unit {{\n  let xs: [int] = [10, 20, 30];\n  show(\"first\", xs[0]);\n  show(\"last\", xs[2]);\n  let ys: [int] = [10, 20, 30];\n  show_b(\"equal\", xs == ys);\n  let zs: [int] = [10, 20, 31];\n  show_b(\"differs\", xs == zs);\n}}\nmain();\n"
+    );
+    let (out, status) = run("block", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["first=10", "last=30", "equal=1", "differs=0"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_block_of_a_compound_value_compares_all_the_way_down() {
+    // Every element is one word, so a block of records holds pointers. The
+    // comparison follows them rather than comparing addresses.
+    let src = format!(
+        "{PRELUDE}\ntype P = {{ x: int, y: int }};\nfn main(): unit {{\n  let pts: [P] = [{{ x: 1, y: 2 }}, {{ x: 3, y: 4 }}];\n  let same: [P] = [{{ x: 1, y: 2 }}, {{ x: 3, y: 4 }}];\n  show_b(\"equal\", pts == same);\n  let other: [P] = [{{ x: 1, y: 2 }}, {{ x: 9, y: 4 }}];\n  show_b(\"differs\", pts == other);\n  show(\"second_x\", pts[1].x);\n}}\nmain();\n"
+    );
+    let (out, status) = run("blockrec", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["equal=1", "differs=0", "second_x=3"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_read_past_the_end_of_a_block_stops_the_program() {
+    // The length travels with the block, so the read checks it. A program that
+    // walks too far reports the index rather than reading the arena.
+    let src = format!(
+        "{PRELUDE}\nfn main(): unit {{\n  let xs: [int] = [1, 2, 3];\n  let i = 3;\n  let v: int = xs[i];\n  flint_rt_put_i64(v);\n}}\nmain();\n"
+    );
+    let (out, status) = run("blockoob", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: index out of range\n");
+}
+
+#[test]
+fn a_block_of_mixed_element_types_is_refused() {
+    // One block holds one type, so a second kind is refused at the literal
+    // rather than being coerced into the first.
+    let (out, status) = check(
+        "mixed",
+        &format!("{PRELUDE}let xs: [int] = [1, \"two\"];\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("one block holds one type, found int and string"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_index_on_a_value_that_is_not_a_block_is_refused() {
+    let (out, status) = check(
+        "indexrec",
+        &format!("{PRELUDE}let r = {{ a: 1 }};\nlet v = r[0];\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("an index reads a block, and { a: int } is not one"),
+        "{out}"
+    );
 }
