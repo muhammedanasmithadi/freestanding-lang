@@ -1,0 +1,40 @@
+// The string surface the port needs.
+
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_str_len(s: string): int {}
+fn flint_rt_str_at(s: string, i: int): int {}
+fn flint_rt_str_starts_with(s: string, prefix: string): bool {}
+fn flint_rt_str_index_of(s: string, needle: string): int {}
+fn flint_rt_str_includes(s: string, needle: string): bool {}
+fn flint_rt_str_trim(s: string): string {}
+fn flint_rt_str_to_lower(s: string): string {}
+fn flint_rt_str_slice(s: string, from: int, to: int): string {}
+fn flint_rt_str_split(s: string, sep: string): [string] {}
+fn flint_rt_str_join(parts: [string], sep: string): string {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
+fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
+
+fn main(): unit {
+  let s = "  Hello, World  ";
+  say(flint_rt_str_trim(s));
+  show("len_trim", flint_rt_str_len(flint_rt_str_trim(s)));
+  say(flint_rt_str_to_lower(s));
+  show_b("starts_with", flint_rt_str_starts_with(s, "  He"));
+  show_b("includes", flint_rt_str_includes("--format", "form"));
+  show("index_of", flint_rt_str_index_of("1-3,4-6", ","));
+  say(flint_rt_str_slice(s, 2, 7));
+  say(flint_rt_str_slice(s, 0, 99));
+
+  let parts = flint_rt_str_split("a,b,c", ",");
+  show("count", 3);
+  say(parts[0]);
+  say(parts[1]);
+  say(parts[2]);
+  say(flint_rt_str_join(parts, " | "));
+  say(flint_rt_str_join(parts, ""));
+}
+main();

@@ -6,7 +6,8 @@
 //! declaration against, so a wrong signature is a named error instead of a
 //! program that calls the wrong register.
 
-use crate::types::Type;
+use crate::types::{record, Type};
+use flint_syntax::ast::{Stmt, TypeExpr};
 
 /// One runtime symbol: its parameters in order and its return type.
 pub struct Runtime {
@@ -55,6 +56,50 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["int"],
         ret: "unit",
     },
+    // The scalar string primitives. Each answers with a fresh pair in the
+    // arena, so a program that builds a string from parts frees each part by
+    // dropping the arena.
+    Runtime {
+        symbol: "flint_rt_str_starts_with",
+        params: &["string", "string"],
+        ret: "bool",
+    },
+    Runtime {
+        symbol: "flint_rt_str_index_of",
+        params: &["string", "string"],
+        ret: "int",
+    },
+    Runtime {
+        symbol: "flint_rt_str_includes",
+        params: &["string", "string"],
+        ret: "bool",
+    },
+    Runtime {
+        symbol: "flint_rt_str_trim",
+        params: &["string"],
+        ret: "string",
+    },
+    Runtime {
+        symbol: "flint_rt_str_to_lower",
+        params: &["string"],
+        ret: "string",
+    },
+    Runtime {
+        symbol: "flint_rt_str_slice",
+        params: &["string", "int", "int"],
+        ret: "string",
+    },
+    // The two that walk a block of strings.
+    Runtime {
+        symbol: "flint_rt_str_split",
+        params: &["string", "string"],
+        ret: "[string]",
+    },
+    Runtime {
+        symbol: "flint_rt_str_join",
+        params: &["[string]", "string"],
+        ret: "string",
+    },
 ];
 
 /// The type a builtin type name spells, or `None` when the name is not one.
@@ -69,6 +114,53 @@ fn type_name(name: &str) -> Option<Type> {
     })
 }
 
+/// The type a table entry spells, read as a type expression.
+///
+/// The strings stay simple in most entries, and two of them name a shape the
+/// plain name grammar cannot spell. Reading them as source keeps one spelling
+/// for one type in every direction, so `[string]` in a table entry means what it
+/// means in a program.
+fn table_type(text: &str) -> Type {
+    if let Some(found) = type_name(text) {
+        return found;
+    }
+    let Ok(program) = flint_syntax::parse_source(&format!("type __rt = {text};")) else {
+        return Type::Never;
+    };
+    let Some(Stmt::TypeAlias { ty, .. }) = program.stmts.first() else {
+        return Type::Never;
+    };
+    resolve_type_expr(ty)
+}
+
+/// The type a type expression names, over the builtin shapes it can spawn.
+fn resolve_type_expr(ty: &TypeExpr) -> Type {
+    match ty {
+        TypeExpr::Name { name, .. } => type_name(name).unwrap_or(Type::Never),
+        TypeExpr::Array { inner, .. } => Type::Array(Box::new(resolve_type_expr(inner))),
+        TypeExpr::Option { inner, .. } => Type::Option(Box::new(resolve_type_expr(inner))),
+        TypeExpr::Record { fields, .. } => record(
+            fields
+                .iter()
+                .map(|field| crate::types::RecordField {
+                    name: field.name.clone(),
+                    ty: resolve_type_expr(&field.ty),
+                })
+                .collect(),
+        ),
+        TypeExpr::Fn { params, ret, .. } => Type::function(
+            params
+                .iter()
+                .map(|param| resolve_type_expr(&param.ty))
+                .collect(),
+            match ret {
+                Some(ret) => resolve_type_expr(ret),
+                None => Type::Unit,
+            },
+        ),
+    }
+}
+
 /// The runtime entry a symbol names, when it names one.
 pub fn find(symbol: &str) -> Option<&'static Runtime> {
     RUNTIME.iter().find(|entry| entry.symbol == symbol)
@@ -78,12 +170,8 @@ pub fn find(symbol: &str) -> Option<&'static Runtime> {
 /// against the builtin names. A name the checker does not know is `Never`, so a
 /// comparison against it reports the real mismatch rather than passing.
 pub fn signature(entry: &Runtime) -> (Vec<Type>, Type) {
-    let params = entry
-        .params
-        .iter()
-        .map(|name| type_name(name).unwrap_or(Type::Never))
-        .collect();
-    let ret = type_name(entry.ret).unwrap_or(Type::Never);
+    let params = entry.params.iter().map(|name| table_type(name)).collect();
+    let ret = table_type(entry.ret);
     (params, ret)
 }
 

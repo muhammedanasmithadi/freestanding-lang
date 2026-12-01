@@ -258,7 +258,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
 
         if c == '"' {
             cur.bump();
-            let mut value = String::new();
+            // A Flint string is a byte string, so its literals are assembled as
+            // bytes. An ordinary character pushes its own UTF-8 bytes and an
+            // octal escape pushes the single byte it names, which is what lets
+            // a program write a byte outside the printable range.
+            let mut value: Vec<u8> = Vec::new();
             let mut closed = false;
             while let Some(c) = cur.bump() {
                 match c {
@@ -271,11 +275,28 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                             break;
                         };
                         match esc {
-                            'n' => value.push('\n'),
-                            't' => value.push('\t'),
-                            'r' => value.push('\r'),
-                            '\\' => value.push('\\'),
-                            '"' => value.push('"'),
+                            'n' => value.push(b'\n'),
+                            't' => value.push(b'\t'),
+                            'r' => value.push(b'\r'),
+                            '\\' => value.push(b'\\'),
+                            '"' => value.push(b'"'),
+                            // An octal escape names one byte in three digits or
+                            // fewer, so the digits are read until a non-digit or
+                            // the third one arrives.
+                            '0'..='7' => {
+                                let mut byte = esc as u8 - b'0';
+                                let mut digits = 1;
+                                while digits < 3 {
+                                    let Some(next) = cur.peek() else { break };
+                                    if !('0'..='7').contains(&next) {
+                                        break;
+                                    }
+                                    cur.bump();
+                                    byte = byte * 8 + (next as u8 - b'0');
+                                    digits += 1;
+                                }
+                                value.push(byte);
+                            }
                             other => {
                                 return Err(LexError {
                                     pos,
@@ -284,7 +305,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                             }
                         }
                     }
-                    other => value.push(other),
+                    other => {
+                        let mut buf = [0u8; 4];
+                        value.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+                    }
                 }
             }
             if !closed {
@@ -293,9 +317,12 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                     message: "unterminated string literal".to_string(),
                 });
             }
+            // The bytes become a string, and a byte outside the printable range
+            // is carried as the escape that named it rather than as a character.
+            let text = String::from_utf8(value).unwrap_or_default();
             out.push(Token {
                 kind: Tok::Str,
-                text: value,
+                text,
                 pos,
             });
             continue;

@@ -508,6 +508,369 @@ pub unsafe extern "C" fn flint_rt_option_eq(a: *const u8, b: *const u8, desc: *c
     1
 }
 
+/// Build a Flint string pair from bytes already in the arena.
+///
+/// Every primitive below answers with a pair laid out like a literal's: the
+/// base first, then the length. The result lives in the arena, so a program
+/// that builds a string from parts frees each part by dropping the arena.
+///
+/// # Safety
+///
+/// `bytes` names `len` readable bytes for the duration of the call.
+unsafe fn str_pair(bytes: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: the arena is writable for sixteen bytes on success.
+    let Some(pair) = arena().alloc(16, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the pair holds two writable words inside the arena.
+    unsafe {
+        core::ptr::write_bytes(pair.as_ptr() as *mut u64, 0, 2);
+        *(pair.as_ptr() as *mut *mut u8) = bytes as *mut u8;
+        *(pair.as_ptr().add(8) as *mut usize) = len;
+    }
+    pair.as_ptr()
+}
+
+/// Copy `len` bytes from `src` into a fresh arena block and answer with the
+/// pair that carries them.
+///
+/// # Safety
+///
+/// `src` names `len` readable bytes for the duration of the call.
+unsafe fn str_copy(src: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: the arena is writable for this many bytes on success.
+    let Some(bytes) = arena().alloc(len.max(1), 1) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds at least `len` writable bytes.
+    unsafe {
+        flint_rt_copy_bytes(bytes.as_ptr(), src, len);
+    }
+    // SAFETY: the copied bytes are inside the arena and stay live.
+    unsafe { str_pair(bytes.as_ptr(), len) }
+}
+
+/// Whether the first bytes of `a` are exactly `b`.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each for
+/// the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_starts_with(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> i64 {
+    if blen > alen {
+        return 0;
+    }
+    for index in 0..blen {
+        // SAFETY: both indices are inside their lengths.
+        if unsafe { *a.add(index) != *b.add(index) } {
+            return 0;
+        }
+    }
+    1
+}
+
+/// Whether the bytes of `b` appear anywhere inside `a`, or the index of the
+/// first appearance, which is minus one when there is none.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each for
+/// the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_index_of(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> i64 {
+    if blen == 0 {
+        return 0;
+    }
+    if blen > alen {
+        return -1;
+    }
+    // SAFETY: every index below is inside `alen`.
+    unsafe {
+        for start in 0..=(alen - blen) {
+            let mut same = true;
+            for offset in 0..blen {
+                if *a.add(start + offset) != *b.add(offset) {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return start as i64;
+            }
+        }
+    }
+    -1
+}
+
+/// Whether the bytes of `b` appear anywhere inside `a`.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each for
+/// the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_includes(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> i64 {
+    if unsafe { flint_rt_str_index_of(a, alen, b, blen) } >= 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The bytes of `a` trimmed of leading and trailing ASCII space.
+///
+/// Space is a space, a tab, a carriage return, and a newline, which is the set
+/// `trim` covers. A string that is all space answers with an empty pair rather
+/// than a pointer to nothing.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_trim(a: *const u8, alen: usize) -> *mut u8 {
+    let mut start = 0usize;
+    let mut end = alen;
+    // SAFETY: both indices stay inside `alen`.
+    unsafe {
+        while start < end && is_space(*a.add(start)) {
+            start += 1;
+        }
+        while end > start && is_space(*a.add(end - 1)) {
+            end -= 1;
+        }
+    }
+    // SAFETY: the surviving range is inside `a`.
+    unsafe { str_copy(a.add(start), end - start) }
+}
+
+/// The bytes of `a` with every ASCII uppercase letter folded to lowercase.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_to_lower(a: *const u8, alen: usize) -> *mut u8 {
+    // SAFETY: the arena is writable for this many bytes on success.
+    let Some(bytes) = arena().alloc(alen.max(1), 1) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds at least `alen` writable bytes.
+    unsafe {
+        for index in 0..alen {
+            let byte = *a.add(index);
+            let folded = if byte.is_ascii_uppercase() {
+                byte + 32
+            } else {
+                byte
+            };
+            *bytes.as_ptr().add(index) = folded;
+        }
+    }
+    // SAFETY: the folded bytes are inside the arena and stay live.
+    unsafe { str_pair(bytes.as_ptr(), alen) }
+}
+
+/// The bytes of `a` from `start` up to `end`, one byte before the end.
+///
+/// The bounds are clamped rather than trapped, so `a.slice(0, 99)` answers with
+/// the whole string and a reversed range answers with an empty one. This is what
+/// a call site wants from a substring, and it is the one place a primitive
+/// refuses to trap.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_slice(
+    a: *const u8,
+    alen: usize,
+    start: i64,
+    end: i64,
+) -> *mut u8 {
+    let alen = alen as i64;
+    let mut from = start.max(0).min(alen);
+    let mut to = end.max(0).min(alen);
+    if to < from {
+        // A reversed range answers with the bytes it spans, in the order they
+        // are written, so the bounds are swapped rather than refused.
+        core::mem::swap(&mut from, &mut to);
+    }
+    // SAFETY: the surviving range is inside `a`.
+    unsafe { str_copy(a.add(from as usize), (to - from) as usize) }
+}
+
+/// Whether a byte is the space `trim` removes.
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// Split a Flux string on a separator, and answer with a block of strings.
+///
+/// The answer is a pair laid out like every other block: the base names one
+/// word per piece, and each word is a pointer to the pair that carries that
+/// piece's bytes. The second word of the pair is the piece count. A separator
+/// that does not appear answers with a block of one piece, which is the whole
+/// string, so a program never has to test for a split that found nothing.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `sep` names `seplen` readable bytes, each
+/// for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_split(
+    a: *const u8,
+    alen: usize,
+    sep: *const u8,
+    seplen: usize,
+) -> *mut u8 {
+    // An empty separator splits nothing, so the whole string is one piece.
+    if seplen == 0 {
+        // SAFETY: the arena answers with a one-word block and a pair.
+        unsafe {
+            let Some(block) = arena().alloc(8, 8) else {
+                flint_rt_out_of_memory();
+            };
+            let piece = str_copy(a, alen);
+            *(block.as_ptr() as *mut *mut u8) = piece;
+            return str_pair(block.as_ptr(), 1);
+        }
+    }
+
+    // Count the pieces first, because a block cannot grow.
+    let mut count = 1usize;
+    let mut cursor = 0usize;
+    // SAFETY: every index below is inside `alen`.
+    unsafe {
+        while cursor + seplen <= alen {
+            let mut same = true;
+            for offset in 0..seplen {
+                if *a.add(cursor + offset) != *sep.add(offset) {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                count += 1;
+                cursor += seplen;
+            } else {
+                cursor += 1;
+            }
+        }
+    }
+
+    // SAFETY: the arena answers with one word per piece.
+    let Some(block) = arena().alloc(count * 8, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds one writable word per piece.
+    unsafe {
+        let mut start = 0usize;
+        let mut written = 0usize;
+        let mut cursor = 0usize;
+        while cursor + seplen <= alen {
+            let mut same = true;
+            for offset in 0..seplen {
+                if *a.add(cursor + offset) != *sep.add(offset) {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                let piece = str_copy(a.add(start), cursor - start);
+                *(block.as_ptr().add(written * 8) as *mut *mut u8) = piece;
+                written += 1;
+                cursor += seplen;
+                start = cursor;
+            } else {
+                cursor += 1;
+            }
+        }
+        let piece = str_copy(a.add(start), alen - start);
+        *(block.as_ptr().add(written * 8) as *mut *mut u8) = piece;
+        str_pair(block.as_ptr(), count)
+    }
+}
+
+/// Join the pieces of a block of strings with a separator between them.
+///
+/// The answer is a fresh pair in the arena whose bytes are the first piece, then
+/// the separator and the second piece, and so on. A block of one piece answers
+/// with that piece's bytes and no separator at all, because there is nothing to
+/// separate.
+///
+/// # Safety
+///
+/// `block` names a block pair whose every element names a readable string pair,
+/// and `sep` names `seplen` readable bytes, each for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_join(
+    block: *const u8,
+    sep: *const u8,
+    seplen: usize,
+) -> *mut u8 {
+    // SAFETY: the block names two readable words.
+    let (base, count) = unsafe { pair_base_len(block) };
+    // A block with nothing in it joins to nothing.
+    if count == 0 {
+        // SAFETY: the arena answers with a pair.
+        return unsafe { str_pair(base, 0) };
+    }
+
+    // The total length is the pieces plus the separators between them, and a
+    // block of one piece carries no separator.
+    let mut total = 0usize;
+    for index in 0..count {
+        // SAFETY: every element names a readable string pair.
+        let piece = unsafe { *(base.add(index * 8) as *const *const u8) };
+        // SAFETY: the pair names two readable words.
+        let piece_len = unsafe { *piece.add(8) } as usize;
+        total += piece_len;
+        if index + 1 < count {
+            total += seplen;
+        }
+    }
+
+    // SAFETY: the arena is writable for this many bytes on success.
+    let Some(bytes) = arena().alloc(total.max(1), 1) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds at least `total` writable bytes.
+    let mut written = 0usize;
+    unsafe {
+        for index in 0..count {
+            let piece = *(base.add(index * 8) as *const *const u8);
+            // The pair holds the base of its bytes in its first word, so the
+            // word is read as a pointer and not as the byte that sits there.
+            let piece_bytes = *(piece as *const *const u8);
+            let piece_len = *(piece.add(8) as *const usize);
+            flint_rt_copy_bytes(bytes.as_ptr().add(written), piece_bytes, piece_len);
+            written += piece_len;
+            if index + 1 < count && seplen > 0 {
+                flint_rt_copy_bytes(bytes.as_ptr().add(written), sep, seplen);
+                written += seplen;
+            }
+        }
+    }
+    // SAFETY: the joined bytes are inside the arena and stay live.
+    unsafe { str_pair(bytes.as_ptr(), total) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +921,48 @@ mod tests {
         // SAFETY: both answers are inside the arena the descriptors name.
         let answer = unsafe { flint_rt_option_eq(left.as_ptr(), right.as_ptr(), desc.as_ptr()) };
         assert_eq!(answer, 1);
+    }
+
+    #[test]
+    fn split_names_three_pieces_and_each_names_its_bytes() {
+        let text = b"a,b,c";
+        let comma = b",";
+        // SAFETY: the slices name readable bytes.
+        let block =
+            unsafe { flint_rt_str_split(text.as_ptr(), text.len(), comma.as_ptr(), comma.len()) };
+        // SAFETY: the pair names two readable words.
+        let base = unsafe { *(block as *const *mut u8) };
+        let count = unsafe { *(block.add(8) as *const usize) };
+        assert_eq!(count, 3);
+        for index in 0..count {
+            let piece = unsafe { *(base.add(index * 8) as *const *const u8) };
+            let len = unsafe { *piece.add(8) as usize };
+            let bytes = unsafe { core::slice::from_raw_parts(*piece as *const u8, len) };
+            assert_eq!(len, 1, "piece {index} has the wrong length");
+            assert!(!bytes.is_empty(), "piece {index} has no bytes");
+        }
+    }
+
+    #[test]
+    fn joining_the_pieces_of_a_split_puts_the_separator_between_them() {
+        let text = b"a,b,c";
+        let comma = b",";
+        // SAFETY: the slices name readable bytes and the arena answers pairs.
+        let block =
+            unsafe { flint_rt_str_split(text.as_ptr(), text.len(), comma.as_ptr(), comma.len()) };
+        // SAFETY: the block pair names two readable words.
+        let count = unsafe { *(block.add(8) as *const usize) };
+        assert_eq!(count, 3);
+        if count != 3 {
+            panic!("split counted {count} pieces, not 3");
+        }
+        let dash = b"-";
+        // SAFETY: the block names three readable string pairs.
+        let joined = unsafe { flint_rt_str_join(block, dash.as_ptr(), dash.len()) };
+        // SAFETY: the answer names two readable words.
+        let len = unsafe { *(joined.add(8) as *const usize) };
+        let bytes = unsafe { core::slice::from_raw_parts(*(joined as *const *const u8), len) };
+        assert_eq!(bytes, b"a-b-c");
     }
 
     #[test]

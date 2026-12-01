@@ -81,6 +81,7 @@ fn flint_rt_put_str(s: string): unit {}
 fn flint_rt_str_len(s: string): int {}
 fn flint_rt_str_at(s: string, i: int): int {}
 fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
 fn show(s: string, v: int): unit { flint_rt_put_str(s); flint_rt_put_str(\"=\"); flint_rt_put_i64(v); nl(); }
 fn show_b(s: string, v: bool): unit { flint_rt_put_str(s); flint_rt_put_str(\"=\"); flint_rt_put_bool(v); nl(); }
 ";
@@ -386,4 +387,70 @@ fn an_index_on_a_value_that_is_not_a_block_is_refused() {
         out.contains("an index reads a block, and { a: int } is not one"),
         "{out}"
     );
+}
+
+#[test]
+fn a_string_builds_from_parts_and_reads_by_position() {
+    // The primitives a program reaches for when it parses text: a slice, a
+    // trim, a fold, and three questions about the bytes. Each answers with a
+    // fresh pair in the arena, so a program that builds a string from parts
+    // frees each part by dropping the arena.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_str_starts_with(s: string, p: string): bool {{}}\n\
+fn flint_rt_str_index_of(s: string, n: string): int {{}}\n\
+fn flint_rt_str_includes(s: string, n: string): bool {{}}\n\
+fn flint_rt_str_trim(s: string): string {{}}\n\
+fn flint_rt_str_to_lower(s: string): string {{}}\n\
+fn flint_rt_str_slice(s: string, a: int, b: int): string {{}}\n\
+fn main(): unit {{\n\
+  let padded = \"  Hello, World  \";\n\
+  show(\"len\", flint_rt_str_len(flint_rt_str_trim(padded)));\n\
+  say(flint_rt_str_trim(padded));\n\
+  say(flint_rt_str_to_lower(padded));\n\
+  say(flint_rt_str_slice(padded, 2, 7));\n\
+  show_b(\"starts\", flint_rt_str_starts_with(\"--format\", \"--\"));\n\
+  show_b(\"has\", flint_rt_str_includes(\"--format\", \"form\"));\n\
+  show(\"at\", flint_rt_str_index_of(\"1-3,4-6\", \",\"));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("strprim", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in [
+        "len=12",
+        "Hello, World",
+        "  hello, world  ",
+        "Hello",
+        "starts=1",
+        "has=1",
+        "at=3",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_string_splits_and_its_pieces_join_again() {
+    // Two operations that walk a block of strings, which is what a program
+    // does to a comma-separated list: split it, look at one piece, and put it
+    // back together with something between the pieces.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_str_split(s: string, sep: string): [string] {{}}\n\
+fn flint_rt_str_join(parts: [string], sep: string): string {{}}\n\
+fn flint_rt_str_trim(s: string): string {{}}\n\
+fn main(): unit {{\n\
+  let parts = flint_rt_str_split(\"a, b ,c\", \",\");\n\
+  say(parts[0]);\n\
+  say(parts[1]);\n\
+  say(parts[2]);\n\
+  say(flint_rt_str_join(parts, \"|\"));\n\
+  say(flint_rt_str_join(parts, \"\"));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("strsplit", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["a", " b ", "c", "a| b |c", "a b c"] {
+        assert!(out.contains(line), "{out}");
+    }
 }

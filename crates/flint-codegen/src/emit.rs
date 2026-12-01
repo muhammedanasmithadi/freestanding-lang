@@ -91,6 +91,66 @@ const BRIDGE: &[(&str, Bridge)] = &[
             ret: "int",
         },
     ),
+    // The scalar string primitives. Each answers with a fresh pair in the
+    // arena, so a program that builds a string from parts frees each part by
+    // dropping the arena.
+    (
+        "flint_rt_str_starts_with",
+        Bridge {
+            params: &["string", "string"],
+            ret: "bool",
+        },
+    ),
+    (
+        "flint_rt_str_index_of",
+        Bridge {
+            params: &["string", "string"],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_str_includes",
+        Bridge {
+            params: &["string", "string"],
+            ret: "bool",
+        },
+    ),
+    (
+        "flint_rt_str_trim",
+        Bridge {
+            params: &["string"],
+            ret: "string",
+        },
+    ),
+    (
+        "flint_rt_str_to_lower",
+        Bridge {
+            params: &["string"],
+            ret: "string",
+        },
+    ),
+    (
+        "flint_rt_str_slice",
+        Bridge {
+            params: &["string", "int", "int"],
+            ret: "string",
+        },
+    ),
+    // The two that walk a block of strings.
+    (
+        "flint_rt_str_split",
+        Bridge {
+            params: &["string", "string"],
+            ret: "[string]",
+        },
+    ),
+    (
+        "flint_rt_str_join",
+        Bridge {
+            params: &["[string]", "string"],
+            ret: "string",
+        },
+    ),
 ];
 
 /// What a name is bound to.
@@ -714,9 +774,9 @@ impl Emitter<'_> {
                 let params_ty: Vec<Type> = bridge
                     .params
                     .iter()
-                    .map(|name| self.builtin(name).unwrap_or(Type::Unit))
+                    .map(|name| self.bridge_type(name))
                     .collect();
-                let ret_ty = self.builtin(bridge.ret).unwrap_or(Type::Unit);
+                let ret_ty = self.bridge_type(bridge.ret);
                 let string_positions = string_params(bridge.params);
                 self.declare(
                     name,
@@ -2087,6 +2147,24 @@ impl Emitter<'_> {
                 Type::function(params_ty, ret_ty)
             }
         }
+    }
+
+    /// The type a bridge entry spells, read as a type expression.
+    ///
+    /// Most entries name a builtin shape, and two name one the plain name
+    /// grammar cannot spell. Reading them as source keeps one spelling for one
+    /// type, so `[string]` in a table entry means what it means in a program.
+    fn bridge_type(&self, text: &str) -> Type {
+        if let Some(found) = self.builtin(text) {
+            return found;
+        }
+        let Ok(program) = flint_syntax::parse_source(&format!("type __bridge = {text};")) else {
+            return Type::Unit;
+        };
+        let Some(Stmt::TypeAlias { ty, .. }) = program.stmts.first() else {
+            return Type::Unit;
+        };
+        self.resolve_pure(ty)
     }
 
     fn builtin(&self, name: &str) -> Option<Type> {
