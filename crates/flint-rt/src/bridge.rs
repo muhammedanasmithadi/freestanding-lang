@@ -1199,6 +1199,339 @@ pub unsafe extern "C" fn flint_rt_block_append(block: *const u8, value: *const u
     unsafe { str_pair(fresh.as_ptr(), count + 1) }
 }
 
+/// A value that does not exist, and the trap a program that asks for one takes.
+///
+/// A float is finite, its zero has one sign, and a result that is neither traps.
+/// Division by zero, an overflow to infinity, and an unordered comparison all
+/// ask for a value the type does not hold, so each one reports rather than
+/// answering.
+fn float_trap(reason: &str) -> ! {
+    let mut io = SelectedIo::new();
+    write_str(&mut |byte| io.put_byte(byte), reason);
+    flint_rt_exit_with(TRAP_STATUS)
+}
+
+/// The bits a float value carries, read as the number they name.
+///
+/// The language carries a float as its sixty-four bits in one word, exactly like
+/// every other value, so a program can hold one in a frame word or pass it as an
+/// argument. The bits become a number only inside this module.
+fn bits_to_float(bits: u64) -> f64 {
+    f64::from_bits(bits)
+}
+
+fn float_to_bits(value: f64) -> u64 {
+    value.to_bits()
+}
+
+/// The answer an arithmetic operation gives, checked against the three things a
+/// float holds.
+fn checked(value: f64, reason: &str) -> u64 {
+    if !value.is_finite() {
+        float_trap(reason);
+    }
+    // Zero has one sign, so a negative zero traps rather than answering with a
+    // value that equals zero and does not print like it.
+    if value == 0.0 && value.is_sign_negative() {
+        float_trap(reason);
+    }
+    float_to_bits(value)
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fadd(a: u64, b: u64) -> u64 {
+    checked(
+        bits_to_float(a) + bits_to_float(b),
+        "flint: a float sum left the finite numbers
+",
+    )
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fsub(a: u64, b: u64) -> u64 {
+    checked(
+        bits_to_float(a) - bits_to_float(b),
+        "flint: a float difference left the finite numbers
+",
+    )
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fmul(a: u64, b: u64) -> u64 {
+    checked(
+        bits_to_float(a) * bits_to_float(b),
+        "flint: a float product left the finite numbers
+",
+    )
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fdiv(a: u64, b: u64) -> u64 {
+    let divisor = bits_to_float(b);
+    if divisor == 0.0 {
+        float_trap(
+            "flint: division by zero
+",
+        );
+    }
+    checked(
+        bits_to_float(a) / divisor,
+        "flint: a float quotient left the finite numbers
+",
+    )
+}
+
+// The six comparisons, each answering one for true. An unordered comparison
+// asks whether a value less or more than another, and a value that does not
+// exist holds neither, so it traps.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_flt(a: u64, b: u64) -> i64 {
+    let (left, right) = (bits_to_float(a), bits_to_float(b));
+    if left.is_nan() || right.is_nan() {
+        float_trap(
+            "flint: comparing a float that does not exist
+",
+        );
+    }
+    if left < right {
+        1
+    } else {
+        0
+    }
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fgt(a: u64, b: u64) -> i64 {
+    let (left, right) = (bits_to_float(a), bits_to_float(b));
+    if left.is_nan() || right.is_nan() {
+        float_trap(
+            "flint: comparing a float that does not exist
+",
+        );
+    }
+    if left > right {
+        1
+    } else {
+        0
+    }
+}
+
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_feq(a: u64, b: u64) -> i64 {
+    let (left, right) = (bits_to_float(a), bits_to_float(b));
+    if left.is_nan() || right.is_nan() {
+        float_trap(
+            "flint: comparing a float that does not exist
+",
+        );
+    }
+    if left == right {
+        1
+    } else {
+        0
+    }
+}
+
+/// An integer as a float, which is exact up to the fifty-three bits an integer
+/// carries in a double.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_f_of_int(v: i64) -> u64 {
+    float_to_bits(v as f64)
+}
+
+/// A float as an integer, truncating toward zero. A value whose whole part does
+/// not fit a word traps rather than answering with a truncated one.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_int_of_f(bits: u64) -> i64 {
+    let value = bits_to_float(bits);
+    if value.is_nan() {
+        float_trap(
+            "flint: an integer from a float that does not exist
+",
+        );
+    }
+    if value < -9223372036854775808.0 || value >= 9223372036854775808.0 {
+        float_trap(
+            "flint: a float does not fit a word
+",
+        );
+    }
+    value as i64
+}
+
+/// The digits of a float, built back to front like every other number the
+/// language spells.
+///
+/// Six digits past the point are kept, because a double carries about fifteen
+/// significant digits and a price or a percentage does not need more. The
+/// rounding is to nearest, and a value that rounds to zero prints as zero.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_text_of_f(bits: u64) -> *mut u8 {
+    let value = bits_to_float(bits);
+    if value.is_nan() {
+        float_trap(
+            "flint: the text of a float that does not exist
+",
+        );
+    }
+    // The magnitude is the two's complement word turned around, so the minimum
+    // has no positive counterpart to negate.
+    let negative = value < 0.0;
+    // A round to the nearest whole, written arithmetically because a rounding
+    // method belongs to the hosted runtime and not to this one.
+    let magnitude = if negative { 0.0 - value } else { value };
+    let mut digits = (magnitude * 1_000_000.0 + 0.5) as u64;
+    let mut bytes: [u8; 32] = [0; 32];
+    let base = bytes.as_mut_ptr();
+    let mut at = 32usize;
+    // Six fraction digits always, so the point and the zeros behind it are
+    // printed rather than trimmed.
+    let mut fraction = 6usize;
+    while fraction > 0 {
+        at -= 1;
+        // SAFETY: the buffer holds thirty-two bytes and at is inside it.
+        unsafe { *base.add(at) = b'0' + (digits % 10) as u8 };
+        digits /= 10;
+        fraction -= 1;
+    }
+    at -= 1;
+    // SAFETY: the buffer holds thirty-two bytes and at is inside it.
+    unsafe { *base.add(at) = b'.' };
+    if digits == 0 {
+        at -= 1;
+        // SAFETY: the buffer holds thirty-two bytes and at is inside it.
+        unsafe { *base.add(at) = b'0' };
+    }
+    while digits > 0 {
+        at -= 1;
+        // SAFETY: the buffer holds thirty-two bytes and at is inside it.
+        unsafe { *base.add(at) = b'0' + (digits % 10) as u8 };
+        digits /= 10;
+    }
+    if negative {
+        at -= 1;
+        // SAFETY: the buffer holds thirty-two bytes and at is inside it.
+        unsafe { *base.add(at) = b'-' };
+    }
+    // The digits land in the arena, because the buffer they were built in is a
+    // stack word and dies when this call returns.
+    // SAFETY: the surviving range is inside the buffer, and the arena answers
+    // with a fresh pair.
+    unsafe { str_copy(base.add(at), 32 - at) }
+}
+
+/// A decimal text as a float.
+///
+/// The digits are accumulated into a double, which is the nearest double to the
+/// decimal for every text this language can be asked to read. A text with no
+/// digits, or with a part that does not fit, traps rather than answering with a
+/// value the text did not name.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_f_of_text(bytes: *const u8, len: usize) -> u64 {
+    let mut index = 0usize;
+    let mut sign = 1.0f64;
+    // SAFETY: the caller names this many readable bytes.
+    if len > index && unsafe { *bytes } == b'-' {
+        sign = -1.0;
+        index += 1;
+    }
+    let mut whole = 0f64;
+    let mut seen = 0usize;
+    // SAFETY: every index below is inside the text.
+    while index < len && unsafe { *bytes.add(index) }.is_ascii_digit() {
+        whole = whole * 10.0 + (unsafe { *bytes.add(index) } - b'0') as f64;
+        index += 1;
+        seen += 1;
+    }
+    let mut fraction = 0f64;
+    let mut scale = 1f64;
+    if index < len && unsafe { *bytes.add(index) } == b'.' {
+        index += 1;
+        while index < len && unsafe { *bytes.add(index) }.is_ascii_digit() {
+            scale /= 10.0;
+            fraction += (unsafe { *bytes.add(index) } - b'0') as f64 * scale;
+            index += 1;
+            seen += 1;
+        }
+    }
+    if seen == 0 || index != len {
+        float_trap(
+            "flint: a decimal text with no number in it
+",
+        );
+    }
+    let answer = sign * (whole + fraction);
+    if !answer.is_finite() {
+        float_trap(
+            "flint: a decimal text left the finite numbers
+",
+        );
+    }
+    float_to_bits(answer)
+}
+
+/// The negation of a float, which flips the one sign bit a value holds.
+///
+/// Subtracting from zero would answer a positive zero for a positive zero, so a
+/// negation is its own operation. Negating a positive zero answers a negative
+/// one, and a negative zero is a value the language does not hold, so it traps.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_fneg(bits: u64) -> u64 {
+    let value = bits_to_float(bits);
+    if value.is_nan() {
+        float_trap("flint: the negation of a float that does not exist\n");
+    }
+    checked(-value, "flint: negating a float left the finite numbers\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

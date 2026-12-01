@@ -37,6 +37,7 @@ pub enum Tok {
     Let,
     Use,
     Assert,
+    Float,
     Type,
     Fn,
     If,
@@ -236,9 +237,48 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                     break;
                 }
             }
+            // A digit run followed by a dot and another digit is one float, and
+            // the dot is only a decimal point when a digit follows it, so a
+            // loop's `0..5` and a float's `0.5` never collide.
+            let has_point = cur.peek() == Some('.')
+                && matches!(cur.peek_at(1), Some(next) if next.is_ascii_digit());
+            if has_point {
+                cur.bump();
+                while let Some(c) = cur.peek() {
+                    if c.is_ascii_digit() {
+                        cur.bump();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            // An exponent follows a fraction, and a decimal literal carries one
+            // the same way every other language's does, so `1e300` is one token.
+            let has_exponent = matches!(cur.peek(), Some('e') | Some('E'))
+                && matches!(
+                    cur.peek_at(1),
+                    Some(next) if next.is_ascii_digit() || next == '+' || next == '-'
+                );
+            if has_exponent {
+                cur.bump();
+                if matches!(cur.peek(), Some('+') | Some('-')) {
+                    cur.bump();
+                }
+                while let Some(c) = cur.peek() {
+                    if c.is_ascii_digit() {
+                        cur.bump();
+                    } else {
+                        break;
+                    }
+                }
+            }
             let text: String = cur.chars[start..cur.idx].iter().map(|(_, c)| *c).collect();
             out.push(Token {
-                kind: Tok::Int,
+                kind: if has_point || has_exponent {
+                    Tok::Float
+                } else {
+                    Tok::Int
+                },
                 text,
                 pos,
             });

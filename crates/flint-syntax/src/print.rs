@@ -109,6 +109,9 @@ impl Printer {
                 self.out.push(' ');
                 self.expr(rhs, prec + 1);
             }
+            Expr::Float { text, .. } => {
+                self.out.push_str(text);
+            }
             Expr::Index { object, index, .. } => {
                 self.expr(object, 5);
                 self.out.push('[');

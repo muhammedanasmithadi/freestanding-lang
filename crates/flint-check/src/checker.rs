@@ -369,6 +369,18 @@ impl Checker {
 
     fn check_expr(&mut self, expr: &Expr, ctx: Ctx<'_>) -> Type {
         match expr {
+            Expr::Float { text, pos } => {
+                // A literal that names no value the language holds is refused
+                // here rather than at the emitter, so a check catches it too.
+                if !is_float_literal(text) {
+                    self.diag(
+                        Code::UnknownName,
+                        format!("{text} is not a number this language holds"),
+                        *pos,
+                    );
+                }
+                Type::Float
+            }
             Expr::Int { .. } => Type::Int,
             Expr::Bool { .. } => Type::Bool,
             // The inner type of a None is unknown until an annotation fixes
@@ -470,7 +482,13 @@ impl Checker {
         let operand_ty = self.check_expr(operand, ctx.untyped());
         // The article is spelled out per operator, because only two unary
         // operators exist and each has exactly one operand type.
+        // A negation answers with the same type it reads, so a float negates a
+        // float. The minimum integer is the one value it cannot read, and the
+        // runtime is where that trap lives.
         let (want, code, article) = match op {
+            UnOp::Neg if operand_ty == Type::Float => {
+                (Type::Float, Code::ArithmeticOperandNotInt, "a")
+            }
             UnOp::Neg => (Type::Int, Code::ArithmeticOperandNotInt, "an"),
             UnOp::Not => (Type::Bool, Code::NotOperandNotBool, "a"),
         };
@@ -494,6 +512,20 @@ impl Checker {
         match op {
             // Adding two strings builds a third one, and the result lands in
             // the arena. Every other operator on strings is a comparison.
+            // A float holds its own arithmetic, and an int and a float do not
+            // mix without a conversion written down, which is what keeps a
+            // program from dividing a price by a count and reading a whole
+            // number.
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div
+                if lhs_ty == Type::Float && rhs_ty == Type::Float =>
+            {
+                Type::Float
+            }
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq
+                if lhs_ty == Type::Float && rhs_ty == Type::Float =>
+            {
+                Type::Bool
+            }
             BinOp::Add if lhs_ty == Type::Str && rhs_ty == Type::Str => Type::Str,
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if !Type::assignable(&lhs_ty, &Type::Int) || !Type::assignable(&rhs_ty, &Type::Int)
@@ -1074,6 +1106,7 @@ fn builtin(name: &str) -> Option<Type> {
         // Flint spells the string type `string`, and so does its type checker.
         "string" => Type::Str,
         "unit" => Type::Unit,
+        "float" => Type::Float,
         "never" => Type::Never,
         _ => return None,
     })
@@ -1082,7 +1115,8 @@ fn builtin(name: &str) -> Option<Type> {
 /// The position of an expression, for a diagnostic about the whole expression.
 fn expr_pos(expr: &Expr) -> Pos {
     match expr {
-        Expr::Int { pos, .. }
+        Expr::Float { pos, .. }
+        | Expr::Int { pos, .. }
         | Expr::Bool { pos, .. }
         | Expr::None { pos, .. }
         | Expr::Some { pos, .. }
@@ -1101,7 +1135,16 @@ fn expr_pos(expr: &Expr) -> Pos {
     }
 }
 
-/// A signature spelled out for a diagnostic, as a Flint declaration writes it.
+/// Whether a decimal text names a value the language holds: finite, and zero
+// with one sign.
+fn is_float_literal(text: &str) -> bool {
+    match text.parse::<f64>() {
+        Ok(value) => value.is_finite() && !(value == 0.0 && value.is_sign_negative()),
+        Err(_) => false,
+    }
+}
+
+// A signature spelled out for a diagnostic, as a Flint declaration writes it.
 struct Spell<'a> {
     params: &'a [Type],
     ret: &'a Type,

@@ -1,0 +1,17 @@
+// A float negates a float, and the three arithmetic operators follow it.
+
+use "../design/prelude.fl";
+
+fn show_f(label: string, v: float): unit {
+  flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_str(flint_rt_text_of_f(v)); nl();
+}
+
+fn flint_rt_text_of_f(v: float): string {}
+
+fn main(): unit {
+  let p = 12.5;
+  show_f("neg", -p);
+  show_f("back", -p + p);
+  show_f("scale", -p * 2.0);
+}
+main();

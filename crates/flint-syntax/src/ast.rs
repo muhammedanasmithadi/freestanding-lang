@@ -105,6 +105,12 @@ pub enum TypeExpr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
+    /// A floating-point number, held as the text it was written with so the
+    /// printer reproduces it exactly.
+    Float {
+        text: String,
+        pos: Pos,
+    },
     Int {
         value: i64,
         pos: Pos,

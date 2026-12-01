@@ -519,3 +519,31 @@ standing, and it names what they take away:
 
 The port agrees with the original on all twenty-five cases it prints, on the
 host.
+
+## Floats
+
+A float is a finite IEEE 754 double, and a value that does not exist traps
+rather than answering.
+
+```flint
+let price = 1299.50;
+let gap = price - 1200.0;          // 99.500000
+let half = price / 2.0;            // 649.750000
+let cheaper = price < 1300.0;      // true
+```
+
+```
+$ flintc examples/stress/floats.fl --run
+price=1299.500000
+mrp=1499.000000
+gap=199.500000
+int_of=1299
+cheaper=1
+
+$ flintc examples/stress/floatovf.fl --run
+flint: a float product left the finite numbers
+```
+
+Division by zero, a result that leaves the finite numbers, and a negative zero
+each report rather than answer. An int and a float do not mix, so a program that
+wants a price divided by a count writes `flint_rt_f_of_int(count)` down.

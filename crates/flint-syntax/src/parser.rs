@@ -495,6 +495,14 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let token = self.peek_token().clone();
         match token.kind {
+            Tok::Float => {
+                let token = self.peek_token().clone();
+                self.bump();
+                Ok(Expr::Float {
+                    text: token.text,
+                    pos: token.pos,
+                })
+            }
             Tok::Int => {
                 self.bump();
                 match token.text.parse::<i64>() {

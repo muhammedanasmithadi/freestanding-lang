@@ -896,3 +896,98 @@ fn a_byte_becomes_the_one_byte_string_it_names() {
         assert!(out.contains(line), "{out}");
     }
 }
+
+#[test]
+fn a_float_holds_a_finite_value_and_spells_it_back() {
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_text_of_f(v: float): string {{}}\n\
+fn flint_rt_f_of_text(s: string): float {{}}\n\
+fn flint_rt_f_of_int(v: int): float {{}}\n\
+fn flint_rt_int_of_f(v: float): int {{}}\n\
+fn show_f(label: string, v: float): unit {{ flint_rt_put_str(label); flint_rt_put_str(\"=\"); flint_rt_put_str(flint_rt_text_of_f(v)); nl(); }}\n\
+fn main(): unit {{\n\
+  let price = 1299.50;\n\
+  show_f(\"price\", price);\n\
+  show_f(\"gap\", price - 1200.0);\n\
+  show_f(\"half\", price / 2.0);\n\
+  show_f(\"text\", flint_rt_f_of_text(\"19.99\"));\n\
+  show_f(\"of_int\", flint_rt_f_of_int(42));\n\
+  show(\"int_of\", flint_rt_int_of_f(price));\n\
+  show(\"cheaper\", if price < 1300.0 {{ 1; }} else {{ 0; }});\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("float", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in [
+        "price=1299.500000",
+        "gap=99.500000",
+        "half=649.750000",
+        "text=19.990000",
+        "of_int=42.000000",
+        "int_of=1299",
+        "cheaper=1",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_float_dividing_by_zero_reports_rather_than_answering() {
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_text_of_f(v: float): string {{}}\n\
+fn main(): unit {{ let z = 10.0 / 0.0; }}\nmain();\n"
+    );
+    let (out, status) = run("floatdiv", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: division by zero\n");
+}
+
+#[test]
+fn a_float_that_leaves_the_finite_numbers_reports_rather_than_answering() {
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_text_of_f(v: float): string {{}}\n\
+fn main(): unit {{ let big = 1e300; let square = big * big; }}\nmain();\n"
+    );
+    let (out, status) = run("floatovf", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: a float product left the finite numbers\n");
+}
+
+#[test]
+fn a_negative_zero_is_a_value_the_language_does_not_hold() {
+    // Zero has one sign, so a negation of a positive zero traps rather than
+    // answering with a value that equals zero and does not print like it.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_text_of_f(v: float): string {{}}\n\
+fn main(): unit {{ let z = -0.0; }}\nmain();\n"
+    );
+    let (out, status) = run("floatnegzero", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: negating a float left the finite numbers\n");
+}
+
+#[test]
+fn an_int_and_a_float_do_not_mix_without_a_conversion_written_down() {
+    let (out, status) = check(
+        "floatmix",
+        &format!("{PRELUDE}fn main(): unit {{ let x = 1 + 2.5; }}\nmain();\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("requires int operands, found int and float"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_float_literal_that_is_not_a_number_the_language_holds_is_refused() {
+    let (out, status) = check(
+        "floatbad",
+        &format!("{PRELUDE}fn main(): unit {{ let x = 1e400; }}\nmain();\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+}

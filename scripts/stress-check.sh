@@ -63,7 +63,7 @@ step "check 2: every stress program runs on the host and boots on the guest"
 # is a checker case reports 1, because a refused program never runs.
 want_status() {
     case "$1" in
-        arraytraps | divmin | remmin | safe | guards | negmin | assertfail)
+        arraytraps|divmin|remmin|safe|guards|negmin|assertfail|floattrap|floatovf|floatzero)
             echo 134
             ;;
         checker) echo 1 ;;

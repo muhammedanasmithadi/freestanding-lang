@@ -10,6 +10,9 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
+    /// A finite floating-point number. Zero has one sign, and a value that
+    /// does not exist traps rather than answering.
+    Float,
     Bool,
     Str,
     Unit,
@@ -91,6 +94,7 @@ impl Type {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Type::Float => write!(f, "float"),
             Type::Int => write!(f, "int"),
             Type::Bool => write!(f, "bool"),
             Type::Str => write!(f, "string"),

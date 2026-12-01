@@ -115,6 +115,68 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["block", "never"],
         ret: "block",
     },
+    // A finite floating-point number. Zero has one sign, and a result that
+    // does not exist traps rather than answering.
+    Runtime {
+        symbol: "flint_rt_fadd",
+        params: &["float", "float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_fsub",
+        params: &["float", "float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_fmul",
+        params: &["float", "float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_fdiv",
+        params: &["float", "float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_flt",
+        params: &["float", "float"],
+        ret: "bool",
+    },
+    Runtime {
+        symbol: "flint_rt_fgt",
+        params: &["float", "float"],
+        ret: "bool",
+    },
+    Runtime {
+        symbol: "flint_rt_feq",
+        params: &["float", "float"],
+        ret: "bool",
+    },
+    Runtime {
+        symbol: "flint_rt_fneg",
+        params: &["float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_f_of_int",
+        params: &["int"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_int_of_f",
+        params: &["float"],
+        ret: "int",
+    },
+    Runtime {
+        symbol: "flint_rt_text_of_f",
+        params: &["float"],
+        ret: "string",
+    },
+    Runtime {
+        symbol: "flint_rt_f_of_text",
+        params: &["string"],
+        ret: "float",
+    },
     // The decimal text of an integer, so a program can build a sentence from a
     // number rather than printing one to the port.
     // A hash needs the wrapping kind of product, because a trap would stop a
@@ -162,6 +224,7 @@ fn type_name(name: &str) -> Option<Type> {
         "bool" => Type::Bool,
         "string" => Type::Str,
         "unit" => Type::Unit,
+        "float" => Type::Float,
         "never" => Type::Never,
         _ => return None,
     })

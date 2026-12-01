@@ -33,7 +33,7 @@ declared later, because every signature is collected before any body is checked.
 | `(int) => bool` style functions | A function value | Named inside a `type` alias, or written bare as a parameter |
 
 There is no `any`. There is no `null` and no `undefined`. There is no
-map, no set, and no tuple. There is no `float`.
+map, no set, and no tuple.
 
 ### Records
 
@@ -382,6 +382,42 @@ fails its own check and a program that runs off the end agree on the number.
 `examples/stress/assert_suite.fl` asserts the language's corners in one file,
 and `examples/stress/assertfail.fl` asserts one thing that does not hold so the
 trap itself is measured. Both run on the host and boot on the guest.
+## Floats
+
+A float is a finite IEEE 754 double, and a value that does not exist traps
+rather than answering.
+
+```flint
+let price = 1299.50;
+let gap = price - 1200.0;          // 99.500000
+let half = price / 2.0;            // 649.750000
+let cheaper = price < 1300.0;      // true
+```
+
+The language carries a float as its sixty-four bits in one word, exactly like
+every other value, so a program can hold one in a frame word or pass it as an
+argument. The bits become a number only inside the runtime, which is where the
+checks live.
+
+Four rules follow, and each is a refusal rather than a rule to remember. Division
+by zero reports `flint: division by zero`. A result that leaves the finite
+numbers reports `flint: a float <operation> left the finite numbers`. Zero has one
+sign, so negating a positive zero reports `flint: negating a float left the finite
+numbers`. And a literal that names no value the language holds is refused at the
+checker, before a program runs.
+
+An int and a float do not mix. `1 + 2.5` is `E_ARITHMETIC_OPERAND_NOT_INT`, and a
+program that wants a price divided by a count writes the conversion down:
+`flint_rt_f_of_int(count)`. That is what keeps a program from reading a whole
+number where a real one belongs.
+
+Six digits past the point are kept, because a double carries about fifteen
+significant digits and a price or a percentage does not need more. The rounding is
+to the nearest, and a value that rounds to zero prints as zero.
+
+A decimal text is read by accumulating the digits into a double, which is the
+nearest double for every text this language can be asked to read. A text with no
+number in it is refused.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

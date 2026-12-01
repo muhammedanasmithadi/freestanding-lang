@@ -180,6 +180,90 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_fadd",
+        Bridge {
+            params: &["float", "float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_fsub",
+        Bridge {
+            params: &["float", "float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_fmul",
+        Bridge {
+            params: &["float", "float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_fdiv",
+        Bridge {
+            params: &["float", "float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_flt",
+        Bridge {
+            params: &["float", "float"],
+            ret: "bool",
+        },
+    ),
+    (
+        "flint_rt_fgt",
+        Bridge {
+            params: &["float", "float"],
+            ret: "bool",
+        },
+    ),
+    (
+        "flint_rt_feq",
+        Bridge {
+            params: &["float", "float"],
+            ret: "bool",
+        },
+    ),
+    (
+        "flint_rt_fneg",
+        Bridge {
+            params: &["float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_f_of_int",
+        Bridge {
+            params: &["int"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_int_of_f",
+        Bridge {
+            params: &["float"],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_text_of_f",
+        Bridge {
+            params: &["float"],
+            ret: "string",
+        },
+    ),
+    (
+        "flint_rt_f_of_text",
+        Bridge {
+            params: &["string"],
+            ret: "float",
+        },
+    ),
+    (
         "flint_rt_char_text",
         Bridge {
             params: &["int"],
@@ -208,6 +292,25 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
 ];
+
+/// The sixty-four bits a float literal names, or nothing when the text is not
+/// one.
+///
+/// The language carries a float as its bits, and the literals it reads are the
+/// decimals a program writes, so the text is parsed once here rather than in
+/// every walk that meets it.
+fn parse_float_bits(text: &str) -> Option<u64> {
+    let value: f64 = text.parse().ok()?;
+    // A value the language does not hold is refused at the literal, so a program
+    // cannot write one down and then discover it later.
+    if !value.is_finite() {
+        return None;
+    }
+    if value == 0.0 && value.is_sign_negative() {
+        return None;
+    }
+    Some(value.to_bits())
+}
 
 /// What a name is bound to.
 #[derive(Debug, Clone, PartialEq)]
@@ -291,6 +394,8 @@ struct Emitter<'a> {
     option_descriptors: Vec<(Type, String)>,
     /// One descriptor per block type the program compares, in need order.
     array_descriptors: Vec<(Type, String)>,
+    /// One pair per distinct float literal, in need order.
+    float_pairs: Vec<(u64, String)>,
     /// The return type of the function whose body is being written, which is
     /// what a returned value is built against.
     writing_ret: Option<Type>,
@@ -318,6 +423,7 @@ impl<'a> Emitter<'a> {
             record_descriptors: Vec::new(),
             option_descriptors: Vec::new(),
             array_descriptors: Vec::new(),
+            float_pairs: Vec::new(),
             writing_ret: None,
             global_count: 0,
             globals_text: String::new(),
@@ -557,6 +663,7 @@ fn need_expr(expr: &Expr) -> usize {
         Expr::Int { .. }
         | Expr::Bool { .. }
         | Expr::Str { .. }
+        | Expr::Float { .. }
         | Expr::Var { .. }
         | Expr::None { .. } => 0,
         // A None and a subject each wait in one word while an arm runs.
@@ -697,6 +804,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "bool" => Type::Bool,
         "string" => Type::Str,
         "unit" => Type::Unit,
+        "float" => Type::Float,
         "never" => Type::Never,
         _ => return None,
     })
@@ -1181,6 +1289,24 @@ impl Emitter<'_> {
                 self.line(&format!("movq ${value}, %rax"));
                 Type::Int
             }
+            Expr::Float { text, pos } => {
+                // A value is one word, so a float is its sixty-four bits in a
+                // register and the bits are written into read-only memory.
+                let bits = match parse_float_bits(text) {
+                    Some(found) => found,
+                    None => {
+                        self.error(
+                            CodegenCode::UnknownName,
+                            *pos,
+                            format!("`{text}` is not a number this language holds"),
+                        );
+                        return Type::Never;
+                    }
+                };
+                let label = self.float_pair(bits);
+                self.line(&format!("movq {label}(%rip), %rax"));
+                Type::Float
+            }
             Expr::None { .. } => {
                 // An absent option is a two-word block whose tag is zero and
                 // whose payload is zero. Nothing ever reads that payload, so
@@ -1322,7 +1448,14 @@ impl Emitter<'_> {
                 }
             },
             Expr::Unary { op, operand, .. } => {
-                let _ = self.expr(operand, None, depth);
+                let operand_ty = self.expr(operand, None, depth);
+                // A negation answers with the same type it reads, so a float
+                // negates a float and the sign bit flips in the runtime.
+                if matches!(op, UnOp::Neg) && operand_ty == Type::Float {
+                    self.line("movq %rax, %rdi");
+                    self.line("call flint_rt_fneg");
+                    return Type::Float;
+                }
                 match op {
                     UnOp::Neg => {
                         self.line("negq %rax");
@@ -1630,6 +1763,53 @@ impl Emitter<'_> {
         Type::Bool
     }
 
+    /// Two floats, with the operator the runtime answers.
+    ///
+    /// Both operands carry their bits in one word, so the call is the same shape
+    /// a string's is, and the runtime checks the answer against the three things
+    /// a float holds: finite, one sign for zero, and never unordered.
+    fn float_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
+        let right = self.temp_slot(depth);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+        self.line("movq %r13, %rdi");
+        self.line(&format!("movq {right}, %rsi"));
+        let callee = match op {
+            BinOp::Add => "flint_rt_fadd",
+            BinOp::Sub => "flint_rt_fsub",
+            BinOp::Mul => "flint_rt_fmul",
+            BinOp::Div => "flint_rt_fdiv",
+            BinOp::Lt | BinOp::LtEq => "flint_rt_flt",
+            BinOp::Gt | BinOp::GtEq => "flint_rt_fgt",
+            _ => "flint_rt_feq",
+        };
+        self.line(&format!("call {callee}"));
+        // The comparisons answer one or zero, and `<=` and `>=` are the
+        // strict ones with the equal case folded in.
+        if matches!(op, BinOp::LtEq | BinOp::GtEq) {
+            self.line("movq %rax, %r13");
+            self.line("movq %r13, %rdi");
+            self.line(&format!("movq {right}, %rsi"));
+            self.line("call flint_rt_feq");
+            self.line("movq %rax, %rcx");
+            self.line("movq %r13, %rax");
+            self.line("orq %rcx, %rax");
+        }
+        if matches!(op, BinOp::NotEq) {
+            self.line("xorq $1, %rax");
+        }
+        if matches!(
+            op,
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq
+        ) {
+            Type::Bool
+        } else {
+            Type::Float
+        }
+    }
+
     /// Two strings, compared byte for byte through the runtime.
     ///
     /// A Flint string is a pointer to its bytes, so comparing the pointers
@@ -1766,6 +1946,30 @@ impl Emitter<'_> {
                 return Type::Never;
             }
         }
+        // A float's arithmetic and comparison call into the runtime as well,
+        // because the runtime is where a value that does not exist traps. A
+        // float is its bits in a word, so the two words meet a call and the
+        // answer is one word back.
+        if matches!(
+            op,
+            BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Lt
+                | BinOp::LtEq
+                | BinOp::Gt
+                | BinOp::GtEq
+                | BinOp::Eq
+                | BinOp::NotEq
+        ) {
+            let left = self.infer(lhs);
+            let right = self.infer(rhs);
+            if left == Type::Float && right == Type::Float {
+                return self.float_binary(op, lhs, rhs, depth);
+            }
+        }
+
         // Adding two strings, and ordering them, both call into the runtime,
         // because a string is a pointer to its bytes and neither operation can
         // be done with one instruction.
@@ -2313,6 +2517,7 @@ impl Emitter<'_> {
     fn infer_in(&self, expr: &Expr, scopes: &[HashMap<String, Binding>]) -> Type {
         match expr {
             Expr::Int { .. } => Type::Int,
+            Expr::Float { .. } => Type::Float,
             Expr::Bool { .. } => Type::Bool,
             Expr::Str { .. } => Type::Str,
             Expr::None { .. } => Type::Option(Box::new(Type::Never)),
@@ -2328,8 +2533,17 @@ impl Emitter<'_> {
                 Some(binding) => binding.ty().cloned().unwrap_or(Type::Never),
                 None => Type::Never,
             },
-            Expr::Unary { op, .. } => match op {
-                UnOp::Neg => Type::Int,
+            Expr::Unary { op, operand, .. } => match op {
+                // A negation answers with the type it reads, so a float
+                // negates a float.
+                UnOp::Neg => {
+                    let read = self.infer_in(operand, scopes);
+                    if read == Type::Float {
+                        Type::Float
+                    } else {
+                        Type::Int
+                    }
+                }
                 UnOp::Not => Type::Bool,
             },
             // Adding two strings builds a third one, so the answer depends on
@@ -2514,6 +2728,7 @@ impl Emitter<'_> {
             "bool" => Type::Bool,
             "string" => Type::Str,
             "unit" => Type::Unit,
+            "float" => Type::Float,
             "never" => Type::Never,
             _ => return None,
         })
@@ -2609,6 +2824,23 @@ impl Emitter<'_> {
     }
 
     /// A static string pair: the pointer to the bytes, then the length.
+    /// The pair in read-only memory that holds a float's bits, emitted once per
+    /// distinct value.
+    fn float_pair(&mut self, bits: u64) -> String {
+        if let Some(name) = self
+            .float_pairs
+            .iter()
+            .find(|(existing, _)| *existing == bits)
+        {
+            return name.1.clone();
+        }
+        let name = format!(".Lfloat_{}", self.float_pairs.len());
+        self.float_pairs.push((bits, name.clone()));
+        self.rodata
+            .push_str(&format!("{name}:\n    .quad {bits}\n"));
+        name
+    }
+
     fn string_pair(&mut self, value: &str) -> String {
         let index = self.id;
         self.id += 1;
