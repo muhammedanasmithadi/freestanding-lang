@@ -575,3 +575,55 @@ fn main(): unit {{\n\
         assert!(out.contains(line), "{out}");
     }
 }
+
+#[test]
+fn a_keyed_block_holds_an_entry_per_key_and_replaces_rather_than_grows() {
+    // A keyed block is a block whose entries are records with a string key in
+    // their first field. The insert answers with a new block: one whose key the
+    // block holds is replaced in place, so the length and the order stay, and
+    // one whose key is new is appended. The block it came from is untouched.
+    let src = format!(
+        "{PRELUDE}\
+type Entry = {{ key: string, value: int }};\n\
+fn flint_rt_keyed_index(entries: [never], key: string): int {{}}\n\
+fn flint_rt_keyed_put(entries: [never], entry: never): [never] {{}}\n\
+fn flint_rt_block_len(b: [never]): int {{}}\n\
+fn flint_rt_int_to_text(v: int): string {{}}\n\
+fn value_of(entries: [Entry], key: string): int {{\n\
+  let at = flint_rt_keyed_index(entries, key);\n\
+  if at < 0 {{ return 0 - 1; }};\n\
+  return entries[at].value;\n\
+}}\n\
+fn main(): unit {{\n\
+  let empty: [Entry] = [];\n\
+  let one = flint_rt_keyed_put(empty, {{ key: \"out\", value: 1 }});\n\
+  let two = flint_rt_keyed_put(one, {{ key: \"format\", value: 4 }});\n\
+  let three = flint_rt_keyed_put(two, {{ key: \"margin\", value: 9 }});\n\
+  show(\"len\", flint_rt_block_len(three));\n\
+  show(\"out\", value_of(three, \"out\"));\n\
+  show(\"format\", value_of(three, \"format\"));\n\
+  show(\"absent\", value_of(three, \"nope\"));\n\
+  let four = flint_rt_keyed_put(three, {{ key: \"format\", value: 7 }});\n\
+  show(\"len_after\", flint_rt_block_len(four));\n\
+  show(\"replaced\", value_of(four, \"format\"));\n\
+  show(\"original\", value_of(three, \"format\"));\n\
+  say(\"count=\" + flint_rt_int_to_text(flint_rt_block_len(four)));\n\
+  say(flint_rt_int_to_text(0 - 4200));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("keyed", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in [
+        "len=3",
+        "out=1",
+        "format=4",
+        "absent=-1",
+        "len_after=3",
+        "replaced=7",
+        "original=4",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+    assert!(out.contains("count=3"), "{out}");
+    assert!(out.contains("-4200"), "{out}");
+}

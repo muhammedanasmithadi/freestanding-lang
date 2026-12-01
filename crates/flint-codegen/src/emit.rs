@@ -145,6 +145,27 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_keyed_index",
+        Bridge {
+            params: &["block", "string"],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_keyed_put",
+        Bridge {
+            params: &["block", "never"],
+            ret: "block",
+        },
+    ),
+    (
+        "flint_rt_int_to_text",
+        Bridge {
+            params: &["int"],
+            ret: "string",
+        },
+    ),
+    (
         "flint_rt_str_split",
         Bridge {
             params: &["string", "string"],

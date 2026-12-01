@@ -411,3 +411,30 @@ Three language gaps surfaced and each closed with a test: a block could not
 report its own length, the runtime table could not spell a parameterized type,
 and a spread reordered the base's fields, which is the third occurrence of a
 layout the writer builds one way and the reader walks another.
+
+## Keyed blocks
+
+A keyed block is a block whose entries are records with a string key in their
+first field. One operation looks a key up and one puts an entry in, and both
+answer with a new block, because a block is a value and a value does not
+change.
+
+```flint
+type Entry = { key: string, value: int };
+
+let flags = flint_rt_keyed_put([], { key: "out", value: 1 });
+let more = flint_rt_keyed_put(flags, { key: "format", value: 4 });
+let at = flint_rt_keyed_index(more, "format");    // 1
+let missing = flint_rt_keyed_index(more, "nope"); // -1
+```
+
+```
+$ flintc examples/stress/keyed.fl --run
+len=3        out=1       format=4
+absent=-1    len_after=3  replaced=7
+original=4   count=3     -4200
+```
+
+The argument parser port wrote its own lookup over twenty-four pairs. A keyed
+block is that lookup, and the one place it stays honest: an insert answers with
+a new block, so the block a program built earlier is still there afterwards.

@@ -63,11 +63,16 @@ impl Type {
     pub fn assignable(from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Never, _) | (_, Type::Never) => true,
-            // A block whose element type is `never` is a block nothing reads an
-            // element from, so any block satisfies it. The count is the only
-            // word such a read touches, and every block carries one.
-            (Type::Array(a), Type::Array(b)) if matches!(**b, Type::Never) => {
-                let _ = a;
+            // A block whose element type is `never` is a block whose elements
+            // nothing reads, so the type converts both ways. An operation that
+            // carries a block without looking inside it -- a count, an insert,
+            // a walk -- answers with one, and a program that built a block of a
+            // known type wants it back with that type. The trust is the same in
+            // both directions: the runtime moved words, and the program says
+            // what those words hold.
+            (Type::Array(a), Type::Array(b))
+                if matches!(**a, Type::Never) || matches!(**b, Type::Never) =>
+            {
                 true
             }
             _ => from == to,

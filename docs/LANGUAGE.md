@@ -286,6 +286,46 @@ parser above found three gaps the unit tests had not: a block could not report
 its own length, the runtime table could not spell a parameterized type, and a
 record spread reordered the base's fields.
 
+## Keyed blocks
+
+A keyed block is a block whose entries are records with a string key in their
+first field. Two operations answer with one, and neither changes the block it
+was given, because a block is a value and a value does not change.
+
+```flint
+type Entry = { key: string, value: int };
+
+fn flint_rt_keyed_index(entries: [never], key: string): int {}
+fn flint_rt_keyed_put(entries: [never], entry: never): [never] {}
+
+let flags = flint_rt_keyed_put([], { key: "out", value: 1 });
+let more = flint_rt_keyed_put(flags, { key: "format", value: 4 });
+let at = flint_rt_keyed_index(more, "format");   // 1
+let missing = flint_rt_keyed_index(more, "nope"); // -1
+```
+
+`flint_rt_keyed_index` walks the block and answers with the index of the entry
+whose key matches, or minus one when no entry does. `flint_rt_keyed_put` answers
+with a new block: an entry whose key the block already holds is replaced in
+place, so the block keeps its length and its order, and an entry whose key is
+new is appended, so the block grows by one.
+
+Three consequences follow. The block an insert builds is a new block, so a
+program that wants the old one keeps holding it. The entries are records, so a
+key maps to a whole record and not to one word, and the record's first field
+must be the string key because that is where both reads look. And the walk is
+linear, because a block is a list of words, so a block of a hundred thousand
+entries costs a hundred thousand comparisons.
+
+`flint_rt_int_to_text(v)` answers with the decimal text of an integer, with a
+minus sign when it is negative, so a program can build a sentence from a number
+rather than printing one to the port.
+
+The element type `never` in the two declarations is not a value the program
+holds. It is the shape a table entry spells for a block whose elements nothing
+reads by type: the runtime moves words, and the program says what those words
+hold. It converts both ways, so a block of a known type answers from an insert
+and goes into a lookup.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

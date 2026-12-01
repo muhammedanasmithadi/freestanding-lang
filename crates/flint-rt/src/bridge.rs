@@ -887,6 +887,166 @@ pub unsafe extern "C" fn flint_rt_block_len(block: *const u8) -> i64 {
     unsafe { *(block.add(8) as *const i64) }
 }
 
+/// The index of the entry a keyed block holds for a key, or minus one.
+///
+/// A keyed block is a block whose every element is a record, and the record's
+/// first word is a string pair carrying its key. The walk is linear, because a
+/// block is a list of words and not a hash table, and a block this language
+/// builds is built in source order and is small.
+///
+/// # Safety
+///
+/// `block` names a block pair whose every element names a record whose first
+/// word names a readable string pair, and `key` names `key_len` readable bytes,
+/// each for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_keyed_index(
+    block: *const u8,
+    key: *const u8,
+    key_len: usize,
+) -> i64 {
+    // SAFETY: the block names two readable words.
+    let (base, count) = unsafe { pair_base_len(block) };
+    for index in 0..count {
+        // SAFETY: every element names a record whose first word carries a key.
+        let entry = unsafe { *(base.add(index * 8) as *const *const u8) };
+        // The record's first word names a string pair, and the pair's own two
+        // words are the bytes and the length. The pair is one level down from
+        // the record, so both reads go through it.
+        let entry_pair = unsafe { *(entry as *const *const u8) };
+        let entry_key = unsafe { *(entry_pair as *const *const u8) };
+        let entry_len = unsafe { *(entry_pair.add(8) as *const usize) };
+        // SAFETY: both keys name readable bytes for their lengths.
+        if unsafe { flint_rt_str_eq(entry_key, entry_len, key, key_len) } != 0 {
+            return index as i64;
+        }
+    }
+    -1
+}
+
+/// The block an insert builds: the same entries, with one replaced or added.
+///
+/// An entry whose key the block already holds is replaced in place, so the
+/// block keeps its length and its order. An entry whose key is new is appended,
+/// so the block grows by one. Either way the answer is a new block, because a
+/// block is a value and a value does not change. The original block is
+/// untouched, and a program that wants the old one keeps holding it.
+///
+/// # Safety
+///
+/// `block` names a block pair whose every element names a record whose first
+/// word names a readable string pair, and `entry` names a record whose first
+/// word names a readable string pair, each for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_keyed_put(block: *const u8, entry: *const u8) -> *mut u8 {
+    // SAFETY: the block names two readable words.
+    let (base, count) = unsafe { pair_base_len(block) };
+    // The entry's first word names a string pair, and the pair's own two words
+    // are the bytes and the length, so both reads go through the pair.
+    // SAFETY: the entry's first word names a readable string pair.
+    let entry_pair = unsafe { *(entry as *const *const u8) };
+    let entry_key = unsafe { *(entry_pair as *const *const u8) };
+    let entry_len = unsafe { *(entry_pair.add(8) as *const usize) };
+
+    // The key decides whether the block grows, and the walk decides where.
+    let mut replaced = false;
+    for index in 0..count {
+        // SAFETY: every element names a record whose first word carries a key.
+        let seen = unsafe { *(base.add(index * 8) as *const *const u8) };
+        let seen_pair = unsafe { *(seen as *const *const u8) };
+        let seen_key = unsafe { *(seen_pair as *const *const u8) };
+        let seen_len = unsafe { *(seen_pair.add(8) as *const usize) };
+        // SAFETY: both keys name readable bytes for their lengths.
+        if unsafe { flint_rt_str_eq(seen_key, seen_len, entry_key, entry_len) } != 0 {
+            replaced = true;
+            break;
+        }
+    }
+    let size = if replaced { count } else { count + 1 };
+
+    // SAFETY: the arena answers with one word per entry.
+    let Some(fresh) = arena().alloc(size * 8, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds one writable word per entry.
+    unsafe {
+        let mut at = 0usize;
+        while at < count {
+            let seen = *(base.add(at * 8) as *const *const u8);
+            let seen_pair = *(seen as *const *const u8);
+            let seen_key = *(seen_pair as *const *const u8);
+            let seen_len = *(seen_pair.add(8) as *const usize);
+            if !replaced {
+                *(fresh.as_ptr().add(at * 8) as *mut *mut u8) = seen as *mut u8;
+                at += 1;
+                continue;
+            }
+            // SAFETY: both keys name readable bytes for their lengths.
+            let same = flint_rt_str_eq(seen_key, seen_len, entry_key, entry_len) != 0;
+            if same {
+                *(fresh.as_ptr().add(at * 8) as *mut *mut u8) = entry as *mut u8;
+            } else {
+                *(fresh.as_ptr().add(at * 8) as *mut *mut u8) = seen as *mut u8;
+            }
+            at += 1;
+        }
+    }
+    if !replaced {
+        // SAFETY: the block holds one more writable word than it had.
+        unsafe {
+            *(fresh.as_ptr().add(count * 8) as *mut *mut u8) = entry as *mut u8;
+        }
+    }
+    // SAFETY: the fresh block is inside the arena and stays live.
+    unsafe { str_pair(fresh.as_ptr(), size) }
+}
+
+/// The decimal text of an integer, with a minus sign when it is negative.
+///
+/// The digits are built back to front, which is the one order a bump allocator
+/// can produce without a second pass.
+///
+/// # Safety
+///
+/// Always safe; the answer is a fresh pair in the arena.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_int_to_text(value: i64) -> *mut u8 {
+    // The magnitude is the two's complement word turned around, which needs no
+    // branch for the minimum and no negation that could panic.
+    let negative = value < 0;
+    let bits = value as u64;
+    let mut digits: u64 = if negative { bits.wrapping_neg() } else { bits };
+    // The digits are built back to front, which is the one order a bump
+    // allocator can produce without a second pass. Every write is through a
+    // pointer, because an index into an array emits a bounds check, and a
+    // bounds check's panic path drags the whole hosted runtime into the
+    // freestanding archive.
+    let mut bytes: [u8; 24] = [0; 24];
+    let base = bytes.as_mut_ptr();
+    let mut at = 24usize;
+    if digits == 0 {
+        at -= 1;
+        // SAFETY: the buffer holds twenty-four bytes and at is inside it.
+        unsafe { *base.add(at) = b'0' };
+    }
+    while digits > 0 {
+        at -= 1;
+        // SAFETY: the buffer holds twenty-four bytes and at is inside it.
+        unsafe { *base.add(at) = b'0'.wrapping_add((digits % 10) as u8) };
+        digits /= 10;
+    }
+    if negative {
+        at -= 1;
+        // SAFETY: the buffer holds twenty-four bytes and at is inside it.
+        unsafe { *base.add(at) = b'-' };
+    }
+    // The digits are copied into the arena, because the buffer they were built
+    // in is a stack word and dies when this call returns.
+    // SAFETY: the surviving range is inside the buffer, and the arena answers
+    // with a fresh pair.
+    unsafe { str_copy(base.add(at), 24 - at) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,5 +1189,79 @@ mod tests {
         let last = unsafe { flint_rt_str_at(text.as_ptr(), text.len(), 2) };
         assert_eq!(first, b'a' as i64);
         assert_eq!(last, b'c' as i64);
+    }
+
+    #[test]
+    fn a_keyed_block_replaces_an_entry_in_place_and_grows_for_a_new_key() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+        let out_text = b"out";
+        let fmt_text = b"format";
+        let first = entry_for(out_text, 1);
+        let second = entry_for(fmt_text, 4);
+        // SAFETY: the arena answers with a one-word block and a pair.
+        let block = unsafe {
+            let Some(base) = arena().alloc(16, 8) else {
+                panic!("memory");
+            };
+            *(base.as_ptr() as *mut *mut u8) = first;
+            *(base.as_ptr().add(8) as *mut *mut u8) = second;
+            str_pair(base.as_ptr(), 2)
+        };
+        // SAFETY: the block and the key name readable words and bytes.
+        let found = unsafe { flint_rt_keyed_index(block, fmt_text.as_ptr(), fmt_text.len()) };
+        assert_eq!(found, 1);
+        // SAFETY: the block and the key name readable words and bytes.
+        let missing = unsafe { flint_rt_keyed_index(block, b"nope".as_ptr(), 4) };
+        assert_eq!(missing, -1);
+
+        // A key the block holds is replaced, so the length stays.
+        let replaced = entry_for(fmt_text, 7);
+        // SAFETY: the block and the entry name readable words.
+        let after = unsafe { flint_rt_keyed_put(block, replaced) };
+        // SAFETY: the new block names two readable words.
+        let count = unsafe { *(after.add(8) as *const usize) };
+        assert_eq!(count, 2, "a replaced key must not grow the block");
+        // SAFETY: the block's second element names a readable record, and the
+        // record's second word is its value.
+        let base = unsafe { *(after as *const *mut u8) };
+        let second = unsafe { *(base.add(8) as *const *const u8) };
+        let held = unsafe { *(second.add(8) as *const i64) };
+        assert_eq!(held, 7, "the replaced entry carries the new value");
+
+        // A key the block lacks is appended, so the block grows.
+        let margin = entry_for(b"margin", 9);
+        // SAFETY: the block and the entry name readable words.
+        let grown = unsafe { flint_rt_keyed_put(block, margin) };
+        // SAFETY: the grown block names three readable words.
+        let count = unsafe { *(grown.add(8) as *const usize) };
+        assert_eq!(count, 3, "a new key must grow the block");
+    }
+
+    /// An entry record with a string key in its first word and a value beside it.
+    fn entry_for(key: &[u8], value: i64) -> *mut u8 {
+        // The key becomes a fresh pair in the arena, because a string is a pair
+        // and the record's first word names it.
+        // SAFETY: the arena answers with one byte per byte of the key.
+        let pair = if key.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            let Some(bytes) = arena().alloc(key.len(), 1) else {
+                panic!("memory");
+            };
+            // SAFETY: the block holds this many writable bytes.
+            unsafe { flint_rt_copy_bytes(bytes.as_ptr(), key.as_ptr(), key.len()) };
+            // SAFETY: the copied bytes are inside the arena and stay live.
+            unsafe { str_pair(bytes.as_ptr(), key.len()) }
+        };
+        // SAFETY: the arena answers with sixteen bytes for the record.
+        let Some(record) = arena().alloc(16, 8) else {
+            panic!("memory");
+        };
+        // SAFETY: the record holds two writable words.
+        unsafe {
+            *(record.as_ptr() as *mut *mut u8) = pair;
+            *(record.as_ptr().add(8) as *mut i64) = value;
+        }
+        record.as_ptr()
     }
 }

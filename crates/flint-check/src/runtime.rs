@@ -95,6 +95,26 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["block"],
         ret: "int",
     },
+    // A keyed block: a block whose every element is a record whose first field
+    // is a string key. The two words of an element are read by position, so any
+    // block of records answers.
+    Runtime {
+        symbol: "flint_rt_keyed_index",
+        params: &["block", "string"],
+        ret: "int",
+    },
+    Runtime {
+        symbol: "flint_rt_keyed_put",
+        params: &["block", "never"],
+        ret: "block",
+    },
+    // The decimal text of an integer, so a program can build a sentence from a
+    // number rather than printing one to the port.
+    Runtime {
+        symbol: "flint_rt_int_to_text",
+        params: &["int"],
+        ret: "string",
+    },
     Runtime {
         symbol: "flint_rt_str_split",
         params: &["string", "string"],
