@@ -418,6 +418,26 @@ to the nearest, and a value that rounds to zero prints as zero.
 A decimal text is read by accumulating the digits into a double, which is the
 nearest double for every text this language can be asked to read. A text with no
 number in it is refused.
+
+## Conformance
+
+`examples/stress/conformance.fl` asserts the language's boundaries in one file,
+and a failure names the invariant rather than a line of output to read. The
+boundaries it covers: the largest and smallest word and the two sums that leave
+them, division truncating toward zero from both sides, every escape a literal
+carries, the empty string and the all-space one, a slice with both ends equal and
+a range past the end, three levels of field access, an option beside a record, a
+block of blocks, a spread of a spread, a keyed block replacing rather than
+growing, integers in bases sixteen and thirty-six, and a loop at zero, one, and
+fifty passes.
+
+Writing it found two real defects, and neither a single-feature test had reached.
+A descriptor wrote the word kind for a field holding an option, so
+`{ opt: Some(1) }` compared unequal to another `{ opt: Some(1) }` because two
+blocks lived at two addresses. And `x == None` was refused, because a bare None
+had no annotation to take a type from; the side that is not a None is checked
+first, and the None takes the type beside it.
+
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

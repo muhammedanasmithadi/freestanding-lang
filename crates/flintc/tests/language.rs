@@ -991,3 +991,89 @@ fn a_float_literal_that_is_not_a_number_the_language_holds_is_refused() {
     );
     assert_ne!(status, 0, "{out}");
 }
+
+#[test]
+fn a_record_holding_an_option_compares_by_the_payload_not_the_address() {
+    // The seventh occurrence of the same class: a construct that stores a value
+    // one way and reads it another. A descriptor wrote the word kind for an
+    // option field, so two blocks holding the same value compared unequal
+    // because they lived at two addresses.
+    let src = format!(
+        "{PRELUDE}\
+type Holder = {{ name: string, opt: Option(int) }};\n\
+fn main(): unit {{\n\
+  let a: Holder = {{ name: \"x\", opt: Some(1) }};\n\
+  let b: Holder = {{ name: \"x\", opt: Some(1) }};\n\
+  let c: Holder = {{ name: \"x\", opt: Some(2) }};\n\
+  let d: Holder = {{ name: \"x\", opt: None }};\n\
+  show(\"same\", if a == b {{ 1; }} else {{ 0; }});\n\
+  show(\"differs\", if a == c {{ 1; }} else {{ 0; }});\n\
+  show(\"absent\", if a == d {{ 1; }} else {{ 0; }});\n\
+  show(\"both_absent\", if d == d {{ 1; }} else {{ 0; }});\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("recopt", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["same=1", "differs=0", "absent=0", "both_absent=1"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_record_holding_a_block_compares_value_by_value() {
+    // The descriptor wrote the word kind for a block field too, and a block is
+    // a pointer the same way an option is.
+    let src = format!(
+        "{PRELUDE}\
+type Holder = {{ name: string, items: [int] }};\n\
+fn main(): unit {{\n\
+  let a: Holder = {{ name: \"x\", items: [1, 2] }};\n\
+  let b: Holder = {{ name: \"x\", items: [1, 2] }};\n\
+  let c: Holder = {{ name: \"x\", items: [1, 3] }};\n\
+  show(\"same\", if a == b {{ 1; }} else {{ 0; }});\n\
+  show(\"differs\", if a == c {{ 1; }} else {{ 0; }});\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("recblk", &src);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("same=1"), "{out}");
+    assert!(out.contains("differs=0"), "{out}");
+}
+
+#[test]
+fn a_bare_none_takes_its_type_from_the_value_it_is_compared_with() {
+    // A None with no annotation had no type to check against, so `x == None` was
+    // refused. The left side of a comparison now names the type the right side
+    // is checked against.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\n\
+  let some: Option(int) = Some(1);\n\
+  let none: Option(int) = None;\n\
+  show(\"same\", if some == None {{ 1; }} else {{ 0; }});\n\
+  show(\"absent\", if none == None {{ 1; }} else {{ 0; }});\n\
+  show(\"other_side\", if None == none {{ 1; }} else {{ 0; }});\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("noneeq", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["same=0", "absent=1", "other_side=1"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn the_conformance_suite_holds_every_boundary_it_states() {
+    // The boundaries: the arithmetic limits, the escapes, the nesting depth, the
+    // empty cases, and the two ends of a comparison.
+    let path = workspace().join("examples/stress/conformance.fl");
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .output()
+        .expect("the driver runs");
+    let out = String::from_utf8_lossy(&output.stdout).to_string();
+    let status = output.status.code().unwrap_or(-1);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "every boundary held\n");
+}

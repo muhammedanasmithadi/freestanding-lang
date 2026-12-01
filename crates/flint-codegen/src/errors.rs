@@ -27,8 +27,6 @@ pub enum CodegenCode {
     UnknownName,
     /// An empty-bodied declaration that names no runtime bridge symbol.
     UnknownBridge,
-    /// A bridge call with the wrong number of arguments.
-    BridgeArity,
 }
 
 impl CodegenCode {
@@ -43,7 +41,6 @@ impl CodegenCode {
             CodegenCode::UnknownRecordField => "E_CODEGEN_UNKNOWN_RECORD_FIELD",
             CodegenCode::UnknownName => "E_CODEGEN_UNKNOWN_NAME",
             CodegenCode::UnknownBridge => "E_CODEGEN_UNKNOWN_BRIDGE",
-            CodegenCode::BridgeArity => "E_CODEGEN_BRIDGE_ARITY",
         }
     }
 }
@@ -90,7 +87,6 @@ mod tests {
             CodegenCode::UnknownRecordField,
             CodegenCode::UnknownName,
             CodegenCode::UnknownBridge,
-            CodegenCode::BridgeArity,
         ];
         for code in codes {
             assert!(

@@ -507,8 +507,36 @@ impl Checker {
     }
 
     fn check_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, pos: Pos, ctx: Ctx<'_>) -> Type {
-        let lhs_ty = self.check_expr(lhs, ctx.untyped());
-        let rhs_ty = self.check_expr(rhs, ctx.untyped());
+        // A comparison names the type it compares, and the two sides answer with
+        // one type between them. The left side is checked first because an
+        // annotation on the outside already reached it, and then the right side
+        // is checked against the type the left answered, which is what lets
+        // `x == None` name the type a bare None cannot.
+        let equality = matches!(op, BinOp::Eq | BinOp::NotEq);
+        // A comparison names the type it compares, and the two sides answer with
+        // one type between them. The side that is a bare None is checked second,
+        // because it has no type of its own and takes the other side's, and the
+        // side that is not is checked first so there is a type to take.
+        let lhs_none = equality && matches!(lhs, Expr::None { .. });
+        let rhs_none = equality && matches!(rhs, Expr::None { .. });
+        let (first, second) = if lhs_none && !rhs_none {
+            (rhs, lhs)
+        } else {
+            (lhs, rhs)
+        };
+        let first_ty = self.check_expr(first, ctx.untyped());
+        let second_ty = match equality {
+            true if !lhs_none || !rhs_none => match &first_ty {
+                Type::Option(_) => self.check_expr(second, ctx.expecting(&first_ty)),
+                _ => self.check_expr(second, ctx.untyped()),
+            },
+            _ => self.check_expr(second, ctx.untyped()),
+        };
+        let (lhs_ty, rhs_ty) = if lhs_none && !rhs_none {
+            (second_ty, first_ty)
+        } else {
+            (first_ty, second_ty)
+        };
         match op {
             // Adding two strings builds a third one, and the result lands in
             // the arena. Every other operator on strings is a comparison.

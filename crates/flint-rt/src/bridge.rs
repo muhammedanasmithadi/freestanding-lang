@@ -235,13 +235,37 @@ pub unsafe extern "C" fn flint_rt_record_eq(a: *const u8, b: *const u8, desc: *c
                     return 0;
                 }
             }
-            _ => {
+            3 => {
                 // SAFETY: a record field holds the pointer to its block, and
                 // the nested descriptor describes that block.
                 let left_block = unsafe { *(left as *const *const u8) };
                 let right_block = unsafe { *(right as *const *const u8) };
                 // SAFETY: the nested descriptor names a valid description.
                 if unsafe { flint_rt_record_eq(left_block, right_block, nested as *const u64) } == 0
+                {
+                    return 0;
+                }
+            }
+            4 => {
+                // A field holding an option is compared by its tag and then by
+                // its payload, which is what keeps `{ opt: Some(1) }` equal to
+                // another `{ opt: Some(1) }` rather than unequal because two
+                // blocks live at two addresses.
+                let left_option = unsafe { *(left as *const *const u8) };
+                let right_option = unsafe { *(right as *const *const u8) };
+                // SAFETY: the nested descriptor names a valid description.
+                if unsafe { flint_rt_option_eq(left_option, right_option, nested as *const u64) }
+                    == 0
+                {
+                    return 0;
+                }
+            }
+            _ => {
+                // A field holding a block is compared value by value.
+                let left_block = unsafe { *(left as *const *const u8) };
+                let right_block = unsafe { *(right as *const *const u8) };
+                // SAFETY: the nested descriptor names a valid description.
+                if unsafe { flint_rt_array_eq(left_block, right_block, nested as *const u64) } == 0
                 {
                     return 0;
                 }

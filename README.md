@@ -547,3 +547,21 @@ flint: a float product left the finite numbers
 Division by zero, a result that leaves the finite numbers, and a negative zero
 each report rather than answer. An int and a float do not mix, so a program that
 wants a price divided by a count writes `flint_rt_f_of_int(count)` down.
+
+## Conformance
+
+`examples/stress/conformance.fl` asserts the language's boundaries in one file,
+and a failure names the invariant rather than a line of output to read.
+
+```
+$ flintc examples/stress/conformance.fl --run
+every boundary held
+```
+
+The boundaries it covers: the largest and smallest word and the two sums that
+leave them, division truncating toward zero from both sides, every escape a
+literal carries, the empty string and the all-space one, a slice with both ends
+equal and a range past the end, three levels of field access, an option beside a
+record, a block of blocks, a spread of a spread, a keyed block replacing rather
+than growing, integers in bases sixteen and thirty-six, and a loop at zero, one,
+and fifty passes.

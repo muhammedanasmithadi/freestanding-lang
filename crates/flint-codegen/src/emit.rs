@@ -1895,15 +1895,24 @@ impl Emitter<'_> {
         let slots = layout.fields.clone();
         let mut body = format!("    .quad {}\n", slots.len());
         for slot in &slots {
+            // The kind says what the field holds, and the runtime reads the
+            // value by the rule that kind carries. A field holding an option or
+            // a block is not a word, and comparing its address would call two
+            // equal values unequal.
             let kind = match &slot.ty {
                 Type::Str => 2,
                 Type::Record(_) => 3,
+                Type::Option(_) => 4,
+                Type::Array(_) => 5,
                 _ => 1,
             };
-            let nested = if kind == 3 {
-                self.record_descriptor(&slot.ty, format!("{path}->{}", slot.name))
-            } else {
-                None
+            let nested = match &slot.ty {
+                Type::Record(_) => {
+                    self.record_descriptor(&slot.ty, format!("{path}->{}", slot.name))
+                }
+                Type::Option(_) => Some(self.option_descriptor(&slot.ty)),
+                Type::Array(_) => Some(self.array_descriptor(&slot.ty)),
+                _ => None,
             };
             // Every entry is three words, stride fixed, so the runtime walks
             // them without reading the kind first.
