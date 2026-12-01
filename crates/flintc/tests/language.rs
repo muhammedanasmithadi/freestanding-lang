@@ -454,3 +454,70 @@ fn main(): unit {{\n\
         assert!(out.contains(line), "{out}");
     }
 }
+
+#[test]
+fn a_record_spread_builds_a_new_value_and_leaves_the_base_alone() {
+    // A record literal names the record its unnamed fields come from. The
+    // spread is the one construct that produces a record without writing every
+    // field down, and it produces a *new* block, so the base is untouched.
+    let src = format!(
+        "{PRELUDE}\
+type Opts = {{ out: string, format: int, margin: string }};\n\
+fn main(): unit {{\n\
+  let base: Opts = {{ out: \"a.pdf\", format: 1, margin: \"10mm\" }};\n\
+  let wider: Opts = {{ ..base, out: \"b.pdf\" }};\n\
+  say(wider.out);\n\
+  show(\"format\", wider.format);\n\
+  say(wider.margin);\n\
+  let both: Opts = {{ ..base, out: \"c.pdf\", margin: \"20mm\" }};\n\
+  say(both.out);\n\
+  say(both.margin);\n\
+  say(base.out);\n\
+  say(base.margin);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("spread", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["b.pdf", "format=1", "10mm", "c.pdf", "20mm", "a.pdf"] {
+        assert!(out.contains(line), "{out}");
+    }
+    // The base is untouched, so its last two reads are its own values.
+    let tail: Vec<&str> = out.lines().rev().take(2).collect();
+    assert_eq!(tail, vec!["10mm", "a.pdf"], "{out}");
+}
+
+#[test]
+fn a_record_spread_with_no_annotation_follows_the_bases_order() {
+    // With nothing to follow, the merged layout keeps the base's field order and
+    // appends the literal's own, which is the order the checker infers and the
+    // reader then walks.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\n\
+  let base = {{ a: 1, b: \"two\", c: 3 }};\n\
+  let wider = {{ ..base, b: \"TWO\", d: 4 }};\n\
+  show(\"a\", wider.a);\n\
+  say(wider.b);\n\
+  show(\"c\", wider.c);\n\
+  show(\"d\", wider.d);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("spreadinf", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["a=1", "TWO", "c=3", "d=4"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_record_literal_spreading_something_that_is_not_a_record_is_refused() {
+    let (out, status) = check(
+        "spreadbad",
+        &format!("{PRELUDE}let xs = [1, 2];\nlet r = {{ ..xs, a: 1 }};\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("a record literal spreads a record, and [int] is not one"),
+        "{out}"
+    );
+}

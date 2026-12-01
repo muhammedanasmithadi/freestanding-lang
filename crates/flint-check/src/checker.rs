@@ -401,7 +401,11 @@ impl Checker {
             Expr::FieldAccess { object, name, pos } => {
                 self.check_field_access(object, name, *pos, ctx)
             }
-            Expr::Record { fields, pos } => self.check_record(fields, *pos, ctx),
+            Expr::Record {
+                fields,
+                spread,
+                pos,
+            } => self.check_record(fields, spread.as_deref(), *pos, ctx),
             Expr::Array { elements, pos } => self.check_array(elements, *pos, ctx),
             // An index reads one element of a block. The object must be an
             // array and the index must be an int, and the answer is the type
@@ -685,15 +689,56 @@ impl Checker {
         }
     }
 
-    fn check_record(&mut self, fields: &[Field], pos: Pos, ctx: Ctx<'_>) -> Type {
+    fn check_record(
+        &mut self,
+        fields: &[Field],
+        spread: Option<&Expr>,
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) -> Type {
         let wanted = ctx
             .expected
             .and_then(|ty| ty.fields().map(|fields| fields.to_vec()));
         let mut inferred: Vec<RecordField> = Vec::new();
         let mut names: Vec<&str> = Vec::new();
+        let mut base_names: Vec<String> = Vec::new();
         let mut failed = false;
+
+        // The fields the literal names, which win over whatever the base holds
+        // for them and so remove it from the record the spread would build.
+        let named: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        // A spread carries the fields the literal does not name. The base is
+        // checked against the same expected record the literal answers to, so
+        // every field it contributes is verified by its own value rather than
+        // assumed. A base that is not a record has no fields to contribute.
+        if let Some(base) = spread {
+            let base_ty = self.check_expr(base, ctx);
+            if base_ty.fields().is_none() {
+                self.diag(
+                    Code::FieldAccessNotRecord,
+                    format!("a record literal spreads a record, and {base_ty} is not one"),
+                    pos,
+                );
+                failed = true;
+            }
+            let base_fields: Vec<RecordField> = base_ty
+                .fields()
+                .map(|found| found.to_vec())
+                .unwrap_or_default();
+            for field in &base_fields {
+                // A field the literal names wins, so the base's copy is dropped
+                // rather than carried beside the literal's own.
+                if named.contains(&field.name.as_str()) {
+                    continue;
+                }
+                if !base_names.contains(&field.name) {
+                    inferred.push(field.clone());
+                    base_names.push(field.name.clone());
+                }
+            }
+        }
         for field in fields {
-            if names.contains(&field.name.as_str()) {
+            if names.contains(&field.name.as_str()) && !base_names.contains(&field.name) {
                 self.diag(
                     Code::DuplicateRecordField,
                     format!("field `{}` appears twice in one record literal", field.name),
@@ -748,7 +793,11 @@ impl Checker {
         }
         if let Some(wanted) = &wanted {
             for want in wanted {
-                if !names.contains(&want.name.as_str()) {
+                // A field the spread carries is present, so the walk asks the
+                // base names as well as the literal's own.
+                let present =
+                    names.contains(&want.name.as_str()) || base_names.contains(&want.name);
+                if !present {
                     self.diag(
                         Code::RecordMissingField,
                         format!("the record is missing field `{}`", want.name),

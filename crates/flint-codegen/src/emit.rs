@@ -1177,7 +1177,11 @@ impl Emitter<'_> {
             }
             Expr::Array { elements, pos } => self.array(elements, *pos, want, depth),
             Expr::Index { object, index, pos } => self.index(object, index, *pos, depth),
-            Expr::Record { fields, pos } => self.record(fields, *pos, want, depth),
+            Expr::Record {
+                fields,
+                spread,
+                pos,
+            } => self.record(fields, spread.as_deref(), *pos, want, depth),
             Expr::If {
                 cond,
                 then_branch,
@@ -1793,14 +1797,44 @@ impl Emitter<'_> {
         inner
     }
 
-    fn record(&mut self, fields: &[Field], pos: Pos, want: Option<&Type>, depth: usize) -> Type {
+    fn record(
+        &mut self,
+        fields: &[Field],
+        spread: Option<&Expr>,
+        pos: Pos,
+        want: Option<&Type>,
+        depth: usize,
+    ) -> Type {
         let _ = pos;
         let expected = want.and_then(RecordLayout::of);
         let layout = match &expected {
             Some(layout) => layout.clone(),
             None => built_layout(fields, &|field| self.infer(&field.value)),
         };
-        let size = layout.size;
+
+        // A spread widens the block the literal allocates by whatever the base
+        // holds and the literal does not name, so the offsets below are the
+        // merged layout's and not the literal's own.
+        //
+        // An annotation is the authority on the order, because every reader of
+        // the value walks the annotation's layout. Without one, the base's own
+        // order leads and the literal's new fields follow it, which is the
+        // order the checker infers and the reader then walks.
+        let base_layout = spread
+            .map(|base| self.infer(base))
+            .and_then(|ty| RecordLayout::of(&ty));
+        let merged = spread.map(|base| match &expected {
+            Some(layout) => layout.clone(),
+            None => self.merged_layout(base, fields, base_layout.as_ref()),
+        });
+        // The fields the literal names, which the base's copy of them is
+        // dropped from. This is the literal's own list and not the annotation's,
+        // because an annotation names every field the record holds.
+        let named: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
+        let size = match &merged {
+            Some(layout) => layout.size,
+            None => layout.size,
+        };
         let done = self.label("recorddone");
         let oom = self.label("recordoom");
         self.line(&format!("movl ${size}, %edi"));
@@ -1809,13 +1843,49 @@ impl Emitter<'_> {
         self.line("testq %rax, %rax");
         self.line(&format!("jz {oom}"));
         self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
+
+        // The base's fields are copied first, because a field the literal names
+        // wins over whatever the base holds. Each one is a load from the base
+        // block and a store into the new one, which is what makes the literal a
+        // new value rather than a rebinding of the old.
+        if let (Some(base), Some(merged)) = (spread, &merged) {
+            let base_slot = self.temp_slot(depth + 1);
+            let _ = self.expr(base, None, depth + 1);
+            self.line(&format!("movq %rax, {base_slot}"));
+            for slot in &merged.fields {
+                // A field the literal names is written by the literal's own
+                // loop below, so the base's copy of it is skipped.
+                if named.contains(&slot.name) {
+                    continue;
+                }
+                // The value comes from the base's own layout, because the base
+                // laid its fields out its own way, and it lands at the offset
+                // the merged layout names for the same field.
+                let from = base_layout
+                    .as_ref()
+                    .and_then(|layout| layout.offset(&slot.name))
+                    .unwrap_or(0);
+                let to = slot.offset;
+                // Load the base's value, then store it into the new block. The
+                // two blocks are different, so the value is read before the new
+                // block's pointer is reloaded.
+                self.line(&format!("movq {base_slot}, %rcx"));
+                self.line(&format!("movq {from}(%rcx), %rax"));
+                self.line(&format!("movq {}, %rcx", self.temp_slot(depth)));
+                self.line(&format!("movq %rax, {to}(%rcx)"));
+            }
+        }
+
         for field in fields {
             // The field type the layout carries is the type the annotation or
             // the literal itself resolved, so a nested record keeps the layout
             // its own type demands.
             let want = layout.field_type(&field.name);
             let _ = self.expr(&field.value, want, depth + 1);
-            let offset = layout.offset(&field.name).unwrap_or(0);
+            let offset = match &merged {
+                Some(merged) => merged.offset(&field.name).unwrap_or(0),
+                None => layout.offset(&field.name).unwrap_or(0),
+            };
             self.line(&format!("movq {}, %rcx", self.temp_slot(depth)));
             self.line(&format!("movq %rax, {offset}(%rcx)"));
         }
@@ -1826,18 +1896,76 @@ impl Emitter<'_> {
         self.line(&format!("{done}:"));
         match &expected {
             Some(_) => want.cloned().unwrap_or(Type::Never),
-            None => {
-                let inferred = built_layout(fields, &|field| self.infer(&field.value));
-                let fields: Vec<RecordField> = inferred
-                    .fields
-                    .into_iter()
-                    .map(|slot| RecordField {
-                        name: slot.name,
-                        ty: slot.ty,
-                    })
-                    .collect();
-                record_type(fields)
-            }
+            None => match &merged {
+                Some(merged) => record_type(
+                    merged
+                        .fields
+                        .iter()
+                        .map(|slot| RecordField {
+                            name: slot.name.clone(),
+                            ty: slot.ty.clone(),
+                        })
+                        .collect(),
+                ),
+                None => {
+                    let inferred = built_layout(fields, &|field| self.infer(&field.value));
+                    let fields: Vec<RecordField> = inferred
+                        .fields
+                        .into_iter()
+                        .map(|slot| RecordField {
+                            name: slot.name,
+                            ty: slot.ty,
+                        })
+                        .collect();
+                    record_type(fields)
+                }
+            },
+        }
+    }
+
+    /// The layout a spread builds with no annotation to follow: the base's
+    /// fields, minus the ones the literal names, and then the literal's own, in
+    /// the base's order.
+    fn merged_layout(
+        &self,
+        base: &Expr,
+        fields: &[Field],
+        base_layout: Option<&RecordLayout>,
+    ) -> RecordLayout {
+        let base_ty = self.infer(base);
+        let named: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
+        let mut slots: Vec<FieldSlot> = base_ty
+            .fields()
+            .map(|found| found.to_vec())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|field| !named.contains(&field.name))
+            .map(|field| FieldSlot {
+                name: field.name,
+                offset: 0,
+                ty: field.ty,
+            })
+            .collect();
+        // The second half is the literal's own named fields, with the types the
+        // literal resolved. Appending the annotation's whole layout would carry
+        // the fields the base already dropped.
+        let _ = base_layout;
+        for field in fields {
+            let ty = self.infer(&field.value);
+            slots.push(FieldSlot {
+                name: field.name.clone(),
+                offset: 0,
+                ty,
+            });
+        }
+        let mut at = 0;
+        for slot in &mut slots {
+            slot.offset = at;
+            at += WORD;
+        }
+        RecordLayout {
+            size: slots.len() * WORD,
+            fields: slots,
         }
     }
 
@@ -2023,8 +2151,44 @@ impl Emitter<'_> {
                     .and_then(|layout| layout.field_type(name).cloned())
                     .unwrap_or(Type::Never)
             }
-            Expr::Record { fields, .. } => {
-                built_layout(fields, &|field| self.infer_in(&field.value, scopes)).as_type()
+            Expr::Record { fields, spread, .. } => {
+                // A spread answers with the base's fields, minus the ones the
+                // literal names, and then the literal's own, in the base's
+                // order. That order is the layout the emitter builds.
+                match spread {
+                    Some(base) => {
+                        let base_ty = self.infer_in(base, scopes);
+                        let named: Vec<String> =
+                            fields.iter().map(|field| field.name.clone()).collect();
+                        let mut slots: Vec<FieldSlot> = base_ty
+                            .fields()
+                            .map(|found| found.to_vec())
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|field| !named.contains(&field.name))
+                            .map(|field| FieldSlot {
+                                name: field.name,
+                                offset: 0,
+                                ty: field.ty,
+                            })
+                            .collect();
+                        for field in fields {
+                            slots.push(FieldSlot {
+                                name: field.name.clone(),
+                                offset: 0,
+                                ty: self.infer_in(&field.value, scopes),
+                            });
+                        }
+                        let layout = RecordLayout {
+                            size: slots.len() * WORD,
+                            fields: slots,
+                        };
+                        layout.as_type()
+                    }
+                    None => {
+                        built_layout(fields, &|field| self.infer_in(&field.value, scopes)).as_type()
+                    }
+                }
             }
             Expr::If {
                 cond,

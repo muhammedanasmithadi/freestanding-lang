@@ -139,7 +139,7 @@ impl Printer {
                 self.out.push('.');
                 self.out.push_str(name);
             }
-            Expr::Record { fields, .. } => {
+            Expr::Record { fields, spread, .. } => {
                 self.out.push_str("{ ");
                 for (index, field) in fields.iter().enumerate() {
                     if index > 0 {
@@ -148,6 +148,16 @@ impl Printer {
                     self.out.push_str(&field.name);
                     self.out.push_str(": ");
                     self.expr(&field.value, 0);
+                }
+                // The spread prints first, because a field the literal names
+                // wins over whatever the base holds for it and the base's own
+                // fields fill the rest.
+                if let Some(base) = spread {
+                    if !fields.is_empty() {
+                        self.out.push_str(", ");
+                    }
+                    self.out.push_str("..");
+                    self.expr(base, 0);
                 }
                 self.out.push_str(" }");
             }

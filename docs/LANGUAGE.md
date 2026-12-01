@@ -204,6 +204,37 @@ frames of their own before the recursion starts.
 A trap is a message on the serial port and a status. It is never a wrapped
 value, and it is never a crash the program cannot see.
 
+## Record spread
+
+A record literal names the record its unnamed fields come from. The spread is
+the one construct that produces a record without writing every field down, and
+it produces a new block rather than rebinding the old.
+
+```flint
+type Opts = { out: string, format: int, margin: string };
+
+let base: Opts = { out: "a.pdf", format: 1, margin: "10mm" };
+let wider: Opts = { ..base, out: "b.pdf" };
+```
+
+`wider` is a new record whose `out` is `"b.pdf"` and whose `format` and `margin`
+are the base's. `base` is untouched, because the spread allocated a second
+block and copied two words into it.
+
+Three rules follow. A field the literal names wins over whatever the base holds,
+so `{ ..base, out: "b.pdf" }` carries the literal's `out` and not the base's. An
+annotation is the authority on the order, because every reader of the value
+walks the annotation's layout. And a base that is not a record is refused,
+because it has no fields to contribute.
+
+`{ ..xs, a: 1 }` where `xs` is a block reports
+`E_FIELD_ACCESS_NOT_RECORD`, naming the type the base holds. Two spreads in one
+literal are a parse error, because two bases would leave the order of the fields
+undecided.
+
+The spread is what makes a function that *returns a changed record* cheap to
+write. Without it, every handler writes out all seventeen fields of the record
+it rebuilds, and the language has no assignment to spare the typing.
 ## Blocks
 
 A block holds one value per slot, and it holds how many. Both travel together,

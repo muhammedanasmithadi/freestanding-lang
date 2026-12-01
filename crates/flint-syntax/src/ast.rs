@@ -173,6 +173,10 @@ pub enum Expr {
     },
     Record {
         fields: Vec<Field>,
+        /// The record the rest of the fields come from, written "..expr" and
+        /// allowed at most once. Every field it holds and the literal does not
+        /// name is copied, and a field the literal names wins over it.
+        spread: Option<Box<Expr>>,
         pos: Pos,
     },
     If {

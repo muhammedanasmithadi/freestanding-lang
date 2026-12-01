@@ -362,3 +362,25 @@ reports the index instead of reading whatever follows the arena.
 `scripts/stress-check.sh` runs every stress program on the host and boots it on
 the guest, and the two must agree byte for byte and status for status. A program
 that stops working is a run failure, not a test someone forgot to write.
+
+## Record spread
+
+A record literal names the record its unnamed fields come from, and the result
+is a new block. The base is untouched, because a spread allocates rather than
+rebinds.
+
+```flint
+let base: Opts = { out: "a.pdf", format: 1, margin: "10mm" };
+let wider: Opts = { ..base, out: "b.pdf" };     // a new record
+
+$ flintc examples/stress/spread.fl --run
+a.pdf          format=1
+b.pdf          format=1     landscape=0
+10mm
+c.pdf          20mm
+a.pdf          10mm         <- the base, untouched
+```
+
+This is the construct that makes a function which returns a changed record
+cheap to write. Without it every handler writes out all seventeen fields of the
+record it rebuilds, and the language has no assignment to spare the typing.

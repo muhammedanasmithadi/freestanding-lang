@@ -536,8 +536,31 @@ impl Parser {
     fn parse_record(&mut self) -> Result<Expr, ParseError> {
         let pos = self.bump().pos;
         let mut fields = Vec::new();
+        // A spread names the record the unnamed fields come from. It is allowed
+        // at most once, because two bases would leave the order of the fields
+        // undecided, and a literal that names a field wins over whatever the
+        // base holds for it.
+        let mut spread: Option<Expr> = None;
         if !self.at(Tok::RBrace) {
             loop {
+                if self.at(Tok::DotDot) {
+                    let where_ = self.bump().pos;
+                    if spread.is_some() {
+                        return self.error(
+                            "a record literal spreads one base, and this is the second".to_string(),
+                        );
+                    }
+                    spread = Some(self.parse_expr()?);
+                    let _ = where_;
+                    if self.at(Tok::Comma) {
+                        self.bump();
+                        if self.at(Tok::RBrace) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
                 let (name, field_pos) = self.expect_ident()?;
                 self.expect(Tok::Colon, "':'")?;
                 let value = self.parse_expr()?;
@@ -557,7 +580,11 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace, "'}'")?;
-        Ok(Expr::Record { fields, pos })
+        Ok(Expr::Record {
+            fields,
+            spread: spread.map(Box::new),
+            pos,
+        })
     }
 
     /// `match subject { None => body, Some(name) => body }`.
