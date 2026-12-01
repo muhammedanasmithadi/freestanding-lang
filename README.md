@@ -318,3 +318,19 @@ record_payload_eq=1
 Two options compare by their tag, then by their payload, and a record payload
 compares field by field, so nested values compare correctly rather than being
 called unequal because two copies live at two addresses.
+
+## Strings
+
+A string holds its bytes and its length. Three primitives read it and two build
+from it. Adding two strings allocates a third in the arena, and ordering compares
+byte by byte.
+
+```
+$ flintc examples/stress/strcat.fl --run
+hello world
+len_joined=11
+len_parts=10
+lt_prefix=1        gt_prefix=1
+le_equal=1         ge_equal=1
+concat_equals_itself=1
+```

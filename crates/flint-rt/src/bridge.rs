@@ -250,6 +250,109 @@ pub unsafe extern "C" fn flint_rt_record_eq(a: *const u8, b: *const u8, desc: *c
     1
 }
 
+/// Join two Flint strings into one new string.
+///
+/// The result is a fresh pair in the arena whose bytes are the left bytes
+/// followed by the right bytes. Both inputs stay readable, because nothing
+/// about an immutable string changes when another one is built from it.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each
+/// for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_concat(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> *mut u8 {
+    let total = alen + blen;
+    // SAFETY: the arena is writable for this many bytes on success.
+    let Some(bytes) = arena().alloc(total, 1) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds exactly `total` writable bytes.
+    unsafe {
+        if alen > 0 {
+            flint_rt_copy_bytes(bytes.as_ptr(), a, alen);
+        }
+        if blen > 0 {
+            flint_rt_copy_bytes(bytes.as_ptr().add(alen), b, blen);
+        }
+    }
+
+    // The pair that carries the new string, laid out like every other pair.
+    // SAFETY: the arena is writable for sixteen bytes on success.
+    let Some(pair) = arena().alloc(16, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the pair holds two writable words inside the arena.
+    unsafe {
+        core::ptr::write_bytes(pair.as_ptr() as *mut u64, 0, 2);
+        *(pair.as_ptr() as *mut *mut u8) = bytes.as_ptr();
+        *(pair.as_ptr().add(8) as *mut usize) = total;
+    }
+    pair.as_ptr()
+}
+
+/// Compare two Flint strings byte by byte, the way a dictionary orders them.
+///
+/// The answer is zero when they hold the same bytes in the same order, one when
+/// the left one sorts after the right one, and minus one when it sorts before.
+///
+/// # Safety
+///
+/// `a` names `alen` readable bytes and `b` names `blen` readable bytes, each
+/// for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_str_cmp(
+    a: *const u8,
+    alen: usize,
+    b: *const u8,
+    blen: usize,
+) -> i64 {
+    let shared = alen.min(blen);
+    for index in 0..shared {
+        // SAFETY: both indices are inside their lengths.
+        let left = unsafe { *a.add(index) };
+        let right = unsafe { *b.add(index) };
+        if left != right {
+            return if left > right { 1 } else { -1 };
+        }
+    }
+    if alen == blen {
+        return 0;
+    }
+    if alen > blen {
+        1
+    } else {
+        -1
+    }
+}
+
+/// Copy  bytes from  to , where the two ranges do not overlap.
+///
+/// The compiler lowers a slice copy to a call to , which no archive
+/// here defines, so the copy happens here in one loop.
+///
+/// # Safety
+///
+///  names  writable bytes,  names  readable bytes, and
+/// the two ranges do not overlap.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_copy_bytes(
+    dst: *mut u8,
+    src: *const u8,
+    count: usize,
+) -> *mut u8 {
+    for index in 0..count {
+        // SAFETY: both indices are inside their ranges.
+        unsafe { *dst.add(index) = *src.add(index) };
+    }
+    dst
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

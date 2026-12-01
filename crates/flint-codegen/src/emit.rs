@@ -1201,6 +1201,84 @@ impl Emitter<'_> {
         name
     }
 
+    /// Build one string from two, by the runtime.
+    ///
+    /// Both operands carry a pair of words, so four words meet the call and the
+    /// answer is a fresh pair whose bytes are the left bytes and then the right
+    /// ones.
+    fn string_concat(&mut self, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
+        let right = self.temp_slot(depth);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        self.line("movq %r13, %r11");
+        self.line("movq (%r11), %rdi");
+        self.line("movq 8(%r11), %rsi");
+        self.line(&format!("movq {right}, %r11"));
+        self.line("movq (%r11), %rdx");
+        self.line("movq 8(%r11), %rcx");
+        self.line("call flint_rt_str_concat");
+        // The result is parked in the same frame word the right side used, so
+        // an enclosing expression reads it from a stable place.
+        self.line(&format!("movq %rax, {right}"));
+        self.line(&format!("movq {right}, %rax"));
+        Type::Str
+    }
+
+    /// Order two strings by the runtime's byte comparison.
+    fn string_order(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
+        let right = self.temp_slot(depth);
+        let _ = self.expr(rhs, None, depth);
+        self.line(&format!("movq %rax, {right}"));
+        let _ = self.expr(lhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        self.line("movq %r13, %r11");
+        self.line("movq (%r11), %rdi");
+        self.line("movq 8(%r11), %rsi");
+        self.line(&format!("movq {right}, %r11"));
+        self.line("movq (%r11), %rdx");
+        self.line("movq 8(%r11), %rcx");
+        self.line("call flint_rt_str_cmp");
+
+        // The runtime answers one, zero, or minus one, so the operator is a
+        // pair of comparisons against that answer.
+        let after = self.label("strcmpdone");
+        let is_true = self.label("strcmptrue");
+        let is_false = self.label("strcmpfalse");
+        match op {
+            BinOp::Lt => {
+                self.line("cmpq $-1, %rax");
+                self.line(&format!("je {is_true}"));
+                self.line(&format!("jmp {is_false}"));
+            }
+            BinOp::Gt => {
+                self.line("cmpq $1, %rax");
+                self.line(&format!("je {is_true}"));
+                self.line(&format!("jmp {is_false}"));
+            }
+            BinOp::LtEq => {
+                self.line("cmpq $1, %rax");
+                self.line(&format!("je {is_false}"));
+                self.line(&format!("jmp {is_true}"));
+            }
+            _ => {
+                self.line("cmpq $-1, %rax");
+                self.line(&format!("je {is_false}"));
+                self.line(&format!("jmp {is_true}"));
+            }
+        }
+        self.line(&format!("{is_true}:"));
+        self.line("movq $1, %rax");
+        self.line(&format!("jmp {after}"));
+        self.line(&format!("{is_false}:"));
+        self.line("xorq %rax, %rax");
+        self.line(&format!("{after}:"));
+        Type::Bool
+    }
+
     /// Two strings, compared byte for byte through the runtime.
     ///
     /// A Flint string is a pointer to its bytes, so comparing the pointers
@@ -1334,6 +1412,23 @@ impl Emitter<'_> {
                 return Type::Never;
             }
         }
+        // Adding two strings, and ordering them, both call into the runtime,
+        // because a string is a pointer to its bytes and neither operation can
+        // be done with one instruction.
+        if matches!(
+            op,
+            BinOp::Add | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq
+        ) {
+            let left = self.infer(lhs);
+            let right = self.infer(rhs);
+            if left == Type::Str && right == Type::Str {
+                if matches!(op, BinOp::Add) {
+                    return self.string_concat(lhs, rhs, depth);
+                }
+                return self.string_order(op, lhs, rhs, depth);
+            }
+        }
+
         let _ = self.expr(rhs, None, depth);
         self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
         let _ = self.expr(lhs, None, depth + 1);
@@ -1638,7 +1733,15 @@ impl Emitter<'_> {
                 UnOp::Neg => Type::Int,
                 UnOp::Not => Type::Bool,
             },
-            Expr::Binary { op, .. } => match op {
+            // Adding two strings builds a third one, so the answer depends on
+            // the operands and not only on the operator.
+            Expr::Binary { op, lhs, rhs, .. } => match op {
+                BinOp::Add
+                    if self.infer_in(lhs, scopes) == Type::Str
+                        && self.infer_in(rhs, scopes) == Type::Str =>
+                {
+                    Type::Str
+                }
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Type::Int,
                 _ => Type::Bool,
             },

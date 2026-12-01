@@ -161,6 +161,8 @@ The whole string surface, because it is small:
 | `flint_rt_put_str(s)` | Write the bytes |
 | `flint_rt_str_len(s)` | The byte count |
 | `flint_rt_str_at(s, i)` | The byte at `i`, or a trap when `i` is out of range |
+| `a + b` | A new string with the bytes of `a` and then the bytes of `b` |
+| `a < b` and friends | Order two strings byte by byte, the way a dictionary sorts |
 
 A program declares each runtime call it uses with an empty body, and the type
 checker compares that declaration against the runtime itself. A wrong signature

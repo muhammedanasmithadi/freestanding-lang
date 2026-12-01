@@ -431,6 +431,9 @@ impl Checker {
         let lhs_ty = self.check_expr(lhs, ctx.untyped());
         let rhs_ty = self.check_expr(rhs, ctx.untyped());
         match op {
+            // Adding two strings builds a third one, and the result lands in
+            // the arena. Every other operator on strings is a comparison.
+            BinOp::Add if lhs_ty == Type::Str && rhs_ty == Type::Str => Type::Str,
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if !Type::assignable(&lhs_ty, &Type::Int) || !Type::assignable(&rhs_ty, &Type::Int)
                 {
@@ -445,6 +448,11 @@ impl Checker {
                     return Type::Never;
                 }
                 Type::Int
+            }
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq
+                if lhs_ty == Type::Str && rhs_ty == Type::Str =>
+            {
+                Type::Bool
             }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                 if !Type::assignable(&lhs_ty, &Type::Int) || !Type::assignable(&rhs_ty, &Type::Int)

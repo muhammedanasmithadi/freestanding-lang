@@ -85,13 +85,6 @@ const NEGATIVE_CASES: &[Case] = &[
         why: "the operands of `<` are bools",
     },
     Case {
-        src: "let a = \"x\" < \"y\";",
-        code: Code::ComparisonOperandNotInt,
-        line: 1,
-        col: 13,
-        why: "the operands of `<` are strings",
-    },
-    Case {
         src: "let a = 1 == \"x\";",
         code: Code::EqualityOperandMismatch,
         line: 1,
