@@ -138,6 +138,13 @@ const BRIDGE: &[(&str, Bridge)] = &[
     ),
     // The two that walk a block of strings.
     (
+        "flint_rt_block_len",
+        Bridge {
+            params: &["block"],
+            ret: "int",
+        },
+    ),
+    (
         "flint_rt_str_split",
         Bridge {
             params: &["string", "string"],
@@ -235,6 +242,9 @@ struct Emitter<'a> {
     option_descriptors: Vec<(Type, String)>,
     /// One descriptor per block type the program compares, in need order.
     array_descriptors: Vec<(Type, String)>,
+    /// The return type of the function whose body is being written, which is
+    /// what a returned value is built against.
+    writing_ret: Option<Type>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -259,6 +269,7 @@ impl<'a> Emitter<'a> {
             record_descriptors: Vec::new(),
             option_descriptors: Vec::new(),
             array_descriptors: Vec::new(),
+            writing_ret: None,
             global_count: 0,
             globals_text: String::new(),
         }
@@ -673,7 +684,11 @@ impl Emitter<'_> {
                     last = Type::Unit;
                 }
                 Stmt::Return { value, pos } => {
-                    let _ = self.expr(value, None, depth);
+                    // A returned value is built against the function's own
+                    // return type, which is what tells a record spread which
+                    // layout to lay its fields out in.
+                    let want = self.writing_ret.clone();
+                    let _ = self.expr(value, want.as_ref(), depth);
                     let _ = pos;
                     self.line("leave");
                     self.line("ret");
@@ -916,6 +931,7 @@ impl Emitter<'_> {
             Some(ret) => self.resolve(ret, false),
             None => Type::Unit,
         };
+        self.writing_ret = Some(ret_ty.clone());
         self.scopes = scopes;
         self.frames = frames;
         // The scratch words come first, because the parameters take their
@@ -1923,9 +1939,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// The layout a spread builds with no annotation to follow: the base's
-    /// fields, minus the ones the literal names, and then the literal's own, in
-    /// the base's order.
+    /// The layout a spread builds with no annotation to follow.
+    ///
+    /// The base's field order is kept, because every reader of the value walks
+    /// the base's layout. A field the literal names changes its type and not its
+    /// position, and a field the base does not hold is appended at the end.
     fn merged_layout(
         &self,
         base: &Expr,
@@ -1934,29 +1952,49 @@ impl Emitter<'_> {
     ) -> RecordLayout {
         let base_ty = self.infer(base);
         let named: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
-        let mut slots: Vec<FieldSlot> = base_ty
-            .fields()
-            .map(|found| found.to_vec())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|field| !named.contains(&field.name))
-            .map(|field| FieldSlot {
-                name: field.name,
-                offset: 0,
-                ty: field.ty,
-            })
-            .collect();
-        // The second half is the literal's own named fields, with the types the
-        // literal resolved. Appending the annotation's whole layout would carry
-        // the fields the base already dropped.
         let _ = base_layout;
-        for field in fields {
-            let ty = self.infer(&field.value);
+        let mut slots: Vec<FieldSlot> = Vec::new();
+        for found in base_ty
+            .fields()
+            .map(|list| list.to_vec())
+            .unwrap_or_default()
+        {
+            // A field the literal names keeps its position and takes the type
+            // the literal resolved, so a reader at the base's offset finds the
+            // literal's value.
+            if named.contains(&found.name) {
+                let want = fields.iter().find(|field| field.name == found.name);
+                let ty = match want {
+                    Some(field) => self.infer(&field.value),
+                    None => found.ty.clone(),
+                };
+                slots.push(FieldSlot {
+                    name: found.name,
+                    offset: 0,
+                    ty,
+                });
+                continue;
+            }
             slots.push(FieldSlot {
-                name: field.name.clone(),
+                name: found.name,
                 offset: 0,
-                ty,
+                ty: found.ty,
             });
+        }
+        // A field the base does not hold is new, so it goes after the base's
+        // own.
+        for field in fields {
+            let held = base_ty
+                .fields()
+                .map(|list| list.iter().any(|seen| seen.name == field.name))
+                .unwrap_or(false);
+            if !held {
+                slots.push(FieldSlot {
+                    name: field.name.clone(),
+                    offset: 0,
+                    ty: self.infer(&field.value),
+                });
+            }
         }
         let mut at = 0;
         for slot in &mut slots {
@@ -2321,6 +2359,10 @@ impl Emitter<'_> {
     fn bridge_type(&self, text: &str) -> Type {
         if let Some(found) = self.builtin(text) {
             return found;
+        }
+        // A block nothing reads an element from, so any block satisfies it.
+        if text == "block" {
+            return Type::Array(Box::new(Type::Never));
         }
         let Ok(program) = flint_syntax::parse_source(&format!("type __bridge = {text};")) else {
             return Type::Unit;

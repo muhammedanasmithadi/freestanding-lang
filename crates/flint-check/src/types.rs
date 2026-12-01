@@ -63,6 +63,13 @@ impl Type {
     pub fn assignable(from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Never, _) | (_, Type::Never) => true,
+            // A block whose element type is `never` is a block nothing reads an
+            // element from, so any block satisfies it. The count is the only
+            // word such a read touches, and every block carries one.
+            (Type::Array(a), Type::Array(b)) if matches!(**b, Type::Never) => {
+                let _ = a;
+                true
+            }
             _ => from == to,
         }
     }

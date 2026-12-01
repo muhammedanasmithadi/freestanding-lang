@@ -91,6 +91,11 @@ pub const RUNTIME: &[Runtime] = &[
     },
     // The two that walk a block of strings.
     Runtime {
+        symbol: "flint_rt_block_len",
+        params: &["block"],
+        ret: "int",
+    },
+    Runtime {
         symbol: "flint_rt_str_split",
         params: &["string", "string"],
         ret: "[string]",
@@ -123,6 +128,10 @@ fn type_name(name: &str) -> Option<Type> {
 fn table_type(text: &str) -> Type {
     if let Some(found) = type_name(text) {
         return found;
+    }
+    // A block nothing reads an element from, so any block satisfies the read.
+    if text == "block" {
+        return Type::Array(Box::new(Type::Never));
     }
     let Ok(program) = flint_syntax::parse_source(&format!("type __rt = {text};")) else {
         return Type::Never;

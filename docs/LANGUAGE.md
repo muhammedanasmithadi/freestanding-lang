@@ -269,6 +269,23 @@ call the two unequal.
 
 An empty block needs its type from the annotation, as in `let empty: [int] = []`,
 because an empty literal has nothing to infer from.
+
+## The port
+
+A port is a program written in another language, rewritten in Flint, gated
+against the original's own answers. Two exist:
+
+| Port | Original | Gate |
+|---|---|---|
+|  | the GSTIN validator |  |
+|  | the CLI argument parser |  |
+
+A port proves more than a unit test, because the original already says what the
+right answer is and a port exercises features in combination. The argument
+parser above found three gaps the unit tests had not: a block could not report
+its own length, the runtime table could not spell a parameterized type, and a
+record spread reordered the base's fields.
+
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

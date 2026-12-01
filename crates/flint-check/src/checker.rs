@@ -248,7 +248,15 @@ impl Checker {
             if let Some(entry) = runtime::find(name) {
                 let (wanted_params, wanted_ret) = runtime::signature(entry);
                 let (found_params, found_ret) = self.signature(params, ret, false);
-                if found_params != wanted_params || found_ret != wanted_ret {
+                // A block the runtime only counts is written any way the
+                // program likes, so the comparison asks the block rule rather
+                // than comparing two type names.
+                let params_match = found_params.len() == wanted_params.len()
+                    && found_params
+                        .iter()
+                        .zip(wanted_params.iter())
+                        .all(|(found, want)| Type::assignable(found, want));
+                if !params_match || !Type::assignable(&found_ret, &wanted_ret) {
                     self.diag(
                         Code::RuntimeSignatureMismatch,
                         format!(
@@ -266,8 +274,12 @@ impl Checker {
                     );
                     return;
                 }
+                // The table is the authority on the signature a bridge call
+                // carries, because a bridge body is emitted by the code
+                // generator and not by this program. A declaration says what it
+                // believes, and the check above is where that belief is tested.
                 self.scopes.push(HashMap::new());
-                for (param, param_ty) in params.iter().zip(found_params) {
+                for (param, param_ty) in params.iter().zip(wanted_params) {
                     if let Some(param_name) = &param.name {
                         self.declare(param_name, param_ty, param.pos, "declared");
                     }
@@ -704,9 +716,6 @@ impl Checker {
         let mut base_names: Vec<String> = Vec::new();
         let mut failed = false;
 
-        // The fields the literal names, which win over whatever the base holds
-        // for them and so remove it from the record the spread would build.
-        let named: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
         // A spread carries the fields the literal does not name. The base is
         // checked against the same expected record the literal answers to, so
         // every field it contributes is verified by its own value rather than
@@ -726,11 +735,8 @@ impl Checker {
                 .map(|found| found.to_vec())
                 .unwrap_or_default();
             for field in &base_fields {
-                // A field the literal names wins, so the base's copy is dropped
-                // rather than carried beside the literal's own.
-                if named.contains(&field.name.as_str()) {
-                    continue;
-                }
+                // The base's order is kept, so a field the literal names holds
+                // its position and its value comes from the literal below.
                 if !base_names.contains(&field.name) {
                     inferred.push(field.clone());
                     base_names.push(field.name.clone());
@@ -810,7 +816,15 @@ impl Checker {
         if failed {
             return Type::Never;
         }
-        record(inferred)
+        // A field the literal names and the base carries appears twice, once
+        // from each walk, and the literal's answer is the later one. Keeping the
+        // last entry also keeps the base's order, because the base pushed first.
+        let mut unique: Vec<RecordField> = Vec::new();
+        for field in inferred {
+            unique.retain(|seen| seen.name != field.name);
+            unique.push(field);
+        }
+        record(unique)
     }
 
     /// Report that a value does not have the type its position demands. A

@@ -384,3 +384,30 @@ a.pdf          10mm         <- the base, untouched
 This is the construct that makes a function which returns a changed record
 cheap to write. Without it every handler writes out all seventeen fields of the
 record it rebuilds, and the language has no assignment to spare the typing.
+
+## The port
+
+`examples/ported/args.fl` is a port of `letterpress/src/args.ts`, the
+command-line parser for the HTML-to-PDF renderer. It answers byte for byte on
+all sixty cases the original answers, on the host and on a guest with no
+operating system, and `scripts/port-args-check.sh` runs both and diffs them.
+
+The TypeScript original is the oracle. A harness imports `parseArgs`, runs the
+same argument arrays the port runs, and prints one line per case in the same
+shape; a case the two disagree on is a port that is wrong and not a test that
+needs updating.
+
+What the port had to work around is the report:
+
+| The original writes | The port answers with |
+|---|---|
+| `opts.out = v` in twenty handlers | a record spread, so each returns a new value |
+| `Map<string, Handler>` | a block of pairs and a linear lookup |
+| `throw new UsageError(m)` | a `thrown` mark on the options record |
+| `/^\d+$/` and the page-range rule | walks over the bytes and over the split pieces |
+| `argv` as a list it rewrites | an inline value that travels beside the flag |
+
+Three language gaps surfaced and each closed with a test: a block could not
+report its own length, the runtime table could not spell a parameterized type,
+and a spread reordered the base's fields, which is the third occurrence of a
+layout the writer builds one way and the reader walks another.

@@ -521,3 +521,57 @@ fn a_record_literal_spreading_something_that_is_not_a_record_is_refused() {
         "{out}"
     );
 }
+
+#[test]
+fn a_spread_keeps_the_bases_field_order_so_a_reader_agrees() {
+    // The third occurrence of the same class of bug, and the reason this test
+    // exists: every new construct introduces a layout, and a layout the writer
+    // builds one way and the reader walks another is a silent wrong value. A
+    // spread keeps the base's field order, so a field the literal names changes
+    // its value and not its position.
+    let src = format!(
+        "{PRELUDE}\
+type Four = {{ a: int, b: int, c: int, d: int }};\n\
+fn shift(base: Four): Four {{ return {{ ..base, c: 99 }}; }}\n\
+fn main(): unit {{\n\
+  let start: Four = {{ a: 1, b: 2, c: 3, d: 4 }};\n\
+  let moved = shift(start);\n\
+  show(\"a\", moved.a);\n\
+  show(\"b\", moved.b);\n\
+  show(\"c\", moved.c);\n\
+  show(\"d\", moved.d);\n\
+  show(\"start_c\", start.c);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("spreadorder", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["a=1", "b=2", "c=99", "d=4", "start_c=3"] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
+fn a_block_reports_its_own_length_to_a_program_that_walks_it() {
+    // A walk over a block of anything needs to know when to stop, and the
+    // count travels with the block, so the read is one load.
+    let src = format!(
+        "{PRELUDE}\
+type Row = {{ v: int }};\n\
+fn flint_rt_block_len(b: [never]): int {{}}\n\
+fn walk(rows: [Row], index: int, total: int): int {{\n\
+  if index >= total {{ return 0; }};\n\
+  return rows[index].v + walk(rows, index + 1, total);\n\
+}}\n\
+fn main(): unit {{\n\
+  let rows: [Row] = [{{ v: 10 }}, {{ v: 20 }}, {{ v: 30 }}];\n\
+  let total: int = flint_rt_block_len(rows);\n\
+  show(\"count\", total);\n\
+  show(\"sum\", walk(rows, 0, total));\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("blocklen", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in ["count=3", "sum=60"] {
+        assert!(out.contains(line), "{out}");
+    }
+}

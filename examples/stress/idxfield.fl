@@ -1,0 +1,20 @@
+// An index followed by a field access: the block is read first, then the field.
+
+type Pair = { name: string };
+fn flint_rt_put_str(s: string): unit {}
+fn flint_rt_put_byte(b: int): unit {}
+fn walk(items: [Pair], index: int): unit {
+  if index >= flint_rt_block_len(items) {
+    let done = 0;
+  } else {
+    flint_rt_put_str(items[index].name);
+    flint_rt_put_byte(10);
+    walk(items, index + 1);
+  };
+}
+fn flint_rt_block_len(b: [never]): int {}
+fn main(): unit {
+  let items: [Pair] = [{ name: "a" }, { name: "b" }];
+  walk(items, 0);
+}
+main();

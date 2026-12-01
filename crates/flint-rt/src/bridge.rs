@@ -871,12 +871,35 @@ pub unsafe extern "C" fn flint_rt_str_join(
     unsafe { str_pair(bytes.as_ptr(), total) }
 }
 
+/// How many values a block holds.
+///
+/// The count is the second word of the pair that carries a block, so the read
+/// is one load. A program that walks a block needs it, and before this existed
+/// the only way to know a length was to keep one.
+///
+/// # Safety
+///
+/// `block` names the two readable words of a block pair for the duration of the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_block_len(block: *const u8) -> i64 {
+    // SAFETY: the pair names two readable words.
+    unsafe { *(block.add(8) as *const i64) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// One guard the arena tests hold, because the arena is a single static and
+    /// the harness runs each test on its own thread. Without it two tests race
+    /// on the same bump pointer and one of them reads another's block.
+    static ARENA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn two_options_holding_equal_record_blocks_compare_equal() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
         // SAFETY: the arena is writable for sixteen bytes on success.
         let left_rec = arena().alloc(16, 8).expect("memory");
         let right_rec = arena().alloc(16, 8).expect("memory");
@@ -906,6 +929,8 @@ mod tests {
 
     #[test]
     fn two_options_holding_equal_records_compare_equal() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
         // SAFETY: the arena is writable for sixteen bytes on success.
         let left = arena().alloc(16, 8).expect("memory");
         let right = arena().alloc(16, 8).expect("memory");
@@ -925,6 +950,8 @@ mod tests {
 
     #[test]
     fn split_names_three_pieces_and_each_names_its_bytes() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
         let text = b"a,b,c";
         let comma = b",";
         // SAFETY: the slices name readable bytes.
@@ -945,6 +972,8 @@ mod tests {
 
     #[test]
     fn joining_the_pieces_of_a_split_puts_the_separator_between_them() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
         let text = b"a,b,c";
         let comma = b",";
         // SAFETY: the slices name readable bytes and the arena answers pairs.
