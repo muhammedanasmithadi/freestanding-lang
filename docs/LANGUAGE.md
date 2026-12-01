@@ -31,7 +31,7 @@ declared later, because every signature is collected before any body is checked.
 | `Point` style records | Named fields, each its own type | Exact, ordered as declared |
 | `(int) => bool` style functions | A function value | Named inside a `type` alias, or written bare as a parameter |
 
-There is no `any`. There is no `null` and no `undefined`. There is no array, no
+There is no `any`. There is no `null` and no `undefined`. There is no
 map, no set, and no tuple. There is no `float`.
 
 ### Records
@@ -180,9 +180,10 @@ E_RUNTIME_SIGNATURE_MISMATCH 1,40: `flint_rt_str_len` declares (string) => strin
 byte. Two records compare field by field, following a descriptor, so a record of
 any depth compares.
 
-The one aggregate refused is the option, because a comparison cannot read
-whether one holds a value, and no program can build one yet. The refusal is
-`E_CODEGEN_EQUALITY_ON_AGGREGATE`.
+An option compares by its tag and then its payload, and a block compares
+every value it holds, so neither is a pointer comparison. A record compared
+against a non-record is still `E_CODEGEN_EQUALITY_ON_AGGREGATE`, because one
+side has no fields to read.
 
 ## What the runtime traps instead of producing
 
@@ -280,7 +281,7 @@ ambient globals, `&&`, `||`, `switch`, `try`, `class`, and inheritance.
 
 ## Error codes
 
-The checker reports 21 codes, and the emitter nine more. Each is stable, so a
+The checker reports 24 codes, and the emitter nine more. Each is stable, so a
 test or an editor matches on the string rather than on a message. The full list:
 
 ```
@@ -294,6 +295,8 @@ E_FIELD_ACCESS_NOT_RECORD         E_UNKNOWN_FIELD
 E_CALL_NOT_FUNCTION               E_ARGUMENT_COUNT_MISMATCH
 E_ARGUMENT_TYPE_MISMATCH          E_RETURN_TYPE_MISMATCH
 E_ANNOTATION_MISMATCH             E_RUNTIME_SIGNATURE_MISMATCH
+E_INDEX_NOT_ON_ARRAY              E_INDEX_NOT_AN_INT
+E_ARRAY_ELEMENT_TYPE_MISMATCH
 E_BRANCH_TYPE_MISMATCH
 E_CODEGEN_TOO_MANY_PARAMETERS     E_CODEGEN_TOO_MANY_ARGUMENTS
 E_CODEGEN_EQUALITY_ON_AGGREGATE   E_CODEGEN_RECORD_ALIAS_UNRESOLVED
