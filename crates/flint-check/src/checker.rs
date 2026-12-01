@@ -21,6 +21,7 @@ use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp
 /// ordered by the position of the failure.
 pub fn check_program(program: &Program) -> Vec<Diagnostic> {
     let mut checker = Checker {
+        bridge: bridge_table(),
         aliases: HashMap::new(),
         scopes: vec![HashMap::new()],
         diags: Vec::new(),
@@ -35,6 +36,17 @@ pub fn check_program(program: &Program) -> Vec<Diagnostic> {
         .diags
         .sort_by_key(|diag| (diag.pos.line, diag.pos.col));
     checker.diags
+}
+
+/// The bridge a program may call without writing the declaration out.
+fn bridge_table() -> HashMap<String, Type> {
+    crate::runtime::RUNTIME
+        .iter()
+        .map(|entry| {
+            let (params, ret) = crate::runtime::signature(entry);
+            (entry.symbol.to_string(), Type::function(params, ret))
+        })
+        .collect()
 }
 
 /// What a subexpression is checked against.
@@ -85,6 +97,9 @@ impl<'a> Ctx<'a> {
 struct Checker {
     aliases: HashMap<String, Type>,
     scopes: Vec<HashMap<String, Type>>,
+    /// The bridge, bound once, so a program may call a runtime symbol without
+    /// writing the declaration out.
+    bridge: HashMap<String, Type>,
     diags: Vec<Diagnostic>,
 }
 
@@ -117,6 +132,10 @@ impl Checker {
 
     fn check_stmt(&mut self, stmt: &Stmt, ctx: Ctx<'_>) {
         match stmt {
+            // A \ is replaced before anything checks against it, so this
+            // arm holds the shape that survives a program that reaches it
+            // anyway: nothing.
+            Stmt::Use { .. } => {}
             Stmt::Let {
                 name,
                 ty,
@@ -998,7 +1017,12 @@ impl Checker {
     }
 
     fn lookup(&self, name: &str) -> Option<&Type> {
-        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+        if let Some(found) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+            return Some(found);
+        }
+        // A runtime symbol answers with the signature the table carries, so a
+        // program does not have to write the declaration out to call it.
+        self.bridge.get(name)
     }
 
     fn diag(&mut self, code: Code, msg: impl Into<String>, pos: Pos) {

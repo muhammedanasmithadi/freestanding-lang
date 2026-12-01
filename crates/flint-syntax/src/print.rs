@@ -4,6 +4,8 @@
 //! tree. That property is what lets the compiler round-trip source without
 //! changing meaning.
 
+/// The byte a newline is, written as a number so no tool mangles it.
+const NEWLINE: char = unsafe { char::from_u32_unchecked(10) };
 use std::fmt::Write;
 
 use crate::ast::*;
@@ -193,6 +195,14 @@ impl Printer {
     fn stmt(&mut self, stmt: &Stmt) {
         self.push_indent();
         match stmt {
+            Stmt::Use { path, .. } => {
+                self.out.push_str("use ");
+                self.out.push('"');
+                self.out.push_str(path);
+                self.out.push('"');
+                self.out.push(';');
+                self.out.push(NEWLINE);
+            }
             Stmt::Let { name, ty, init, .. } => {
                 self.out.push_str("let ");
                 self.out.push_str(name);

@@ -8,8 +8,9 @@ deliberate refusal, this document says so and names the error code.
 
 ## A program
 
-A file is one program. There are no imports, no modules, and no separate
-compilation units. Run one:
+A file is a module. A file that needs another file's declarations names
+it, and the named file's statements are laid out before this file's own. Run
+one:
 
 ```
 flintc examples/demo/gst.fl --run
@@ -326,6 +327,42 @@ holds. It is the shape a table entry spells for a block whose elements nothing
 reads by type: the runtime moves words, and the program says what those words
 hold. It converts both ways, so a block of a known type answers from an insert
 and goes into a lookup.
+## Modules
+
+A file is a module. A file that needs another file's declarations names it, and
+the named file's statements are laid out before this file's own.
+
+```flint
+use "prelude.fl";
+
+fn twice(v: int): int { return v * 2; }
+
+fn main(): unit {
+  show("twice", twice(21));
+}
+main();
+```
+
+The path a `use` names resolves relative to the file that writes it, so a module
+in a subdirectory names its neighbour without a prefix. The used file may use
+a file of its own, and the expansion runs all the way down.
+
+Three rules follow, and each is a refusal rather than a rule to remember. A
+chain of files that comes back to one it already visited is refused with
+`E_USE_CYCLE`, because the expansion would never end. A file that names one
+that is not there is refused with `E_USE_MISSING`, naming the path. And a name
+both files declare is refused, because two declarations of one name leave it
+undecided which one a call reaches.
+
+The runtime bridge is in scope, so a program does not write the declarations
+out to call it. `flint_rt_put_str` answers with the signature the runtime table
+carries, and a program that writes the declaration down is checked against the
+same table, so both spellings agree.
+
+The canonical print shows the file as it was written, with its uses, so a round
+trip through the printer reproduces the `use` a program started from. The
+expansion happens before anything checks or emits, so by the time a type is
+resolved a program is one flat tree.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

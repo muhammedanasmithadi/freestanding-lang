@@ -193,6 +193,13 @@ pub enum Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
+    /// A file whose declarations this file's declarations use. The path is
+    /// resolved relative to the file that writes it, and the used file's
+    /// statements are laid out before this file's own.
+    Use {
+        path: String,
+        pos: Pos,
+    },
     Let {
         name: String,
         ty: Option<TypeExpr>,

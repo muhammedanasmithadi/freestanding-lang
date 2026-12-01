@@ -266,6 +266,9 @@ struct Emitter<'a> {
     /// The return type of the function whose body is being written, which is
     /// what a returned value is built against.
     writing_ret: Option<Type>,
+    /// The bridge, bound once, so a program may call a runtime symbol without
+    /// writing the declaration out.
+    bridge: HashMap<String, Binding>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -291,6 +294,7 @@ impl<'a> Emitter<'a> {
             option_descriptors: Vec::new(),
             array_descriptors: Vec::new(),
             writing_ret: None,
+            bridge: bridge_bindings(&HashMap::new()),
             global_count: 0,
             globals_text: String::new(),
         }
@@ -585,6 +589,7 @@ fn need_block(stmts: &[Stmt]) -> usize {
             Stmt::Let { init, .. } => need_expr(init),
             Stmt::Return { value, .. } => need_expr(value),
             Stmt::Expr(expr) => need_expr(expr),
+            Stmt::Use { .. } => 0,
             Stmt::TypeAlias { .. } => 0,
             // A nested function is emitted with a frame of its own.
             Stmt::FnDecl { .. } => 0,
@@ -602,6 +607,97 @@ fn lookup_in(scopes: &[HashMap<String, Binding>], name: &str) -> Option<Binding>
         .iter()
         .rev()
         .find_map(|scope| scope.get(name).cloned())
+}
+
+/// The type a bridge entry spells, read as a type expression.
+///
+/// Most entries name a builtin shape, and two name one the plain name grammar
+/// cannot spell. Reading them as source keeps one spelling for one type, so a
+/// block of strings spells the same in a table entry as it spells in a program.
+/// Resolve a type expression without recording anything.
+fn resolve_pure_free(ty: &TypeExpr, aliases: &HashMap<String, Type>) -> Type {
+    match ty {
+        TypeExpr::Array { inner, .. } => Type::Array(Box::new(resolve_pure_free(inner, aliases))),
+        TypeExpr::Option { inner, .. } => Type::Option(Box::new(resolve_pure_free(inner, aliases))),
+        TypeExpr::Name { name, .. } => match builtin_type(name) {
+            Some(builtin) => builtin,
+            None => aliases.get(name).cloned().unwrap_or(Type::Never),
+        },
+        TypeExpr::Record { fields, .. } => {
+            let resolved: Vec<RecordField> = fields
+                .iter()
+                .map(|field| RecordField {
+                    name: field.name.clone(),
+                    ty: resolve_pure_free(&field.ty, aliases),
+                })
+                .collect();
+            record_type(resolved)
+        }
+        TypeExpr::Fn { params, ret, .. } => {
+            let params_ty: Vec<Type> = params
+                .iter()
+                .map(|param| resolve_pure_free(&param.ty, aliases))
+                .collect();
+            let ret_ty = match ret {
+                Some(ret) => resolve_pure_free(ret, aliases),
+                None => Type::Unit,
+            };
+            Type::function(params_ty, ret_ty)
+        }
+    }
+}
+
+fn bridge_type_free(text: &str, aliases: &HashMap<String, Type>) -> Type {
+    if let Some(found) = builtin_type(text) {
+        return found;
+    }
+    // A block nothing reads an element from, so any block satisfies it.
+    if text == "block" {
+        return Type::Array(Box::new(Type::Never));
+    }
+    let Ok(program) = flint_syntax::parse_source(&format!("type __bridge = {text};")) else {
+        return Type::Unit;
+    };
+    let Some(Stmt::TypeAlias { ty, .. }) = program.stmts.first() else {
+        return Type::Unit;
+    };
+    resolve_pure_free(ty, aliases)
+}
+
+/// The type a builtin type name spells, or nothing when the name is not one.
+fn builtin_type(name: &str) -> Option<Type> {
+    Some(match name {
+        "int" => Type::Int,
+        "bool" => Type::Bool,
+        "string" => Type::Str,
+        "unit" => Type::Unit,
+        "never" => Type::Never,
+        _ => return None,
+    })
+}
+
+/// The bridge, bound once, so a program may call a runtime symbol without
+/// writing the declaration out.
+fn bridge_bindings(aliases: &HashMap<String, Type>) -> HashMap<String, Binding> {
+    BRIDGE
+        .iter()
+        .map(|(symbol, bridge)| {
+            let params_ty: Vec<Type> = bridge
+                .params
+                .iter()
+                .map(|name| bridge_type_free(name, aliases))
+                .collect();
+            let ret_ty = bridge_type_free(bridge.ret, aliases);
+            (
+                symbol.to_string(),
+                Binding::Extern {
+                    name: symbol.to_string(),
+                    ty: Type::function(params_ty, ret_ty),
+                    string_params: string_params(bridge.params),
+                },
+            )
+        })
+        .collect()
 }
 
 /// The parameter types and the return type a callee names, in a scope stack.
@@ -693,6 +789,7 @@ impl Emitter<'_> {
                     );
                     last = Type::Unit;
                 }
+                Stmt::Use { .. } => {}
                 Stmt::TypeAlias { name, ty, .. } => {
                     // Pass one recorded this alias quietly, and the statement
                     // reports what its type expression gets wrong.
@@ -810,9 +907,9 @@ impl Emitter<'_> {
                 let params_ty: Vec<Type> = bridge
                     .params
                     .iter()
-                    .map(|name| self.bridge_type(name))
+                    .map(|name| bridge_type_free(name, &self.aliases))
                     .collect();
-                let ret_ty = self.bridge_type(bridge.ret);
+                let ret_ty = bridge_type_free(bridge.ret, &self.aliases);
                 let string_positions = string_params(bridge.params);
                 self.declare(
                     name,
@@ -2114,6 +2211,12 @@ impl Emitter<'_> {
         signature_in(&self.scopes, callee)
     }
 
+    /// A name the scopes do not hold, which a runtime symbol answers with the
+    /// signature the bridge table carries.
+    fn bridge_of(&self, name: &str) -> Option<Binding> {
+        self.bridge.get(name).cloned()
+    }
+
     /// The positions of the arguments a named bridge expands, where a Flint
     /// string becomes the two words that carry it.
     fn string_params(&self, callee: &Expr) -> Vec<usize> {
@@ -2143,10 +2246,9 @@ impl Emitter<'_> {
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).cloned())
+            .or_else(|| self.bridge_of(name))
     }
 
-    /// The type an expression produces, for the decisions that need a type
-    /// before a value exists.
     /// The type an expression produces, for the decisions that need a type
     /// before a value exists.
     fn infer(&self, expr: &Expr) -> Type {
@@ -2333,6 +2435,8 @@ impl Emitter<'_> {
                     last = Type::Unit;
                     let _ = body;
                 }
+                // A \ is replaced before anything emits against it.
+                Stmt::Use { .. } => {}
                 Stmt::TypeAlias { .. } => {}
             }
         }
@@ -2341,35 +2445,7 @@ impl Emitter<'_> {
 
     /// Resolve a type expression without recording anything.
     fn resolve_pure(&self, ty: &TypeExpr) -> Type {
-        match ty {
-            TypeExpr::Array { inner, .. } => Type::Array(Box::new(self.resolve_pure(inner))),
-            TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve_pure(inner))),
-            TypeExpr::Name { name, .. } => match self.builtin(name) {
-                Some(builtin) => builtin,
-                None => self.aliases.get(name).cloned().unwrap_or(Type::Never),
-            },
-            TypeExpr::Record { fields, .. } => {
-                let resolved: Vec<RecordField> = fields
-                    .iter()
-                    .map(|field| RecordField {
-                        name: field.name.clone(),
-                        ty: self.resolve_pure(&field.ty),
-                    })
-                    .collect();
-                record_type(resolved)
-            }
-            TypeExpr::Fn { params, ret, .. } => {
-                let params_ty: Vec<Type> = params
-                    .iter()
-                    .map(|param| self.resolve_pure(&param.ty))
-                    .collect();
-                let ret_ty = match ret {
-                    Some(ret) => self.resolve_pure(ret),
-                    None => Type::Unit,
-                };
-                Type::function(params_ty, ret_ty)
-            }
-        }
+        resolve_pure_free(ty, &self.aliases)
     }
 
     /// The type a bridge entry spells, read as a type expression.
@@ -2377,23 +2453,6 @@ impl Emitter<'_> {
     /// Most entries name a builtin shape, and two name one the plain name
     /// grammar cannot spell. Reading them as source keeps one spelling for one
     /// type, so `[string]` in a table entry means what it means in a program.
-    fn bridge_type(&self, text: &str) -> Type {
-        if let Some(found) = self.builtin(text) {
-            return found;
-        }
-        // A block nothing reads an element from, so any block satisfies it.
-        if text == "block" {
-            return Type::Array(Box::new(Type::Never));
-        }
-        let Ok(program) = flint_syntax::parse_source(&format!("type __bridge = {text};")) else {
-            return Type::Unit;
-        };
-        let Some(Stmt::TypeAlias { ty, .. }) = program.stmts.first() else {
-            return Type::Unit;
-        };
-        self.resolve_pure(ty)
-    }
-
     fn builtin(&self, name: &str) -> Option<Type> {
         Some(match name {
             "int" => Type::Int,

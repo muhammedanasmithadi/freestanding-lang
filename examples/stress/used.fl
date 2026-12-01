@@ -1,0 +1,14 @@
+// A program that uses a library file beside it.
+
+use "../design/prelude.fl";
+
+fn twice(v: int): int { return v * 2; }
+
+fn main(): unit {
+  let xs: [int] = [3, 7, 11];
+  show("sum", xs[0] + xs[1] + xs[2]);
+  show("twice", twice(xs[1]));
+  say("built from a library file");
+  show_b("agrees", 1 + 1 == 2);
+}
+main();

@@ -112,6 +112,7 @@ impl Parser {
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         match self.peek() {
             Tok::Let => self.parse_let(),
+            Tok::Use => self.parse_use(),
             Tok::Type => self.parse_type_alias(),
             Tok::Fn => self.parse_fn_decl(),
             Tok::Return => self.parse_return(),
@@ -127,6 +128,23 @@ impl Parser {
                 Ok(Stmt::Expr(expr))
             }
         }
+    }
+
+    /// "use "path";" declares that this file's declarations use another
+    /// file's. The path is a string literal, and the used file's statements are
+    /// laid out before this file's own.
+    fn parse_use(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let token = self.peek_token().clone();
+        if !matches!(token.kind, Tok::Str) {
+            return self.error(format!("expected a file path, found '{}'", token.text));
+        }
+        self.bump();
+        self.expect(Tok::Semi, "';'")?;
+        Ok(Stmt::Use {
+            path: token.text,
+            pos,
+        })
     }
 
     fn parse_let(&mut self) -> Result<Stmt, ParseError> {

@@ -438,3 +438,37 @@ original=4   count=3     -4200
 The argument parser port wrote its own lookup over twenty-four pairs. A keyed
 block is that lookup, and the one place it stays honest: an insert answers with
 a new block, so the block a program built earlier is still there afterwards.
+
+## Modules
+
+A file is a module. A file that needs another file's declarations names it, and
+the named file's statements are laid out before this file's own.
+
+```flint
+use "prelude.fl";
+
+fn twice(v: int): int { return v * 2; }
+
+fn main(): unit {
+  show("twice", twice(21));
+}
+main();
+```
+
+```
+$ flintc examples/stress/used.fl --run
+sum=21        twice=14
+built from a library file
+agrees=1
+```
+
+A chain of files that comes back to one it already visited is refused, because
+the expansion would never end, and a file that names one that is not there is
+refused with the path it could not read. A name both files declare is refused,
+because two declarations of one name leave it undecided which one a call
+reaches.
+
+The runtime bridge is in scope as well, so a program does not write
+`fn flint_rt_put_str(s: string): unit {}` out to call it. The signature it
+answers with is the one the runtime table carries, and a program that writes
+the declaration down is checked against the same table.

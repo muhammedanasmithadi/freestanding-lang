@@ -22,9 +22,6 @@ dependencies = [
 [[package]]
 name = "flint-kvm"
 version = "0.1.0"
-dependencies = [
- "flintc",
-]
 
 [[package]]
 name = "flint-lexer"

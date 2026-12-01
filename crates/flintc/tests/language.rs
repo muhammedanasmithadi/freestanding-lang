@@ -48,10 +48,14 @@ fn run(name: &str, body: &str) -> (String, i32) {
         .arg("--run")
         .output()
         .expect("the driver runs");
-    (
-        String::from_utf8_lossy(&output.stdout).to_string(),
-        output.status.code().unwrap_or(-1),
-    )
+    // A failure the driver reports about the file rather than about the run
+    // lands on stderr, so both streams carry what a test asserts on.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (text, output.status.code().unwrap_or(-1))
 }
 
 /// Check a file and return the diagnostics.
@@ -626,4 +630,110 @@ fn main(): unit {{\n\
     }
     assert!(out.contains("count=3"), "{out}");
     assert!(out.contains("-4200"), "{out}");
+}
+
+#[test]
+fn a_file_uses_a_library_file_beside_it_and_calls_its_declarations() {
+    // A file names another file, and the used file's statements are laid out
+    // before this file's own, so its declarations are in scope.
+    let dir = tempdir("used");
+    std::fs::write(
+        dir.join("prelude.fl"),
+        "fn nl(): unit { flint_rt_put_byte(10); }\nfn say(s: string): unit { flint_rt_put_str(s); nl(); }\n",
+    )
+    .expect("the library writes");
+    let src = "use \"prelude.fl\";\nfn main(): unit { say(\"from a library\"); }\nmain();\n";
+    let (out, status) = run_in(&dir, "used", src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "from a library\n");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_use_of_a_file_that_is_not_there_reports_the_file_it_could_not_read() {
+    let dir = tempdir("missing");
+    let src = "use \"nope.fl\";\nfn main(): unit {}\nmain();\n";
+    let (out, status) = run_in(&dir, "missing", src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("cannot read nope.fl"), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_cycle_of_files_reports_the_chain_rather_than_never_ending() {
+    let dir = tempdir("cycle");
+    std::fs::write(
+        dir.join("a.fl"),
+        "use \"b.fl\";\nfn main(): unit {}\nmain();\n",
+    )
+    .expect("a writes");
+    std::fs::write(dir.join("b.fl"), "use \"a.fl\";\nfn main(): unit {}\n").expect("b writes");
+    let src = "use \"a.fl\";\nfn main(): unit {}\nmain();\n";
+    let (out, status) = run_in(&dir, "cycle", src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("is a cycle"), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_canonical_print_keeps_the_use_it_started_from() {
+    // The printer shows the file as written, so a round trip through it
+    // reproduces the use rather than the statements it expanded into.
+    let dir = tempdir("printuse");
+    std::fs::write(
+        dir.join("prelude.fl"),
+        "fn nl(): unit { flint_rt_put_byte(10); }\n",
+    )
+    .expect("the library writes");
+    let src = "use \"prelude.fl\";\nfn main(): unit {}\nmain();\n";
+    let path = dir.join("printuse.fl");
+    std::fs::write(&path, src).expect("the program writes");
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(printed.contains("use \"prelude.fl\";"), "{printed}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A directory inside the workspace, since the driver finds the runtime
+/// archive beside the source and not beside the test.
+fn tempdir(name: &str) -> PathBuf {
+    let mut at = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+    loop {
+        let manifest = at.join("Cargo.toml");
+        if let Ok(text) = std::fs::read_to_string(&manifest) {
+            if text.contains("[workspace]") {
+                break;
+            }
+        }
+        let Some(parent) = at.parent() else {
+            panic!("no workspace root above the test");
+        };
+        at = parent.to_path_buf();
+    }
+    let dir = at.join("target").join("flint-tests").join(name);
+    std::fs::create_dir_all(&dir).expect("create the test dir");
+    dir
+}
+
+/// Write a file and run it from its own directory, the shape a `use` needs.
+fn run_in(dir: &Path, name: &str, body: &str) -> (String, i32) {
+    let path = dir.join(format!("{name}.fl"));
+    std::fs::write(&path, body).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .output()
+        .expect("the driver runs");
+    // A failure the driver reports about the file rather than about the run
+    // lands on stderr, so both streams carry what a test asserts on.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (text, output.status.code().unwrap_or(-1))
 }

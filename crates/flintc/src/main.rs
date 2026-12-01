@@ -49,14 +49,25 @@ struct Options {
     run: bool,
 }
 
+/// The program a file names, with every \ replaced by the file it names.
+///
+/// The expansion happens here, before anything checks or emits, so a program
+/// that uses a library is one flat tree by the time a type is resolved. The
+/// canonical printer prints the file as it was written, with its uses, so the
+/// two see different shapes on purpose.
 fn read_program(path: &Path) -> Result<flint_syntax::Program, String> {
     let source =
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    parse_source(&source).map_err(|err| err.to_string())
+    let program = parse_source(&source).map_err(|err| err.to_string())?;
+    flint_syntax::resolve_uses(&program, path).map_err(|err| err.to_string())
 }
 
 fn print_source(path: &Path) -> Result<(), String> {
-    let program = read_program(path)?;
+    // The canonical print shows the file as it was written, with its uses, so
+    // a round trip through the printer reproduces the "use" it started from.
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let program = parse_source(&source).map_err(|err| err.to_string())?;
     print!("{}", print_program(&program));
     Ok(())
 }

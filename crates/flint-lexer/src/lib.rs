@@ -35,6 +35,7 @@ pub enum Tok {
 
     // Keywords
     Let,
+    Use,
     Type,
     Fn,
     If,
@@ -85,7 +86,7 @@ pub struct Token {
     pub pos: Pos,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LexError {
     pub pos: Pos,
     pub message: String,
@@ -102,6 +103,7 @@ impl std::error::Error for LexError {}
 fn keyword(word: &str) -> Option<Tok> {
     Some(match word {
         "let" => Tok::Let,
+        "use" => Tok::Use,
         "type" => Tok::Type,
         "fn" => Tok::Fn,
         "if" => Tok::If,
