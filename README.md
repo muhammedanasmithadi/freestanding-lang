@@ -776,3 +776,20 @@ in the body's scope, so `for i in 0..3 { show(i) }` works and `i = 9` is refused
 Shadowing does not leak. A name bound inside an if arm or a match arm is gone
 when the arm ends, which is the aliasing question, and it is answered by the
 compiler rather than by a runtime check.
+
+## The printer's own bar
+
+`scripts/roundtrip-check.sh` prints every Flint program in the corpus, prints the
+result again, and requires the two to be identical. It then runs both and requires
+them to answer the same bytes. 79 programs, and a printed copy lives beside its
+original so a relative `use` path still resolves.
+
+`scripts/adversarial-check.py` writes the text no program should write —
+unterminated strings, unclosed braces, 400 nested parens, a thousand additions, a
+hundred-thousand-byte string, an emoji identifier — and requires each to be
+answered: refused, accepted, or trapped. A crash and a hang are the only failures.
+
+The adversarial suite found that a thousand additions overflowed the compiler's
+own stack and aborted the process with no diagnostic, which is the one outcome the
+language promises never to produce. The compiler now walks on a thread with 512
+MiB of its own, and two thousand additions print canonically.

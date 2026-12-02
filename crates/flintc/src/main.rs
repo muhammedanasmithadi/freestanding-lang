@@ -588,7 +588,34 @@ fn report_inline(diags: &[Diagnostic], declared_lines: usize) -> String {
         .join("\n")
 }
 
+/// The bytes of stack the compiler's walks get.
+///
+/// The parser, the checker, and the printer all recurse over the tree they are
+/// handed, and a left-deep expression like a thousand additions is one tree.
+/// The default stack carries about six hundred of those frames before the
+/// runtime aborts the process with no diagnostic, which is the one outcome the
+/// language promises never to produce. A thread of its own carries the walk
+/// instead.
+const COMPILER_STACK_BYTES: usize = 512 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    // A thread with room to recurse, so a deep program is answered rather than
+    // crashing the compiler. The exit code travels back through the join.
+    let worker = std::thread::Builder::new()
+        .stack_size(COMPILER_STACK_BYTES)
+        .spawn(run)
+        .expect("a thread of this size starts");
+    match worker.join() {
+        Ok(code) => code,
+        Err(_) => {
+            // A panic in the walk is still a failure the caller can see.
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The whole command, from the arguments it was given to the status it answers.
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         println!("{USAGE}");

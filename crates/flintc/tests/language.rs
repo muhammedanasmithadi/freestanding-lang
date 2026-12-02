@@ -1438,3 +1438,45 @@ fn a_runtime_declaration_still_spells_a_wildcard_param() {
     let (out, status) = run("wildcard", &src);
     assert_eq!(status, 0, "{out}");
 }
+
+#[test]
+fn a_left_deep_expression_does_not_exhaust_the_compilers_stack() {
+    // The parser, the checker, and the printer all recurse over the tree they
+    // are handed, and a thousand additions is one tree. The default stack
+    // carried about six hundred frames before the runtime aborted the process
+    // with no diagnostic, which is the one outcome the language promises never
+    // to produce.
+    let body = format!(
+        "{PRELUDE}fn main(): unit {{ let x = {}1; }}\nmain();\n",
+        "1 + ".repeat(1500)
+    );
+    let (out, status) = run("deepadd", &body);
+    assert_eq!(status, 0, "{out}");
+}
+
+#[test]
+fn a_left_deep_expression_prints_canonically() {
+    // The printer walks the same tree, so the canonical form is where the crash
+    // showed first for a program that ran.
+    let body = format!(
+        "{PRELUDE}fn main(): unit {{ let x = {}1; }}\nmain();\n",
+        "1 + ".repeat(1500)
+    );
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("deepprint");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("deepprint.fl");
+    std::fs::write(&file, &body).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&file)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    assert!(output.status.success());
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(printed.contains("let x ="), "{printed}");
+    assert!(printed.contains("+ 1;"), "{printed}");
+    std::fs::remove_dir_all(&path).ok();
+}
