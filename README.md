@@ -668,3 +668,22 @@ if (n < 0) { return -1; };                                        // six lines
 
 A negative literal is `-1`, not a subtraction. The grammar accepts a condition
 without parens, and the canonical form is the one with them.
+
+## Strictness
+
+`scripts/leak-check.sh` writes one probe per escape the language claims to close
+and demands that the compiler refuse it or the runtime trap on it. A probe that
+*runs* is a leak, and it fails the gate.
+
+| Escape | What closes it |
+|---|---|
+| A `unit`, `bool`, `string`, `Option`, record, or float as an int | `E_ANNOTATION_MISMATCH` |
+| Two branches of an `if` with different types | `E_BRANCH_TYPE_MISMATCH` |
+| A `let` with no value | The grammar has no place for one |
+| Division by zero, the minimum divided by minus one | `flint: division by zero`, `flint: integer overflow` |
+| The negation of the minimum quiet integer | `flint: integer overflow` |
+| A float that leaves the finite numbers, or a negative zero | `flint: a float <op> left the finite numbers` |
+| An index past the end of a string or a block | `flint: index out of range` |
+| A recursion that never bottoms out | `flint: the stack is exhausted` |
+
+Twenty-two probes, none of which may run.
