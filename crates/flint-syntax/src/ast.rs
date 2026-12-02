@@ -250,6 +250,11 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub stmts: Vec<Stmt>,
+    /// The comments the source carries, in the order they were written.
+    ///
+    /// A comment is prose a program keeps, so the tree holds it and the printer
+    /// puts it back where it was written rather than dropping it.
+    pub comments: Vec<crate::Comment>,
 }
 
 /// One arm of a match: the pattern it answers, and the body it runs.

@@ -10,7 +10,7 @@ pub use ast::*;
 pub use parser::{parse, ParseError, Parser};
 pub use print::print_program;
 
-pub use flint_lexer::{LexError, Pos, Tok, Token};
+pub use flint_lexer::{Comment, LexError, Pos, Tok, Token};
 
 /// Any failure while turning source text into a tree.
 
@@ -86,7 +86,10 @@ pub fn resolve_uses(program: &Program, from: &std::path::Path) -> Result<Program
     let mut open: Vec<std::path::PathBuf> =
         vec![std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf())];
     expand(program, from, &mut merged, &mut open)?;
-    Ok(Program { stmts: merged })
+    Ok(Program {
+        stmts: merged,
+        comments: program.comments.clone(),
+    })
 }
 
 /// Lay a program's statements into `merged`, replacing each `use` with the
@@ -130,6 +133,20 @@ fn expand(
 }
 
 pub fn parse_source(src: &str) -> Result<Program, FlintError> {
-    let tokens = flint_lexer::tokenize(src)?;
-    Ok(parse(tokens)?)
+    let stream = flint_lexer::tokenize_stream(src)?;
+    parse_with_comments(stream)
+}
+
+/// The tree a token stream spells, with the comments it carries.
+pub fn parse_with_comments(stream: flint_lexer::TokenStream) -> Result<Program, FlintError> {
+    let flint_lexer::TokenStream { tokens, comments } = stream;
+    let mut program = parse(tokens)?;
+    program.comments = comments
+        .into_iter()
+        .map(|comment| Comment {
+            pos: comment.pos,
+            text: comment.text,
+        })
+        .collect();
+    Ok(program)
 }

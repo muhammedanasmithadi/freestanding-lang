@@ -3,26 +3,34 @@
 // pointer bump and freeing is dropping the arena.
 
 type Point = { x: int, y: int };
-
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-
-fn main(): unit {
-  let a: Point = { x: 1, y: 2 };
-  let b: Point = { x: 3, y: 4 };
-  let c: Point = { x: 5, y: 6 };
-  let d: Point = { x: 7, y: 8 };
-
-  say("four records, each two words");
-  flint_rt_put_i64(a.x + a.y + b.x + b.y + c.x + c.y + d.x + d.y); nl();
-
-  // Nothing is freed, and nothing needs to be: the arena holds every value
-  // until the program ends, and no count is reported when it ends.
-  say("shared, never copied, never freed");
-  flint_rt_put_i64(a.x); nl();
-  flint_rt_put_i64(d.y); nl();
+fn flint_rt_put_byte(b: int): unit {
 }
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn main(): unit {
+    let a: Point = { x: 1, y: 2 };
+    let b: Point = { x: 3, y: 4 };
+    let c: Point = { x: 5, y: 6 };
+    let d: Point = { x: 7, y: 8 };
+    say("four records, each two words");
+    flint_rt_put_i64(a.x + a.y + b.x + b.y + c.x + c.y + d.x + d.y);
+    nl();
+    say("shared, never copied, never freed");
+    flint_rt_put_i64(a.x);
+    nl();
+    flint_rt_put_i64(d.y);
+    nl();
+}
+// Nothing is freed, and nothing needs to be: the arena holds every value
+// until the program ends, and no count is reported when it ends.
+
 main();

@@ -1,27 +1,39 @@
 type Rec = { a: int };
-fn id(x: int): int { return x; }
-fn idb(x: bool): bool { return x; }
-fn idr(x: Rec): Rec { return x; }
-fn ids(x: string): string { return x; }
+fn id(x: int): int {
+    return x;
+}
+fn idb(x: bool): bool {
+    return x;
+}
+fn idr(x: Rec): Rec {
+    return x;
+}
+fn ids(x: string): string {
+    return x;
+}
 let r: Rec = { a: 1 };
 let s = "s";
 let n = 1;
 let t = true;
 fn main(): unit {
-  let e1 = id(t);
-  let e2 = idb(n);
-  let e3 = idr(n);
-  let e4 = ids(n);
-  let e5 = n + t;
-  let e6 = n < t;
-  let e7 = n == t;
-  let e8 = r.a + s;
-  let e9 = id(1, 2);
-  let e10 = if n { 1; } else { 2; };
-  let e11 = -t;
-  let e12 = !n;
-  let e13 = r.b;
-  let e14 = n();
-  let e15 = n.a;
+    let e1 = id(t);
+    let e2 = idb(n);
+    let e3 = idr(n);
+    let e4 = ids(n);
+    let e5 = n + t;
+    let e6 = n < t;
+    let e7 = n == t;
+    let e8 = r.a + s;
+    let e9 = id(1, 2);
+    let e10 = if n {
+        1;
+    } else {
+        2;
+    };
+    let e11 = -t;
+    let e12 = !n;
+    let e13 = r.b;
+    let e14 = n();
+    let e15 = n.a;
 }
 main();

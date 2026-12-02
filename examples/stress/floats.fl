@@ -1,34 +1,50 @@
 // Finite numbers, with every value that does not exist reported.
 
 use "../design/prelude.fl";
-
 fn main(): unit {
-  let price = 1299.50;
-  let mrp = 1499.00;
-  show_f("price", price);
-  show_f("mrp", mrp);
-  show_f("gap", mrp - price);
-  show_f("double", price + price);
-  show_f("half", price / 2.0);
-  show_i("int_of", flint_rt_int_of_f(price));
-  show_f("of_int", flint_rt_f_of_int(42));
-  show_flag("cheaper", price < mrp);
-  show_flag("same", price == 1299.50);
-  show_f("from_text", flint_rt_f_of_text("19.99"));
-  show_f("tiny", flint_rt_f_of_text("0.001"));
-  say(flint_rt_text_of_f(0.1));
+    let price = 1299.50;
+    let mrp = 1499.00;
+    show_f("price", price);
+    show_f("mrp", mrp);
+    show_f("gap", mrp - price);
+    show_f("double", price + price);
+    show_f("half", price / 2.0);
+    show_i("int_of", flint_rt_int_of_f(price));
+    show_f("of_int", flint_rt_f_of_int(42));
+    show_flag("cheaper", price < mrp);
+    show_flag("same", price == 1299.50);
+    show_f("from_text", flint_rt_f_of_text("19.99"));
+    show_f("tiny", flint_rt_f_of_text("0.001"));
+    say(flint_rt_text_of_f(0.1));
 }
 fn show_f(label: string, v: float): unit {
-  flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_str(flint_rt_text_of_f(v)); nl();
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_str(flint_rt_text_of_f(v));
+    nl();
 }
 fn show_i(label: string, v: int): unit {
-  flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl();
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
 }
 fn show_flag(label: string, v: bool): unit {
-  flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl();
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(if v {
+        1;
+    } else {
+        0;
+    });
+    nl();
 }
-fn flint_rt_int_of_f(v: float): int {}
-fn flint_rt_f_of_int(v: int): float {}
-fn flint_rt_text_of_f(v: float): string {}
-fn flint_rt_f_of_text(s: string): float {}
+fn flint_rt_int_of_f(v: float): int {
+}
+fn flint_rt_f_of_int(v: int): float {
+}
+fn flint_rt_text_of_f(v: float): string {
+}
+fn flint_rt_f_of_text(s: string): float {
+}
 main();

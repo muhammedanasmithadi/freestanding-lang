@@ -1,12 +1,21 @@
-fn id(x: int): int { return x; }
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_debug(v: int): unit { flint_rt_put_i64(v); flint_rt_put_byte(10); }
-fn minv(): int { return -9223372036854775807 - 1; }
+fn id(x: int): int {
+    return x;
+}
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_debug(v: int): unit {
+    flint_rt_put_i64(v);
+    flint_rt_put_byte(10);
+}
+fn minv(): int {
+    return -9223372036854775807 - 1;
+}
 fn main(): unit {
-  let a = minv();
-  flint_rt_debug(a);
-  let b = -a;
-  flint_rt_debug(b);
+    let a = minv();
+    flint_rt_debug(a);
+    let b = -a;
+    flint_rt_debug(b);
 }
 main();

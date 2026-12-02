@@ -8,6 +8,8 @@
 const NEWLINE: char = unsafe { char::from_u32_unchecked(10) };
 use std::fmt::Write;
 
+use flint_lexer::{Comment, Pos};
+
 use crate::ast::*;
 
 fn binary_precedence(op: BinOp) -> u8 {
@@ -31,10 +33,36 @@ struct Printer {
     /// The statements that follow the one being printed. Empty means
     /// nothing follows, which is when a trailing semicolon is optional.
     trailing_statements: Vec<Stmt>,
+    /// The program's comments, and the cursor into them, so a comment is
+    /// written where the program wrote it.
+    comments: Vec<Comment>,
+    comment_at: usize,
     out: String,
     indent: usize,
 }
 
+/// The offset the first token of an expression sits at.
+fn first_pos(expr: &Expr) -> Pos {
+    match expr {
+        Expr::Int { pos, .. }
+        | Expr::Float { pos, .. }
+        | Expr::Bool { pos, .. }
+        | Expr::Str { pos, .. }
+        | Expr::Var { pos, .. }
+        | Expr::None { pos, .. }
+        | Expr::Some { pos, .. }
+        | Expr::Match { pos, .. }
+        | Expr::Unary { pos, .. }
+        | Expr::Binary { pos, .. }
+        | Expr::Call { pos, .. }
+        | Expr::FieldAccess { pos, .. }
+        | Expr::Index { pos, .. }
+        | Expr::Record { pos, .. }
+        | Expr::Array { pos, .. }
+        | Expr::If { pos, .. }
+        | Expr::Block { pos, .. } => *pos,
+    }
+}
 impl Printer {
     fn push_indent(&mut self) {
         for _ in 0..self.indent {
@@ -349,6 +377,55 @@ impl Printer {
             }
         }
     }
+    /// Whether the next comment belongs before a statement.
+    fn next_comment_precedes(&self, stmt: &Stmt) -> bool {
+        let Some(comment) = self.comments.get(self.comment_at) else {
+            return false;
+        };
+        self.stmt_pos(stmt).offset > comment.pos.offset
+    }
+
+    /// Write the comment the cursor is on, and move past it.
+    fn write_comment(&mut self) {
+        let Some(found) = self.comments.get(self.comment_at) else {
+            return;
+        };
+        let text = found.text.clone();
+        self.push_indent();
+        // A block comment keeps its slashes, and a line comment is closed again
+        // so the printed source relexes to the same prose.
+        if text.contains(10 as char) {
+            self.out.push_str("/*");
+            self.out.push_str(&text);
+            self.out.push_str("*/");
+        } else {
+            self.out.push_str("//");
+            self.out.push_str(&text);
+        }
+        self.out.push(10 as char);
+        self.comment_at += 1;
+    }
+
+    /// Write every comment left after the last statement.
+    fn write_remaining_comments(&mut self) {
+        while self.comment_at < self.comments.len() {
+            self.write_comment();
+        }
+    }
+
+    /// The position a statement begins at.
+    fn stmt_pos(&self, stmt: &Stmt) -> Pos {
+        match stmt {
+            Stmt::Let { pos, .. }
+            | Stmt::TypeAlias { pos, .. }
+            | Stmt::FnDecl { pos, .. }
+            | Stmt::Return { pos, .. }
+            | Stmt::Use { pos, .. }
+            | Stmt::Assert { pos, .. }
+            | Stmt::For { pos, .. } => *pos,
+            Stmt::Expr(expr) => first_pos(expr),
+        }
+    }
 }
 
 /// Print a program as canonical source text.
@@ -357,11 +434,26 @@ pub fn print_program(program: &Program) -> String {
         out: String::new(),
         indent: 0,
         trailing_statements: Vec::new(),
+        comments: program.comments.clone(),
+        comment_at: 0,
     };
     for (index, stmt) in program.stmts.iter().enumerate() {
         printer.trailing_statements = program.stmts[index + 1..].to_vec();
+        // Every comment that belongs before this statement is written first,
+        // which is where a leading comment sits.
+        let comments_before = printer.comment_at;
+        while printer.next_comment_precedes(stmt) {
+            printer.write_comment();
+        }
+        // A run of comments is separated from the code it explains, which is
+        // where a program puts the blank line and a formatter keeps.
+        if printer.comment_at > comments_before {
+            printer.out.push(10 as char);
+        }
         printer.stmt(stmt);
     }
+    // A comment after the last statement is still part of the program.
+    printer.write_remaining_comments();
     printer.out
 }
 

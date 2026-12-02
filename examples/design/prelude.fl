@@ -5,25 +5,29 @@
 // in scope, so this file exists for the helpers a program writes in terms of
 // them rather than for the bridge.
 
-fn nl(): unit { flint_rt_put_byte(10); }
-
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
 fn say(s: string): unit {
-  flint_rt_put_str(s);
-  nl();
+    flint_rt_put_str(s);
+    nl();
 }
-
 fn show(label: string, v: int): unit {
-  flint_rt_put_str(label);
-  flint_rt_put_str("=");
-  flint_rt_put_i64(v);
-  nl();
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
 }
-
 fn show_b(label: string, v: bool): unit {
-  flint_rt_put_str(label);
-  flint_rt_put_str("=");
-  flint_rt_put_i64(if v { 1; } else { 0; });
-  nl();
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(if v {
+        1;
+    } else {
+        0;
+    });
+    nl();
 }
-
-fn sp(): unit { flint_rt_put_byte(32); }
+fn sp(): unit {
+    flint_rt_put_byte(32);
+}

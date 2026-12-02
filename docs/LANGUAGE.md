@@ -438,6 +438,23 @@ blocks lived at two addresses. And `x == None` was refused, because a bare None
 had no annotation to take a type from; the side that is not a None is checked
 first, and the None takes the type beside it.
 
+
+## A formatter
+
+`flintc --format file.fl` writes the canonical source back, and
+`flintc --fmt-check file.fl` reports whether a file already reads canonically
+without writing anything. `scripts/fmt-check.sh` runs the check over every Flint
+file in the repository.
+
+The printer is the language's own, so a canonical file is the one the compiler
+would print and reparse, and a program that rounds-trips once is stable after
+that. A run of comments is separated from the code it explains, which is where a
+program puts the blank line and a formatter keeps.
+
+A comment is prose a program carries. The lexer records every comment with its
+position, and the printer writes each one before the statement it precedes, so a
+formatted file keeps what its author wrote rather than the tree it parsed into.
+
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

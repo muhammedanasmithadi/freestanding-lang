@@ -1,29 +1,38 @@
 type Opts = { out: string, format: int, landscape: int, margin: string };
-
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
-fn main(): unit {
-  let base: Opts = { out: "a.pdf", format: 1, landscape: 0, margin: "10mm" };
-  say(base.out);
-  show("format", base.format);
-
-  let wider: Opts = { ..base, out: "b.pdf" };
-  say(wider.out);
-  show("format", wider.format);
-  show("landscape", wider.landscape);
-  say(wider.margin);
-
-  let both: Opts = { ..base, out: "c.pdf", margin: "20mm" };
-  say(both.out);
-  say(both.margin);
-
-  // The base is untouched, because the spread built a new record.
-  say(base.out);
-  say(base.margin);
+fn flint_rt_put_byte(b: int): unit {
 }
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn main(): unit {
+    let base: Opts = { out: "a.pdf", format: 1, landscape: 0, margin: "10mm" };
+    say(base.out);
+    show("format", base.format);
+    let wider: Opts = { out: "b.pdf", ..base };
+    say(wider.out);
+    show("format", wider.format);
+    show("landscape", wider.landscape);
+    say(wider.margin);
+    let both: Opts = { out: "c.pdf", margin: "20mm", ..base };
+    say(both.out);
+    say(both.margin);
+    say(base.out);
+    say(base.margin);
+}
+// The base is untouched, because the spread built a new record.
+
 main();

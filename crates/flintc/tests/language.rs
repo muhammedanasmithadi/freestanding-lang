@@ -1077,3 +1077,185 @@ fn the_conformance_suite_holds_every_boundary_it_states() {
     assert_eq!(status, 0, "{out}");
     assert_eq!(out, "every boundary held\n");
 }
+
+#[test]
+fn a_format_writes_the_canonical_source_back() {
+    // The printer is the language's own, so a formatted file is the one the
+    // compiler would print and reparse, and a program that rounds-trips once is
+    // stable after that.
+    let path = workspace().join("target").join("flint-tests").join("fmt");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("fmt.fl");
+    // Written the way a hand-written file reads: two statements on one line.
+    std::fs::write(
+        &file,
+        "fn a(): int { return 1; }\nfn main(): unit { let x = a(); }\nmain();\n",
+    )
+    .expect("write the source");
+    let output = Command::new(driver())
+        .arg("--format")
+        .arg(&file)
+        .output()
+        .expect("the driver runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed = std::fs::read_to_string(&file).expect("read it back");
+    assert_eq!(
+        printed,
+        "fn a(): int {\n    return 1;\n}\nfn main(): unit {\n    let x = a();\n}\nmain();\n"
+    );
+
+    // A second format changes nothing.
+    let output = Command::new(driver())
+        .arg("--format")
+        .arg(&file)
+        .output()
+        .expect("the driver runs");
+    assert!(output.status.success());
+    assert_eq!(
+        printed,
+        std::fs::read_to_string(&file).expect("read it back")
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn a_format_keeps_every_comment_where_the_program_wrote_it() {
+    // A comment is prose a program carries, so the printer puts it back. Eleven
+    // lines of corpus were destroyed by a formatter that dropped them, and this
+    // is the test that keeps it from happening again.
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("fmtcomment");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("fmtcomment.fl");
+    let source = "// The leading comment.
+fn a(): int {
+  return 1; // the trailing one
+}
+// The last one.
+a();
+";
+    std::fs::write(&file, source).expect("write the source");
+    let output = Command::new(driver())
+        .arg("--format")
+        .arg(&file)
+        .output()
+        .expect("the driver runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed = std::fs::read_to_string(&file).expect("read it back");
+    for comment in [
+        "// The leading comment.",
+        "// the trailing one",
+        "// The last one.",
+    ] {
+        assert!(
+            printed.contains(comment),
+            "{comment} is missing from:{printed}"
+        );
+    }
+    // A comment in the middle lands before the statement it explains.
+    let leading_at = printed
+        .find("// The leading comment.")
+        .expect("the leading comment");
+    let fn_at = printed.find("fn a()").expect("the function");
+    assert!(leading_at < fn_at, "the leading comment moved:{printed}");
+    let last_at = printed.find("// The last one.").expect("the last comment");
+    let call_at = printed.find("a();").expect("the call");
+    assert!(last_at < call_at, "the last comment moved:{printed}");
+    // And the formatted file is stable.
+    let output = Command::new(driver())
+        .arg("--fmt-check")
+        .arg(&file)
+        .output()
+        .expect("the driver runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn a_format_check_reports_a_file_that_is_not_canonical() {
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("fmtcheck");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("fmtcheck.fl");
+    std::fs::write(&file, "fn a(): int { return 1; }\na();\n").expect("write the source");
+    let output = Command::new(driver())
+        .arg("--fmt-check")
+        .arg(&file)
+        .output()
+        .expect("the driver runs");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("is not canonical"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // A check writes nothing.
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read it back"),
+        "fn a(): int { return 1; }\na();\n"
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn the_whole_corpus_reads_canonically() {
+    // The gate over every Flint file in the repository. A corpus that drifts from
+    // its own printer is a corpus whose formatting no test covers.
+    let root = workspace();
+    let mut programs = Vec::new();
+    for dir in ["examples"] {
+        let mut stack = vec![root.join(dir)];
+        while let Some(at) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&at) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "fl") {
+                    programs.push(path);
+                }
+            }
+        }
+    }
+    programs.sort();
+    assert!(
+        programs.len() >= 40,
+        "expected a corpus, found {}",
+        programs.len()
+    );
+    let mut wrong = Vec::new();
+    for program in &programs {
+        let output = Command::new(driver())
+            .arg("--fmt-check")
+            .arg(program)
+            .output()
+            .expect("the driver runs");
+        if !output.status.success() {
+            wrong.push(program.display().to_string());
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} files are not canonical: {:?}",
+        wrong.len(),
+        wrong.first()
+    );
+}

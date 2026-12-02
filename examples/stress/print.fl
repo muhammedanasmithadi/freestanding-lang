@@ -1,49 +1,90 @@
 // The canonical printer, round-tripped: print, parse, print again must give the
 // same bytes. A printer that changes a shape changes a program.
 
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn flint_rt_str_len(s: string): int {}
-fn flint_rt_str_at(s: string, i: int): int {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_str_at(s: string, i: int): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
 type Point = { x: int, y: int };
 type Name = { first: string, last: string };
 type Either = (int) => int;
-
-fn dist2(p: Point): int { return p.x * p.x + p.y * p.y; }
-fn fib(n: int): int { if n < 2 { return n; } else { return fib(n - 1) + fib(n - 2); } }
+fn dist2(p: Point): int {
+    return p.x * p.x + p.y * p.y;
+}
+fn fib(n: int): int {
+    if n < 2 {
+        return n;
+    } else {
+        return fib(n - 1) + fib(n - 2);
+    }
+}
 fn classify(n: int): string {
-  if n < 0 { return "negative"; } else if n == 0 { return "zero"; } else { return "positive"; }
+    if n < 0 {
+        return "negative";
+    } else if n == 0 {
+        return "zero";
+    } else {
+        return "positive";
+    }
 }
 fn val(ch: int): int {
-  if ch >= 48 { if ch <= 57 { return ch - 48; } };
-  if ch >= 65 { if ch <= 90 { return ch - 55; } };
-  return -1;
+    if ch >= 48 {
+        if ch <= 57 {
+            return ch - 48;
+        }
+    };
+    if ch >= 65 {
+        if ch <= 90 {
+            return ch - 55;
+        }
+    };
+    return -1;
 }
-fn apply(f: (int) => int, x: int): int { return f(x); }
-fn id(x: int): int { return x; }
-
+fn apply(f: (int) => int, x: int): int {
+    return f(x);
+}
+fn id(x: int): int {
+    return x;
+}
 let origin: Point = { x: 3, y: 4 };
 let same: Point = { x: 3, y: 4 };
 let moved: Point = { x: 0, y: 5 };
 let person: Name = { first: "Ana", last: "Lopez" };
 let word = "checksum";
-let deep = if origin == same { 1; } else { 0; };
-
+let deep = if origin == same {
+    1;
+} else {
+    0;
+};
 fn main(): unit {
-  show("dist2", dist2(origin));
-  show("fib10", fib(10));
-  say(classify(-7));
-  say(classify(0));
-  say(person.first);
-  show("deep", deep);
-  show("via_fn", apply(id, 41));
-  show("len", flint_rt_str_len(word));
-  show("at0", flint_rt_str_at(word, 0));
-  show("checksum", val(flint_rt_str_at(word, 1)) * 2);
+    show("dist2", dist2(origin));
+    show("fib10", fib(10));
+    say(classify(-7));
+    say(classify(0));
+    say(person.first);
+    show("deep", deep);
+    show("via_fn", apply(id, 41));
+    show("len", flint_rt_str_len(word));
+    show("at0", flint_rt_str_at(word, 0));
+    show("checksum", val(flint_rt_str_at(word, 1)) * 2);
 }
 main();

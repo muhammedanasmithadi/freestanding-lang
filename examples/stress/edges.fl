@@ -2,41 +2,66 @@
 // through different callers, a shadowing scope over a global, and the empty
 // string in each string operation.
 
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn flint_rt_str_len(s: string): int {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
 let counter = 0;
-
 // A shadowed binding, so the outer counter is read and the inner one shadows
 // it inside a block.
+
 fn bump(by: int): int {
-  let doubled = by * 2;
-  return doubled;
+    let doubled = by * 2;
+    return doubled;
 }
-
 fn twice(f: int, by: int): int {
-  return f + f;
+    return f + f;
 }
-
 fn main(): unit {
-  let empty = "";
-  show("empty_len", flint_rt_str_len(empty));
-  show("empty_first", if empty == "" { 1; } else { 0; });
-  show("empty_ne", if empty != "x" { 1; } else { 0; });
-  show("empty_eq_str", if "" == "x" { 1; } else { 0; });
-
-  let one = "a";
-  let one_again = "a";
-  show("single_byte_eq", if one == one_again { 1; } else { 0; });
-
-  let a = bump(3);
-  let b = bump(a);
-  show("chained_globs", a + b);
-  show("twice", twice(7, 1) + twice(0, 1));
+    let empty = "";
+    show("empty_len", flint_rt_str_len(empty));
+    show("empty_first", if empty == "" {
+        1;
+    } else {
+        0;
+    });
+    show("empty_ne", if empty != "x" {
+        1;
+    } else {
+        0;
+    });
+    show("empty_eq_str", if "" == "x" {
+        1;
+    } else {
+        0;
+    });
+    let one = "a";
+    let one_again = "a";
+    show("single_byte_eq", if one == one_again {
+        1;
+    } else {
+        0;
+    });
+    let a = bump(3);
+    let b = bump(a);
+    show("chained_globs", a + b);
+    show("twice", twice(7, 1) + twice(0, 1));
 }
 main();

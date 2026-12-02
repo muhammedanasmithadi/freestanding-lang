@@ -1,47 +1,62 @@
 // A block whose entries are records with a string key.
 
 type Entry = { key: string, value: int };
-
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn flint_rt_str_len(s: string): int {}
-fn flint_rt_keyed_index(entries: [never], key: string): int {}
-fn flint_rt_keyed_put(entries: [never], entry: never): [never] {}
-fn flint_rt_block_len(b: [never]): int {}
-fn flint_rt_int_to_text(v: int): string {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_keyed_index(entries: [never], key: string): int {
+}
+fn flint_rt_keyed_put(entries: [never], entry: never): [never] {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_int_to_text(v: int): string {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
 fn value_of(entries: [Entry], key: string): int {
-  let at = flint_rt_keyed_index(entries, key);
-  if at < 0 { return 0 - 1; };
-  return entries[at].value;
+    let at = flint_rt_keyed_index(entries, key);
+    if at < 0 {
+        return 0 - 1;
+    };
+    return (entries)[at].value;
 }
-
 fn main(): unit {
-  let empty: [Entry] = [];
-  let one = flint_rt_keyed_put(empty, { key: "out", value: 1 });
-  let two = flint_rt_keyed_put(one, { key: "format", value: 4 });
-  let three = flint_rt_keyed_put(two, { key: "margin", value: 9 });
-
-  show("len", flint_rt_block_len(three));
-  show("out", value_of(three, "out"));
-  show("format", value_of(three, "format"));
-  show("margin", value_of(three, "margin"));
-  show("absent", value_of(three, "nope"));
-
-  // Replacing a key keeps the length and the order, and the block it came from
-  // is untouched.
-  let four = flint_rt_keyed_put(three, { key: "format", value: 7 });
-  show("len_after", flint_rt_block_len(four));
-  show("format_replaced", value_of(four, "format"));
-  show("format_original", value_of(three, "format"));
-
-  // The text of an integer, so a sentence can be built from a number.
-  say("count=" + flint_rt_int_to_text(flint_rt_block_len(four)));
-  say(flint_rt_int_to_text(0 - 4200));
-  say(flint_rt_int_to_text(0));
+    let empty: [Entry] = [];
+    let one = flint_rt_keyed_put(empty, { key: "out", value: 1 });
+    let two = flint_rt_keyed_put(one, { key: "format", value: 4 });
+    let three = flint_rt_keyed_put(two, { key: "margin", value: 9 });
+    show("len", flint_rt_block_len(three));
+    show("out", value_of(three, "out"));
+    show("format", value_of(three, "format"));
+    show("margin", value_of(three, "margin"));
+    show("absent", value_of(three, "nope"));
+    let four = flint_rt_keyed_put(three, { key: "format", value: 7 });
+    show("len_after", flint_rt_block_len(four));
+    show("format_replaced", value_of(four, "format"));
+    show("format_original", value_of(three, "format"));
+    say("count=" + flint_rt_int_to_text(flint_rt_block_len(four)));
+    say(flint_rt_int_to_text(0 - 4200));
+    say(flint_rt_int_to_text(0));
 }
+// Replacing a key keeps the length and the order, and the block it came from
+// is untouched.
+// The text of an integer, so a sentence can be built from a number.
+
 main();

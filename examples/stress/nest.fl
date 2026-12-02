@@ -4,37 +4,56 @@
 type Inner = { n: int };
 type Middle = { label: string, inner: Inner };
 type Outer = { id: int, middle: Middle };
-
 let shared: Middle = { label: "same", inner: { n: 5 } };
-
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
-fn show_i(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
-fn inner_eq(a: Inner, b: Inner): bool { return a == b; }
-
-fn build(id: int, m: Middle): Outer { return { id: id, middle: m }; }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show_b(label: string, v: bool): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(if v {
+        1;
+    } else {
+        0;
+    });
+    nl();
+}
+fn show_i(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn inner_eq(a: Inner, b: Inner): bool {
+    return a == b;
+}
+fn build(id: int, m: Middle): Outer {
+    return { id: id, middle: m };
+}
 fn main(): unit {
-  let same_middle: Middle = { label: "same", inner: { n: 5 } };
-  let diff_middle: Middle = { label: "same", inner: { n: 6 } };
-
-  let a: Outer = build(1, same_middle);
-  let b: Outer = build(1, same_middle);
-  let c: Outer = build(2, shared);
-
-  show_b("same_at_outer", a == b);
-  show_b("differ_at_outer", a == c);
-  show_b("middle_reads_global", a.middle == shared);
-  show_b("nested_inner_cmp", inner_eq(a.middle.inner, b.middle.inner));
-  show_b("nested_inner_cmp2", inner_eq(a.middle.inner, c.middle.inner));
-  show_b("nested_inner_ne", inner_eq(c.middle.inner, shared.inner));
-  show_b("chain_label", a.middle.label == "same");
-  show_i("nested_get_two_deep", a.middle.inner.n);
-  show_i("nested_get_global_two_deep", c.middle.inner.n);
+    let same_middle: Middle = { label: "same", inner: { n: 5 } };
+    let diff_middle: Middle = { label: "same", inner: { n: 6 } };
+    let a: Outer = build(1, same_middle);
+    let b: Outer = build(1, same_middle);
+    let c: Outer = build(2, shared);
+    show_b("same_at_outer", a == b);
+    show_b("differ_at_outer", a == c);
+    show_b("middle_reads_global", a.middle == shared);
+    show_b("nested_inner_cmp", inner_eq(a.middle.inner, b.middle.inner));
+    show_b("nested_inner_cmp2", inner_eq(a.middle.inner, c.middle.inner));
+    show_b("nested_inner_ne", inner_eq(c.middle.inner, shared.inner));
+    show_b("chain_label", a.middle.label == "same");
+    show_i("nested_get_two_deep", a.middle.inner.n);
+    show_i("nested_get_global_two_deep", c.middle.inner.n);
 }
 main();

@@ -565,3 +565,27 @@ equal and a range past the end, three levels of field access, an option beside a
 record, a block of blocks, a spread of a spread, a keyed block replacing rather
 than growing, integers in bases sixteen and thirty-six, and a loop at zero, one,
 and fifty passes.
+
+## A formatter
+
+`flintc --format file.fl` writes the canonical source back, and
+`flintc --fmt-check file.fl` reports whether a file already reads canonically
+without writing anything.
+
+```
+$ flintc --fmt-check examples/stress/conformance.fl
+$ echo $?
+0
+
+$ flintc --format examples/stress/conformance.fl
+```
+
+`scripts/fmt-check.sh` runs the check over every Flint file in the repository, so
+a corpus that drifts from its own printer fails a gate rather than waiting for a
+tool to read it wrong. Seventy-seven files are canonical, and the check keeps them
+so.
+
+A comment is prose a program carries, so the printer puts it back. Eleven lines of
+port documentation were destroyed by a first formatter that dropped them, and the
+lexer now records every comment with its position so the printer can write it
+where the program wrote it.

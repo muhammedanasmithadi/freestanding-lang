@@ -1,7 +1,6 @@
 use "../design/prelude.fl";
-
 fn main(): unit {
-  assert 1 + 1 == 3, "one plus one is two";
-  say("unreachable");
+    assert 1 + 1 == 3, "one plus one is two";
+    say("unreachable");
 }
 main();

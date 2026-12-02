@@ -31,6 +31,10 @@ const USAGE: &str = "usage: flintc [--check | --emit] <file.fl> [-o output] [--r
 /// What the driver does with one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
+    /// Parse, print, and write the canonical source back over the file.
+    Format,
+    /// Parse, print, and report whether the file already reads canonically.
+    FormatCheck,
     /// Parse and print the canonical source back.
     Print,
     /// Parse, check, and report every diagnostic.
@@ -60,6 +64,33 @@ fn read_program(path: &Path) -> Result<flint_syntax::Program, String> {
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let program = parse_source(&source).map_err(|err| err.to_string())?;
     flint_syntax::resolve_uses(&program, path).map_err(|err| err.to_string())
+}
+
+/// Write the canonical source back over a file.
+///
+/// The printer is the language's own, so a formatted file is the one the compiler
+/// would print and reparse, and a program that rounds-trips through it once is
+/// stable after that.
+fn format_source(path: &Path) -> Result<(), String> {
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let program = parse_source(&source).map_err(|err| err.to_string())?;
+    let printed = print_program(&program);
+    if printed == source {
+        return Ok(());
+    }
+    fs::write(path, printed).map_err(|err| format!("cannot write {}: {err}", path.display()))
+}
+
+/// Report whether a file already reads canonically, without writing anything.
+fn format_check(path: &Path) -> Result<(), String> {
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let program = parse_source(&source).map_err(|err| err.to_string())?;
+    if print_program(&program) == source {
+        return Ok(());
+    }
+    Err(format!("{} is not canonical", path.display()))
 }
 
 fn print_source(path: &Path) -> Result<(), String> {
@@ -125,6 +156,8 @@ fn parse_args(args: &[String]) -> Options {
             }
             "--check" => options.mode = Mode::Check,
             "--emit" => options.mode = Mode::Emit,
+            "--format" => options.mode = Mode::Format,
+            "--fmt-check" => options.mode = Mode::FormatCheck,
             "--run" => {
                 options.run = true;
                 options.mode = Mode::Build;
@@ -146,7 +179,12 @@ fn parse_args(args: &[String]) -> Options {
         }
         index += 1;
     }
-    if options.mode == Mode::Check || options.mode == Mode::Emit {
+    // A formatting mode is not a build, and no output path or run flag turns it
+    // into one.
+    if matches!(
+        options.mode,
+        Mode::Check | Mode::Emit | Mode::Format | Mode::FormatCheck
+    ) {
         return options;
     }
     match (&options.output, options.run) {
@@ -384,6 +422,20 @@ fn main() -> ExitCode {
     };
 
     match options.mode {
+        Mode::Format => match format_source(&path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
+        Mode::FormatCheck => match format_check(&path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
         Mode::Print => match print_source(&path) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {

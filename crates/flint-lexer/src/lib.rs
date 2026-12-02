@@ -173,9 +173,33 @@ impl<'a> Cursor<'a> {
 }
 
 /// Turn source text into tokens. The last token is always [`Tok::Eof`].
+/// One line or block comment, with where it was written and what it says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comment {
+    /// Where the comment begins.
+    pub pos: Pos,
+    /// The text between the slashes, without them and without the newline.
+    pub text: String,
+}
+
+/// The tokens a source spells, with the comments it carries beside them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenStream {
+    /// The tokens a parser reads, in order, with no comment among them.
+    pub tokens: Vec<Token>,
+    /// The comments, in the order they were written.
+    pub comments: Vec<Comment>,
+}
+
 pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
+    tokenize_stream(src).map(|stream| stream.tokens)
+}
+
+/// The tokens and the comments a source spells.
+pub fn tokenize_stream(src: &str) -> Result<TokenStream, LexError> {
     let mut cur = Cursor::new(src);
     let mut out = Vec::new();
+    let mut comments = Vec::new();
 
     loop {
         // Skip whitespace and comments.
@@ -188,12 +212,18 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                     cur.bump();
                 }
                 Some('/') if cur.peek_at(1) == Some('/') => {
+                    let start = cur.pos();
                     while let Some(c) = cur.peek() {
                         if c == '\n' {
                             break;
                         }
                         cur.bump();
                     }
+                    // A comment is prose a program carries, so the lexer records
+                    // it instead of dropping it, and the printer puts it back
+                    // where the program wrote it.
+                    let text: String = src[start.offset + 2..cur.idx].to_string();
+                    comments.push(Comment { pos: start, text });
                 }
                 Some('/') if cur.peek_at(1) == Some('*') => {
                     let start = cur.pos();
@@ -213,6 +243,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                             message: "unterminated block comment".to_string(),
                         });
                     }
+                    let text: String = src[start.offset + 2..cur.idx - 2].to_string();
+                    comments.push(Comment { pos: start, text });
                 }
                 _ => break,
             }
@@ -225,7 +257,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, LexError> {
                 text: String::new(),
                 pos,
             });
-            return Ok(out);
+            return Ok(TokenStream {
+                tokens: out,
+                comments,
+            });
         };
 
         if c.is_ascii_digit() {

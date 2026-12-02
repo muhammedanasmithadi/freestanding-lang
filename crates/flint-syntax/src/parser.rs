@@ -106,7 +106,10 @@ impl Parser {
         while !self.at(Tok::Eof) {
             stmts.push(self.parse_stmt()?);
         }
-        Ok(Program { stmts })
+        Ok(Program {
+            stmts,
+            comments: Vec::new(),
+        })
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {

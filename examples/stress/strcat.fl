@@ -1,37 +1,56 @@
 // Strings built from parts, and strings ordered.
 
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn flint_rt_str_len(s: string): int {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn show_b(label: string, v: bool): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(if v {
+        1;
+    } else {
+        0;
+    });
+    nl();
+}
 fn main(): unit {
-  let hello = "hello";
-  let world = "world";
-  let joined = hello + " " + world;
-  say(joined);
-  show("len_joined", flint_rt_str_len(joined));
-  show("len_parts", flint_rt_str_len(hello) + flint_rt_str_len(world));
-
-  let empty = "";
-  say("" + "" + "x" + "");
-
-  let ab = "ab";
-  let abc = "abc";
-  let ba = "ba";
-  show_b("lt_prefix", ab < abc);
-  show_b("gt_prefix", abc > ab);
-  show_b("le_equal", abc <= abc);
-  show_b("ge_equal", abc >= abc);
-  show_b("lt_b_a", ab < ba);
-  show_b("gt_b_a", ba > ab);
-
-  let concat_eq = (hello + " " + world) == joined;
-  show_b("concat_equals_itself", concat_eq);
-  show_b("concat_ne_other", joined == "hello world!");
+    let hello = "hello";
+    let world = "world";
+    let joined = hello + " " + world;
+    say(joined);
+    show("len_joined", flint_rt_str_len(joined));
+    show("len_parts", flint_rt_str_len(hello) + flint_rt_str_len(world));
+    let empty = "";
+    say("" + "" + "x" + "");
+    let ab = "ab";
+    let abc = "abc";
+    let ba = "ba";
+    show_b("lt_prefix", ab < abc);
+    show_b("gt_prefix", abc > ab);
+    show_b("le_equal", abc <= abc);
+    show_b("ge_equal", abc >= abc);
+    show_b("lt_b_a", ab < ba);
+    show_b("gt_b_a", ba > ab);
+    let concat_eq = hello + " " + world == joined;
+    show_b("concat_equals_itself", concat_eq);
+    show_b("concat_ne_other", joined == "hello world!");
 }
 main();

@@ -22,809 +22,801 @@
 //                                 `--flag=value` is passed to the handler as a
 //                                 value rather than written into the array
 
-type Opts = {
-  input: string,
-  out: string,
-  format: string,
-  landscape: int,
-  margin: string,
-  allowNetwork: int,
-  root: string,
-  auth: string,
-  background: int,
-  noScript: int,
-  settleMs: int,
-  timeoutMs: int,
-  maxImagePpi: int,
-  author: string,
-  subject: string,
-  keywords: string,
-  beforePrint: string,
-  pageRanges: string,
-  probe: string,
-  json: int,
-  quiet: int,
-  help: int,
-  error: string,
-  thrown: int,
-  restCount: int,
-  restFirst: string,
-  restAll: string
-};
-
+type Opts = { input: string, out: string, format: string, landscape: int, margin: string, allowNetwork: int, root: string, auth: string, background: int, noScript: int, settleMs: int, timeoutMs: int, maxImagePpi: int, author: string, subject: string, keywords: string, beforePrint: string, pageRanges: string, probe: string, json: int, quiet: int, help: int, error: string, thrown: int, restCount: int, restFirst: string, restAll: string };
 // The answer one flag handler gives. `kind` is one for a flag that was
 // consumed, two for a value that belongs to the rest, and three for a failure.
-type Step = {
-  kind: int,
-  consumed: int,
-  value: string,
-  error: string,
-  thrown: int,
-  opts: Opts
-};
 
+type Step = { kind: int, consumed: int, value: string, error: string, thrown: int, opts: Opts };
 // A handler takes the options so far, the argument array, its index, the flag
 // as written, and the value the parser resolved for it.
+
 type Handler = (Opts, [string], int, string, string) => Step;
-
 // One entry of the flag table.
+
 type Flag = { name: string, run: Handler, wants: int };
-
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn flint_rt_str_len(s: string): int {}
-fn flint_rt_str_at(s: string, i: int): int {}
-fn flint_rt_str_starts_with(s: string, p: string): bool {}
-fn flint_rt_str_index_of(s: string, n: string): int {}
-fn flint_rt_str_includes(s: string, n: string): bool {}
-fn flint_rt_str_trim(s: string): string {}
-fn flint_rt_str_to_lower(s: string): string {}
-fn flint_rt_str_slice(s: string, a: int, b: int): string {}
-fn flint_rt_str_split(s: string, sep: string): [string] {}
-fn flint_rt_str_join(parts: [string], sep: string): string {}
-fn flint_rt_block_len(b: [never]): int {}
-
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-
-fn text(s: string): string { if flint_rt_str_len(s) == 0 { return "-"; } else { return s; } }
-fn flag_of(v: int): int { if v == 1 { return 1; } else { return 0; } }
-
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_str_at(s: string, i: int): int {
+}
+fn flint_rt_str_starts_with(s: string, p: string): bool {
+}
+fn flint_rt_str_index_of(s: string, n: string): int {
+}
+fn flint_rt_str_includes(s: string, n: string): bool {
+}
+fn flint_rt_str_trim(s: string): string {
+}
+fn flint_rt_str_to_lower(s: string): string {
+}
+fn flint_rt_str_slice(s: string, a: int, b: int): string {
+}
+fn flint_rt_str_split(s: string, sep: string): [string] {
+}
+fn flint_rt_str_join(parts: [string], sep: string): string {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn text(s: string): string {
+    if flint_rt_str_len(s) == 0 {
+        return "-";
+    } else {
+        return s;
+    }
+}
+fn flag_of(v: int): int {
+    if v == 1 {
+        return 1;
+    } else {
+        return 0;
+    }
+}
 // The defaults, in the order the port prints them.
+
 fn defaults(): Opts {
-  return {
-    input: "",
-    out: "",
-    format: "",
-    landscape: 0,
-    margin: "",
-    allowNetwork: 0,
-    root: "",
-    auth: "",
-    background: 1,
-    noScript: 0,
-    settleMs: 0,
-    timeoutMs: 30000,
-    maxImagePpi: 300,
-    author: "",
-    subject: "",
-    keywords: "",
-    beforePrint: "",
-    pageRanges: "",
-    probe: "",
-    json: 0,
-    quiet: 0,
-    help: 0,
-    error: "",
-    thrown: 0,
-    restCount: 0,
-    restFirst: "",
-    restAll: ""
-  };
+    return { input: "", out: "", format: "", landscape: 0, margin: "", allowNetwork: 0, root: "", auth: "", background: 1, noScript: 0, settleMs: 0, timeoutMs: 30000, maxImagePpi: 300, author: "", subject: "", keywords: "", beforePrint: "", pageRanges: "", probe: "", json: 0, quiet: 0, help: 0, error: "", thrown: 0, restCount: 0, restFirst: "", restAll: "" };
 }
-
 fn flag(name: string, run: Handler, wants: int): Flag {
-  return { name: name, run: run, wants: wants };
+    return { name: name, run: run, wants: wants };
 }
-
 fn step_next(o: Opts, consumed: int): Step {
-  return { kind: 1, consumed: consumed, value: "", error: "", thrown: 0, opts: o };
+    return { kind: 1, consumed: consumed, value: "", error: "", thrown: 0, opts: o };
 }
-
 fn step_rest(o: Opts, value: string): Step {
-  return { kind: 2, consumed: 1, value: value, error: "", thrown: 0, opts: o };
+    return { kind: 2, consumed: 1, value: value, error: "", thrown: 0, opts: o };
 }
-
 fn step_error(o: Opts, message: string): Step {
-  return { kind: 3, consumed: 0, value: "", error: message, thrown: 0, opts: o };
+    return { kind: 3, consumed: 0, value: "", error: message, thrown: 0, opts: o };
 }
-
 fn fail(o: Opts, a: string): Step {
-  return step_error_thrown(o, "option " + a + " needs a value");
+    return step_error_thrown(o, "option " + a + " needs a value");
 }
-
 // A failure the original raises by throwing, which travels differently from
 // the errors it returns and so prints with a different mark.
+
 fn step_error_thrown(o: Opts, message: string): Step {
-  return { kind: 3, consumed: 0, value: "", error: message, thrown: 1, opts: { ..o, thrown: 1 } };
+    return { kind: 3, consumed: 0, value: "", error: message, thrown: 1, opts: { thrown: 1, ..o } };
 }
-
 // Whether a byte is a digit, which is the whole of `^\d+$` for one byte.
-fn is_digit(b: int): int { if b >= 48 { if b <= 57 { return 1; } }; return 0; }
 
+fn is_digit(b: int): int {
+    if b >= 48 {
+        if b <= 57 {
+            return 1;
+        }
+    };
+    return 0;
+}
 // Whether every byte of a string is a digit.
+
 fn all_digits(s: string, i: int): int {
-  if i >= flint_rt_str_len(s) { return 1; };
-  if is_digit(flint_rt_str_at(s, i)) == 0 { return 0; };
-  return all_digits(s, i + 1);
+    if i >= flint_rt_str_len(s) {
+        return 1;
+    };
+    if is_digit(flint_rt_str_at(s, i)) == 0 {
+        return 0;
+    };
+    return all_digits(s, i + 1);
 }
-
 // The value as a whole number, or minus one when it is not one.
+
 fn whole_number(s: string): int {
-  if flint_rt_str_len(s) == 0 { return -1; };
-  if all_digits(s, 0) == 0 { return -1; };
-  return parse_number(s, 0, 0);
+    if flint_rt_str_len(s) == 0 {
+        return -1;
+    };
+    if all_digits(s, 0) == 0 {
+        return -1;
+    };
+    return parse_number(s, 0, 0);
 }
-
 fn parse_number(s: string, i: int, acc: int): int {
-  if i >= flint_rt_str_len(s) { return acc; };
-  let digit = flint_rt_str_at(s, i) - 48;
-  return parse_number(s, i + 1, acc * 10 + digit);
+    if i >= flint_rt_str_len(s) {
+        return acc;
+    };
+    let digit = flint_rt_str_at(s, i) - 48;
+    return parse_number(s, i + 1, acc * 10 + digit);
 }
-
 // The formats the renderer accepts, and the walk that answers whether a name
 // is one of them.
+
 fn is_format(s: string): int {
-  if s == "a3" { return 1; };
-  if s == "a4" { return 1; };
-  if s == "a5" { return 1; };
-  if s == "legal" { return 1; };
-  if s == "letter" { return 1; };
-  if s == "tabloid" { return 1; };
-  return 0;
+    if s == "a3" {
+        return 1;
+    };
+    if s == "a4" {
+        return 1;
+    };
+    if s == "a5" {
+        return 1;
+    };
+    if s == "legal" {
+        return 1;
+    };
+    if s == "letter" {
+        return 1;
+    };
+    if s == "tabloid" {
+        return 1;
+    };
+    return 0;
 }
-
 fn format_error(v: string): string {
-  return "unknown format \"" + v + "\". try: a3, a4, a5, legal, letter, tabloid";
+    return "unknown format \"" + v + "\". try: a3, a4, a5, legal, letter, tabloid";
 }
-
 // The probes the page audit accepts.
+
 fn is_probe(s: string): int {
-  if s == "gaps" { return 1; };
-  if s == "fonts" { return 1; };
-  return 0;
+    if s == "gaps" {
+        return 1;
+    };
+    if s == "fonts" {
+        return 1;
+    };
+    return 0;
 }
-
 fn probe_error(v: string): string {
-  return "--probe takes one of gaps, fonts, got \"" + v + "\"";
+    return "--probe takes one of gaps, fonts, got \"" + v + "\"";
 }
-
 // Whether a page-range piece is a number or a range, as the renderer's rule
 // spells it: a digit from one to nine, more digits, and an optional dash with
 // the same shape again.
+
 fn piece_ok(p: string): int {
-  if starts_digit_nine(p, 0) == 0 { return 0; };
-  let digits_end = digits_from(p, 0);
-  if digits_end >= flint_rt_str_len(p) { return 1; };
-  if flint_rt_str_at(p, digits_end) != 45 { return 0; };
-  if starts_digit_nine(p, digits_end + 1) == 0 { return 0; };
-  let tail = digits_from(p, digits_end + 1);
-  if tail >= flint_rt_str_len(p) { return 1; };
-  return 0;
+    if starts_digit_nine(p, 0) == 0 {
+        return 0;
+    };
+    let digits_end = digits_from(p, 0);
+    if digits_end >= flint_rt_str_len(p) {
+        return 1;
+    };
+    if flint_rt_str_at(p, digits_end) != 45 {
+        return 0;
+    };
+    if starts_digit_nine(p, digits_end + 1) == 0 {
+        return 0;
+    };
+    let tail = digits_from(p, digits_end + 1);
+    if tail >= flint_rt_str_len(p) {
+        return 1;
+    };
+    return 0;
 }
-
 // Whether the byte at an index is a digit from one to nine.
+
 fn starts_digit_nine(p: string, i: int): int {
-  if i >= flint_rt_str_len(p) { return 0; };
-  let b = flint_rt_str_at(p, i);
-  if b >= 49 { if b <= 57 { return 1; } };
-  return 0;
+    if i >= flint_rt_str_len(p) {
+        return 0;
+    };
+    let b = flint_rt_str_at(p, i);
+    if b >= 49 {
+        if b <= 57 {
+            return 1;
+        }
+    };
+    return 0;
 }
-
 // The index past the run of digits that begins at an index.
+
 fn digits_from(p: string, i: int): int {
-  if i >= flint_rt_str_len(p) { return i; };
-  if is_digit(flint_rt_at_byte(p, i)) == 0 { return i; };
-  return digits_from(p, i + 1);
+    if i >= flint_rt_str_len(p) {
+        return i;
+    };
+    if is_digit(flint_rt_at_byte(p, i)) == 0 {
+        return i;
+    };
+    return digits_from(p, i + 1);
 }
-
-fn flint_rt_at_byte(s: string, i: int): int { return flint_rt_str_at(s, i); }
-
+fn flint_rt_at_byte(s: string, i: int): int {
+    return flint_rt_str_at(s, i);
+}
 // The number a page-range piece holds, for the rule that a range starts before
 // it ends.
-fn piece_number(p: string): int { return parse_number(p, 0, 0); }
 
+fn piece_number(p: string): int {
+    return parse_number(p, 0, 0);
+}
 // The problem with a page-ranges string, or an empty string when there is none.
+
 fn ranges_problem(parts: [string], index: int): string {
-  if index >= flint_rt_block_len(parts) { return ""; };
-  let piece = flint_rt_str_trim(parts[index]);
-  if piece_ok(piece) == 0 {
-    return "\"" + piece + "\" is not a page number or a range";
-  };
-  // A range that starts at two digits or more is checked for its order, and a
-  // single number has nothing to order.
-  let dash = flint_rt_str_index_of(piece, "-");
-  if dash >= 0 {
-    let from = flint_rt_str_slice(piece, 0, dash);
-    let to = flint_rt_str_slice(piece, dash + 1, flint_rt_str_len(piece));
-    if piece_number(from) > piece_number(to) {
-      return "the range \"" + piece + "\" starts after it ends";
+    if index >= flint_rt_block_len(parts) {
+        return "";
     };
-  };
-  return ranges_problem(parts, index + 1);
+    let piece = flint_rt_str_trim((parts)[index]);
+    if piece_ok(piece) == 0 {
+        return "\"" + piece + "\" is not a page number or a range";
+    };
+    let dash = flint_rt_str_index_of(piece, "-");
+    if dash >= 0 {
+        let from = flint_rt_str_slice(piece, 0, dash);
+        let to = flint_rt_str_slice(piece, dash + 1, flint_rt_str_len(piece));
+        if piece_number(from) > piece_number(to) {
+            return "the range \"" + piece + "\" starts after it ends";
+        }
+    };
+    return ranges_problem(parts, index + 1);
 }
-
+// A range that starts at two digits or more is checked for its order, and a
+// single number has nothing to order.
 // The normalized page-ranges value: the pieces, trimmed, joined again.
-fn ranges_normalized(parts: [string], index: int, acc: string): string {
-  if index >= flint_rt_block_len(parts) { return acc; };
-  let piece = flint_rt_str_trim(parts[index]);
-  if index == 0 { return ranges_normalized(parts, index + 1, piece); };
-  return ranges_normalized(parts, index + 1, acc + "," + piece);
-}
 
+fn ranges_normalized(parts: [string], index: int, acc: string): string {
+    if index >= flint_rt_block_len(parts) {
+        return acc;
+    };
+    let piece = flint_rt_str_trim((parts)[index]);
+    if index == 0 {
+        return ranges_normalized(parts, index + 1, piece);
+    };
+    return ranges_normalized(parts, index + 1, acc + "," + piece);
+}
 // ---------------------------------------------------------------------------
 // The handlers. Each takes the options so far and answers with a step, and
 // each writes a new options record rather than changing the one it was given.
 // ---------------------------------------------------------------------------
 
 fn set_help(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, help: 1 }, 1);
+    return step_next({ help: 1, ..o }, 1);
 }
-
 fn set_out(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, out: v }, 2);
+    return step_next({ out: v, ..o }, 2);
 }
-
 fn set_format(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let name = flint_rt_str_to_lower(flint_rt_str_trim(v));
-  if is_format(name) == 0 { return step_error(o, format_error(name)); };
-  return step_next({ ..o, format: name }, 2);
+    let name = flint_rt_str_to_lower(flint_rt_str_trim(v));
+    if is_format(name) == 0 {
+        return step_error(o, format_error(name));
+    };
+    return step_next({ format: name, ..o }, 2);
 }
-
 fn set_landscape(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, landscape: 1 }, 1);
+    return step_next({ landscape: 1, ..o }, 1);
 }
-
 // The margin rule is the one that reads the next argument itself, because a
 // value that looks like a flag is refused while a negative number is not.
-fn set_margin(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  if flint_rt_str_len(v) == 0 { return step_error(o, "option --margin needs a value"); };
-  if looks_like_flag(v) == 1 { return step_error(o, "option --margin needs a value"); };
-  return step_next({ ..o, margin: v }, 2);
-}
 
-fn looks_like_flag(v: string): int {
-  if flint_rt_str_starts_with(v, "-") == false { return 0; };
-  // A negative number or a decimal is a value, so the character past the dash
-  // decides rather than the dash alone.
-  if flint_rt_str_len(v) < 2 { return 1; };
-  let second = flint_rt_str_at(v, 1);
-  if second == 46 { return 0; };
-  if is_digit(second) == 1 { return 0; };
-  return 1;
+fn set_margin(o: Opts, rest: [string], i: int, a: string, v: string): Step {
+    if flint_rt_str_len(v) == 0 {
+        return step_error(o, "option --margin needs a value");
+    };
+    if looks_like_flag(v) == 1 {
+        return step_error(o, "option --margin needs a value");
+    };
+    return step_next({ margin: v, ..o }, 2);
 }
+fn looks_like_flag(v: string): int {
+    if flint_rt_str_starts_with(v, "-") == false {
+        return 0;
+    };
+    if flint_rt_str_len(v) < 2 {
+        return 1;
+    };
+    let second = flint_rt_str_at(v, 1);
+    if second == 46 {
+        return 0;
+    };
+    if is_digit(second) == 1 {
+        return 0;
+    };
+    return 1;
+}
+// A negative number or a decimal is a value, so the character past the dash
+// decides rather than the dash alone.
 
 fn set_network(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, allowNetwork: 1 }, 1);
+    return step_next({ allowNetwork: 1, ..o }, 1);
 }
-
 fn set_root(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, root: v }, 2);
+    return step_next({ root: v, ..o }, 2);
 }
-
 fn set_auth(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  if flint_rt_str_includes(v, ":") == false { return step_error(o, "--auth takes user:password"); };
-  return step_next({ ..o, auth: v }, 2);
+    if flint_rt_str_includes(v, ":") == false {
+        return step_error(o, "--auth takes user:password");
+    };
+    return step_next({ auth: v, ..o }, 2);
 }
-
 fn set_no_background(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, background: 0 }, 1);
+    return step_next({ background: 0, ..o }, 1);
 }
-
 fn set_no_script(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, noScript: 1 }, 1);
+    return step_next({ noScript: 1, ..o }, 1);
 }
-
 fn set_settle(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let n = whole_number(v);
-  if n < 0 { return step_error(o, "--settle needs a whole number of milliseconds, got \"" + v + "\""); };
-  return step_next({ ..o, settleMs: n }, 2);
+    let n = whole_number(v);
+    if n < 0 {
+        return step_error(o, "--settle needs a whole number of milliseconds, got \"" + v + "\"");
+    };
+    return step_next({ settleMs: n, ..o }, 2);
 }
-
 fn set_max_image_ppi(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  if all_digits(v, 0) == 0 {
-    return step_error(o, "--max-image-ppi needs a whole number, got \"" + v + "\"");
-  };
-  return step_next({ ..o, maxImagePpi: parse_number(v, 0, 0) }, 2);
+    if all_digits(v, 0) == 0 {
+        return step_error(o, "--max-image-ppi needs a whole number, got \"" + v + "\"");
+    };
+    return step_next({ maxImagePpi: parse_number(v, 0, 0), ..o }, 2);
 }
-
 fn set_render_timeout(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let n = whole_number(v);
-  if n < 1000 { return step_error(o, "--timeout needs at least 1000ms, got \"" + v + "\""); };
-  return step_next({ ..o, timeoutMs: n }, 2);
+    let n = whole_number(v);
+    if n < 1000 {
+        return step_error(o, "--timeout needs at least 1000ms, got \"" + v + "\"");
+    };
+    return step_next({ timeoutMs: n, ..o }, 2);
 }
-
 // The three text flags all refuse an empty value, because a blank name is a
 // mistake the parser catches where it is written.
-fn set_text(o: Opts, v: string, what: string, wants: string): Opts {
-  if flint_rt_str_len(flint_rt_str_trim(v)) == 0 {
-    return { ..o, error: "--" + what + " needs " + wants };
-  };
-  return { ..o, error: "" };
-}
 
-fn set_author(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let checked = set_text(o, v, "author", "a name");
-  // The field is written before the check, because the original assigns first
-  // and refuses second, so an error still reports what the parser read.
-  if flint_rt_str_len(checked.error) > 0 {
-    return step_error({ ..o, author: v }, checked.error);
-  };
-  return step_next({ ..o, author: v }, 2);
+fn set_text(o: Opts, v: string, what: string, wants: string): Opts {
+    if flint_rt_str_len(flint_rt_str_trim(v)) == 0 {
+        return { error: "--" + what + " needs " + wants, ..o };
+    };
+    return { error: "", ..o };
 }
+fn set_author(o: Opts, rest: [string], i: int, a: string, v: string): Step {
+    let checked = set_text(o, v, "author", "a name");
+    if flint_rt_str_len(checked.error) > 0 {
+        return step_error({ author: v, ..o }, checked.error);
+    };
+    return step_next({ author: v, ..o }, 2);
+}
+// The field is written before the check, because the original assigns first
+// and refuses second, so an error still reports what the parser read.
 
 fn set_subject(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let checked = set_text(o, v, "subject", "text");
-  // The field is written before the check, because the original assigns first
-  // and refuses second, so an error still reports what the parser read.
-  if flint_rt_str_len(checked.error) > 0 {
-    return step_error({ ..o, subject: v }, checked.error);
-  };
-  return step_next({ ..o, subject: v }, 2);
+    let checked = set_text(o, v, "subject", "text");
+    if flint_rt_str_len(checked.error) > 0 {
+        return step_error({ subject: v, ..o }, checked.error);
+    };
+    return step_next({ subject: v, ..o }, 2);
 }
+// The field is written before the check, because the original assigns first
+// and refuses second, so an error still reports what the parser read.
 
 fn set_keywords(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let checked = set_text(o, v, "keywords", "text");
-  // The field is written before the check, because the original assigns first
-  // and refuses second, so an error still reports what the parser read.
-  if flint_rt_str_len(checked.error) > 0 {
-    return step_error({ ..o, keywords: v }, checked.error);
-  };
-  return step_next({ ..o, keywords: v }, 2);
+    let checked = set_text(o, v, "keywords", "text");
+    if flint_rt_str_len(checked.error) > 0 {
+        return step_error({ keywords: v, ..o }, checked.error);
+    };
+    return step_next({ keywords: v, ..o }, 2);
 }
+// The field is written before the check, because the original assigns first
+// and refuses second, so an error still reports what the parser read.
 
 fn set_before_print(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let checked = set_text(o, v, "before-print", "an expression");
-  // The field is written before the check, because the original assigns first
-  // and refuses second, so an error still reports what the parser read.
-  if flint_rt_str_len(checked.error) > 0 {
-    return step_error({ ..o, beforePrint: v }, checked.error);
-  };
-  return step_next({ ..o, beforePrint: v }, 2);
+    let checked = set_text(o, v, "before-print", "an expression");
+    if flint_rt_str_len(checked.error) > 0 {
+        return step_error({ beforePrint: v, ..o }, checked.error);
+    };
+    return step_next({ beforePrint: v, ..o }, 2);
 }
+// The field is written before the check, because the original assigns first
+// and refuses second, so an error still reports what the parser read.
 
 fn set_page_ranges(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  let parts = flint_rt_str_split(v, ",");
-  let problem = ranges_problem(parts, 0);
-  if flint_rt_str_len(problem) > 0 {
-    return step_error(o, "--page-ranges takes page numbers and ranges separated by commas, like \"1-3\" or \"1,4-6\"; " + problem);
-  };
-  return step_next({ ..o, pageRanges: ranges_normalized(parts, 0, "") }, 2);
+    let parts = flint_rt_str_split(v, ",");
+    let problem = ranges_problem(parts, 0);
+    if flint_rt_str_len(problem) > 0 {
+        return step_error(o, "--page-ranges takes page numbers and ranges separated by commas, like \"1-3\" or \"1,4-6\"; " + problem);
+    };
+    return step_next({ pageRanges: ranges_normalized(parts, 0, ""), ..o }, 2);
 }
-
 fn set_probe(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  if is_probe(v) == 0 { return step_error(o, probe_error(v)); };
-  return step_next({ ..o, probe: v }, 2);
+    if is_probe(v) == 0 {
+        return step_error(o, probe_error(v));
+    };
+    return step_next({ probe: v, ..o }, 2);
 }
-
 fn set_json(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, json: 1 }, 1);
+    return step_next({ json: 1, ..o }, 1);
 }
-
 fn set_quiet(o: Opts, rest: [string], i: int, a: string, v: string): Step {
-  return step_next({ ..o, quiet: 1 }, 1);
+    return step_next({ quiet: 1, ..o }, 1);
 }
-
 // The table. A map in the original, and a block of pairs here, with the lookup
 // a walk because Flint has no keyed lookup.
+
 fn table(): [Flag] {
-  return [
-    flag("-h", set_help, 0),
-    flag("--help", set_help, 0),
-    flag("-o", set_out, 1),
-    flag("--out", set_out, 1),
-    flag("--format", set_format, 1),
-    flag("--landscape", set_landscape, 0),
-    flag("--margin", set_margin, 1),
-    flag("--allow-network", set_network, 0),
-    flag("--root", set_root, 1),
-    flag("--auth", set_auth, 1),
-    flag("--no-background", set_no_background, 0),
-    flag("--no-script", set_no_script, 0),
-    flag("--settle", set_settle, 1),
-    flag("--max-image-ppi", set_max_image_ppi, 1),
-    flag("--timeout", set_render_timeout, 1),
-    flag("--author", set_author, 1),
-    flag("--subject", set_subject, 1),
-    flag("--keywords", set_keywords, 1),
-    flag("--before-print", set_before_print, 1),
-    flag("--page-ranges", set_page_ranges, 1),
-    flag("--probe", set_probe, 1),
-    flag("--json", set_json, 0),
-    flag("-q", set_quiet, 0),
-    flag("--quiet", set_quiet, 0),
-  ];
+    return [flag("-h", set_help, 0), flag("--help", set_help, 0), flag("-o", set_out, 1), flag("--out", set_out, 1), flag("--format", set_format, 1), flag("--landscape", set_landscape, 0), flag("--margin", set_margin, 1), flag("--allow-network", set_network, 0), flag("--root", set_root, 1), flag("--auth", set_auth, 1), flag("--no-background", set_no_background, 0), flag("--no-script", set_no_script, 0), flag("--settle", set_settle, 1), flag("--max-image-ppi", set_max_image_ppi, 1), flag("--timeout", set_render_timeout, 1), flag("--author", set_author, 1), flag("--subject", set_subject, 1), flag("--keywords", set_keywords, 1), flag("--before-print", set_before_print, 1), flag("--page-ranges", set_page_ranges, 1), flag("--probe", set_probe, 1), flag("--json", set_json, 0), flag("-q", set_quiet, 0), flag("--quiet", set_quiet, 0)];
 }
-
 fn lookup(flags: [Flag], name: string, index: int): int {
-  if index >= flint_rt_block_len(flags) { return 0 - 1; };
-  if flags[index].name == name { return index; };
-  return lookup(flags, name, index + 1);
+    if index >= flint_rt_block_len(flags) {
+        return 0 - 1;
+    };
+    if (flags)[index].name == name {
+        return index;
+    };
+    return lookup(flags, name, index + 1);
 }
-
-fn table_len(): int { return flint_rt_block_len(table()); }
-
-
+fn table_len(): int {
+    return flint_rt_block_len(table());
+}
 // ---------------------------------------------------------------------------
 // The tokenizer. It resolves a flag's value, applies the handler, and either
 // walks on or carries the failure to the end.
 // ---------------------------------------------------------------------------
-
 // The value a flag resolved from the next argument, with the reason it had no
 // value when it had none.
 // A flag as written, split at its equals sign when it carries one.
-type Split = { name: string, value: string, is_inline: int };
 
+type Split = { name: string, value: string, is_inline: int };
 // The split of a flag into its name and its inline value.
 //
 // \ is two arguments in the original's expanded array, and here the
 // value travels beside the flag, so the lookup sees the name and the handler
 // reads the value.
+
 fn split_flag(flags: [Flag], a: string): Split {
-  if flint_rt_str_starts_with(a, "--") == false {
-    return { name: a, value: "", is_inline: 0 };
-  };
-  let eq = flint_rt_str_index_of(a, "=");
-  if eq <= 2 {
-    return { name: a, value: "", is_inline: 0 };
-  };
-  let candidate = flint_rt_str_slice(a, 0, eq);
-  // A name the table does not hold is not a split at all, so the whole flag is
-  // reported as unknown rather than half of it being refused.
-  if lookup(flags, candidate, 0) < 0 {
-    return { name: a, value: "", is_inline: 0 };
-  };
-  return {
-    name: candidate,
-    value: flint_rt_str_slice(a, eq + 1, flint_rt_str_len(a)),
-    is_inline: 1
-  };
+    if flint_rt_str_starts_with(a, "--") == false {
+        return { name: a, value: "", is_inline: 0 };
+    };
+    let eq = flint_rt_str_index_of(a, "=");
+    if eq <= 2 {
+        return { name: a, value: "", is_inline: 0 };
+    };
+    let candidate = flint_rt_str_slice(a, 0, eq);
+    if lookup(flags, candidate, 0) < 0 {
+        return { name: a, value: "", is_inline: 0 };
+    };
+    return { name: candidate, value: flint_rt_str_slice(a, eq + 1, flint_rt_str_len(a)), is_inline: 1 };
 }
+// A name the table does not hold is not a split at all, so the whole flag is
+// reported as unknown rather than half of it being refused.
 
 type Value = { present: int, value: string, error: string };
-
 fn next_value(rest: [string], i: int, a: string): Value {
-  let j = i + 1;
-  if j >= flint_rt_block_len(rest) {
-    return { present: 0, value: "", error: "option " + a + " needs a value" };
-  };
-  let v = rest[j];
-  if flint_rt_str_starts_with(v, "-") {
-    return { present: 0, value: "", error: "option " + a + " needs a value" };
-  };
-  return { present: 1, value: v, error: "" };
+    let j = i + 1;
+    if j >= flint_rt_block_len(rest) {
+        return { present: 0, value: "", error: "option " + a + " needs a value" };
+    };
+    let v = (rest)[j];
+    if flint_rt_str_starts_with(v, "-") {
+        return { present: 0, value: "", error: "option " + a + " needs a value" };
+    };
+    return { present: 1, value: v, error: "" };
 }
-
 // The finished options, with the input resolved and the cross-field rules
 // applied.
-fn finish(o: Opts): Opts {
-  // A help flag short-circuits everything, because the program prints usage
-  // and stops.
-  if o.help == 1 { return o; };
-  if o.restCount > 1 {
-    return { ..o, error: "expected one input, got " + number_text(o.restCount) + ": " + o.restAll };
-  };
-  let with_input = { ..o, input: o.restFirst };
-  if flint_rt_str_len(with_input.input) == 0 {
-    return { ..with_input, error: "no input. pass a file, - for stdin, or a URL" };
-  };
-  if is_url(with_input.input) == 1 { return { ..with_input, allowNetwork: 1 }; };
-  // A margin only applies with a format, because the document's own page wins
-  // otherwise.
-  if flint_rt_str_len(with_input.margin) > 0 {
-    if flint_rt_str_len(with_input.format) == 0 {
-      return { ..with_input, error: "--margin only applies with --format, because the document's own @page wins otherwise" };
-    };
-  };
-  return with_input;
-}
 
+fn finish(o: Opts): Opts {
+    if o.help == 1 {
+        return o;
+    };
+    if o.restCount > 1 {
+        return { error: "expected one input, got " + number_text(o.restCount) + ": " + o.restAll, ..o };
+    };
+    let with_input = { input: o.restFirst, ..o };
+    if flint_rt_str_len(with_input.input) == 0 {
+        return { error: "no input. pass a file, - for stdin, or a URL", ..with_input };
+    };
+    if is_url(with_input.input) == 1 {
+        return { allowNetwork: 1, ..with_input };
+    };
+    if flint_rt_str_len(with_input.margin) > 0 {
+        if flint_rt_str_len(with_input.format) == 0 {
+            return { error: "--margin only applies with --format, because the document's own @page wins otherwise", ..with_input };
+        }
+    };
+    return with_input;
+}
+// A help flag short-circuits everything, because the program prints usage
+// and stops.
+// A margin only applies with a format, because the document's own page wins
+// otherwise.
 // The rest's first element, which is the one the finish rule reports and the
 // only one it can report, because a second rest is an error by then.
-fn first_rest(count: int, had: string, value: string): string {
-  if count > 0 { return had; };
-  return value;
-}
 
+fn first_rest(count: int, had: string, value: string): string {
+    if count > 0 {
+        return had;
+    };
+    return value;
+}
 // The rest joined the way the original's error message writes it, which is
 // every positional argument with a comma and a space between them.
+
 fn all_rest(count: int, had: string, value: string): string {
-  if count == 0 { return value; };
-  return had + ", " + value;
+    if count == 0 {
+        return value;
+    };
+    return had + ", " + value;
 }
-
 fn is_url(s: string): int {
-  if flint_rt_str_starts_with(s, "https://") { return 1; };
-  if flint_rt_str_starts_with(s, "http://") { return 1; };
-  return 0;
+    if flint_rt_str_starts_with(s, "https://") {
+        return 1;
+    };
+    if flint_rt_str_starts_with(s, "http://") {
+        return 1;
+    };
+    return 0;
 }
-
 fn number_text(v: int): string {
-  if v == 0 { return "0"; };
-  if v == 1 { return "1"; };
-  if v == 2 { return "2"; };
-  if v == 3 { return "3"; };
-  if v == 4 { return "4"; };
-  if v == 5 { return "5"; };
-  if v == 6 { return "6"; };
-  if v == 7 { return "7"; };
-  if v == 8 { return "8"; };
-  if v == 9 { return "9"; };
-  return "";
+    if v == 0 {
+        return "0";
+    };
+    if v == 1 {
+        return "1";
+    };
+    if v == 2 {
+        return "2";
+    };
+    if v == 3 {
+        return "3";
+    };
+    if v == 4 {
+        return "4";
+    };
+    if v == 5 {
+        return "5";
+    };
+    if v == 6 {
+        return "6";
+    };
+    if v == 7 {
+        return "7";
+    };
+    if v == 8 {
+        return "8";
+    };
+    if v == 9 {
+        return "9";
+    };
+    return "";
 }
-
 // One step of the walk over the arguments.
+
 fn walk(o: Opts, rest: [string], i: int, flags: [Flag]): Opts {
-  if i >= flint_rt_block_len(rest) { return finish(o); };
-  let a = rest[i];
-  let split = split_flag(flags, a);
-  let found = lookup(flags, split.name, 0);
-  if found >= 0 {
-    let step = apply_at(flags, found, o, rest, i, split);
-    if step.kind == 3 { return { ..step.opts, error: step.error, thrown: step.thrown }; };
-    if step.kind == 2 {
-      // A value that is not a flag belongs to the rest, and the rest's count
-      // and first element are what the finish rule reads.
-      let counted = { ..step.opts, restCount: step.opts.restCount + 1, restFirst: first_rest(step.opts.restCount, step.opts.restFirst, step.value) };
-      return walk(counted, rest, i + step.consumed, flags);
+    if i >= flint_rt_block_len(rest) {
+        return finish(o);
     };
-    return walk(step.opts, rest, i + step.consumed, flags);
-  };
-  // An unknown flag that begins with a dash is refused, and anything else is a
-  // positional argument.
-  if flint_rt_str_starts_with(a, "-") {
-    if a != "-" {
-      return { ..o, error: "unknown option \"" + a + "\"" };
+    let a = (rest)[i];
+    let split = split_flag(flags, a);
+    let found = lookup(flags, split.name, 0);
+    if found >= 0 {
+        let step = apply_at(flags, found, o, rest, i, split);
+        if step.kind == 3 {
+            return { error: step.error, thrown: step.thrown, ..step.opts };
+        };
+        if step.kind == 2 {
+            let counted = { restCount: step.opts.restCount + 1, restFirst: first_rest(step.opts.restCount, step.opts.restFirst, step.value), ..step.opts };
+            return walk(counted, rest, i + step.consumed, flags);
+        };
+        return walk(step.opts, rest, i + step.consumed, flags);
     };
-  };
-  let counted = { ..o, restCount: o.restCount + 1, restFirst: first_rest(o.restCount, o.restFirst, a), restAll: all_rest(o.restCount, o.restAll, a) };
-  return walk(counted, rest, i + 1, flags);
+    if flint_rt_str_starts_with(a, "-") {
+        if a != "-" {
+            return { error: "unknown option \"" + a + "\"", ..o };
+        }
+    };
+    let counted = { restCount: o.restCount + 1, restFirst: first_rest(o.restCount, o.restFirst, a), restAll: all_rest(o.restCount, o.restAll, a), ..o };
+    return walk(counted, rest, i + 1, flags);
 }
-
+// A value that is not a flag belongs to the rest, and the rest's count
+// and first element are what the finish rule reads.
+// An unknown flag that begins with a dash is refused, and anything else is a
+// positional argument.
 // Apply the handler a table entry names, with the value it resolved.
+
 fn apply_at(flags: [Flag], found: int, o: Opts, rest: [string], i: int, split: Split): Step {
-  let a = split.name;
-  let handler = flags[found].run;
-  // The margin rule reads the next argument itself, because a value that
-  // looks like a flag is refused for it and accepted for the others.
-  if handler == set_margin {
-    return set_margin(o, rest, i, a, margin_value(rest, i));
-  };
-  if flags[found].wants == 0 {
-    // A flag that reads no value moves one argument whatever the next one is,
-    // which is what keeps `--quiet --json p.html` from reading `--json` as a
-    // value.
-    let step = handler(o, rest, i, a, "");
-    // An error step already carries the options the handler reached, so it is
-    // returned as it stands rather than rebuilt from the ones before.
-    if flint_rt_str_len(step.error) > 0 { return step; };
+    let a = split.name;
+    let handler = (flags)[found].run;
+    if handler == set_margin {
+        return set_margin(o, rest, i, a, margin_value(rest, i));
+    };
+    if (flags)[found].wants == 0 {
+        let step = handler(o, rest, i, a, "");
+        if flint_rt_str_len(step.error) > 0 {
+            return step;
+        };
+        return step;
+    };
+    if split.is_inline == 1 {
+        let with_flag = handler(o, rest, i, a, split.value);
+        if flint_rt_str_len(with_flag.error) > 0 {
+            return step_error(o, with_flag.error);
+        };
+        return step_next(with_flag.opts, 1);
+    };
+    let value = next_value(rest, i, a);
+    if flint_rt_str_len(value.error) > 0 {
+        return step_error_thrown(o, value.error);
+    };
+    let step = handler(o, rest, i, a, value.value);
+    if flint_rt_str_len(step.error) > 0 {
+        return step;
+    };
+    if value.present == 1 {
+        if step.consumed == 2 {
+            return step;
+        };
+        return step_next(step.opts, 2);
+    };
     return step;
-  };
-  // An inline value stands where the next argument would have, so the handler
-  // reads it and the walk moves one place rather than two.
-  if split.is_inline == 1 {
-    let with_flag = handler(o, rest, i, a, split.value);
-    if flint_rt_str_len(with_flag.error) > 0 { return step_error(o, with_flag.error); };
-    return step_next(with_flag.opts, 1);
-  };
-  let value = next_value(rest, i, a);
-  if flint_rt_str_len(value.error) > 0 { return step_error_thrown(o, value.error); };
-  let step = handler(o, rest, i, a, value.value);
-  if flint_rt_str_len(step.error) > 0 { return step; };
-  if value.present == 1 {
-    if step.consumed == 2 { return step; };
-    return step_next(step.opts, 2);
-  };
-  return step;
 }
-
+// The margin rule reads the next argument itself, because a value that
+// looks like a flag is refused for it and accepted for the others.
+// A flag that reads no value moves one argument whatever the next one is,
+// which is what keeps `--quiet --json p.html` from reading `--json` as a
+// value.
+// An error step already carries the options the handler reached, so it is
+// returned as it stands rather than rebuilt from the ones before.
+// An inline value stands where the next argument would have, so the handler
+// reads it and the walk moves one place rather than two.
 // The value the margin rule sees: the next argument, whatever it looks like.
-fn margin_value(rest: [string], i: int): string {
-  let j = i + 1;
-  if j >= flint_rt_block_len(rest) { return ""; };
-  return rest[j];
-}
 
+fn margin_value(rest: [string], i: int): string {
+    let j = i + 1;
+    if j >= flint_rt_block_len(rest) {
+        return "";
+    };
+    return (rest)[j];
+}
 // The inline form: `--flag=value` is two arguments in the original's expanded
 // array, and here the value travels beside the flag instead.
+
 fn inline_value(rest: [string], i: int, a: string): string {
-  if flint_rt_str_starts_with(a, "--") == false { return ""; };
-  let eq = flint_rt_str_index_of(a, "=");
-  if eq <= 2 { return ""; };
-  return flint_rt_str_slice(a, eq + 1, flint_rt_str_len(a));
+    if flint_rt_str_starts_with(a, "--") == false {
+        return "";
+    };
+    let eq = flint_rt_str_index_of(a, "=");
+    if eq <= 2 {
+        return "";
+    };
+    return flint_rt_str_slice(a, eq + 1, flint_rt_str_len(a));
 }
-
-
 // ---------------------------------------------------------------------------
 // The cases, and one line of output per case.
 // ---------------------------------------------------------------------------
 
 fn cases(): [[string]] {
-  return [
-    ["page.html"],
-    [],
-    ["a.html", "b.html"],
-    ["--out", "x.pdf", "p.html"],
-    ["--out=x.pdf", "p.html"],
-    ["-o", "y.pdf", "p.html"],
-    ["--format", "a4", "p.html"],
-    ["--format", "A4", "p.html"],
-    ["--format", "a4", "--out", "z.pdf", "p.html"],
-    ["--format", "a9", "p.html"],
-    ["--landscape", "p.html"],
-    ["--allow-network", "p.html"],
-    ["--no-background", "p.html"],
-    ["--no-script", "p.html"],
-    ["--json", "p.html"],
-    ["-q", "p.html"],
-    ["--quiet", "--json", "p.html"],
-    ["--root", "https://x.test", "p.html"],
-    ["--auth", "u:p", "p.html"],
-    ["--auth", "nopassword", "p.html"],
-    ["--author", "Ada", "p.html"],
-    ["--author", "  ", "p.html"],
-    ["--subject", "A subject", "p.html"],
-    ["--subject", " ", "p.html"],
-    ["--keywords", "a, b", "p.html"],
-    ["--keywords", "", "p.html"],
-    ["--before-print", "document.body.classList.add(\"x\")", "p.html"],
-    ["--settle", "250", "p.html"],
-    ["--settle", "soon", "p.html"],
-    ["--timeout", "5000", "p.html"],
-    ["--timeout", "999", "p.html"],
-    ["--timeout", "abc", "p.html"],
-    ["--max-image-ppi", "150", "p.html"],
-    ["--max-image-ppi", "lots", "p.html"],
-    ["--probe", "gaps", "p.html"],
-    ["--probe", "fonts", "p.html"],
-    ["--probe", "nope", "p.html"],
-    ["--margin", "15mm", "p.html"],
-    ["--margin", "15mm", "--format", "a4", "p.html"],
-    ["--margin", "--json", "p.html"],
-    ["--margin"],
-    ["--page-ranges", "1-3,4-6", "p.html"],
-    ["--page-ranges", " 1-3 , 4-6 ", "p.html"],
-    ["--page-ranges", "1-0", "p.html"],
-    ["--page-ranges", "0", "p.html"],
-    ["--help", "p.html"],
-    ["--help"],
-    ["-h"],
-    ["--frobnicate", "f.html"],
-    ["-x", "p.html"],
-    ["https://example.com"],
-    ["http://x.test/a.html"],
-    ["-", "p.html"],
-    ["--out", "-", "p.html"],
-    ["--out", "-weird.pdf", "p.html"],
-    ["--settle=0", "p.html"],
-    ["--timeout=1000", "p.html"],
-    ["--settle", "0", "-q", "p.html"],
-    ["p.html", "--json"],
-    ["--json", "--json", "p.html"]
-  ];
+    return [["page.html"], [], ["a.html", "b.html"], ["--out", "x.pdf", "p.html"], ["--out=x.pdf", "p.html"], ["-o", "y.pdf", "p.html"], ["--format", "a4", "p.html"], ["--format", "A4", "p.html"], ["--format", "a4", "--out", "z.pdf", "p.html"], ["--format", "a9", "p.html"], ["--landscape", "p.html"], ["--allow-network", "p.html"], ["--no-background", "p.html"], ["--no-script", "p.html"], ["--json", "p.html"], ["-q", "p.html"], ["--quiet", "--json", "p.html"], ["--root", "https://x.test", "p.html"], ["--auth", "u:p", "p.html"], ["--auth", "nopassword", "p.html"], ["--author", "Ada", "p.html"], ["--author", "  ", "p.html"], ["--subject", "A subject", "p.html"], ["--subject", " ", "p.html"], ["--keywords", "a, b", "p.html"], ["--keywords", "", "p.html"], ["--before-print", "document.body.classList.add(\"x\")", "p.html"], ["--settle", "250", "p.html"], ["--settle", "soon", "p.html"], ["--timeout", "5000", "p.html"], ["--timeout", "999", "p.html"], ["--timeout", "abc", "p.html"], ["--max-image-ppi", "150", "p.html"], ["--max-image-ppi", "lots", "p.html"], ["--probe", "gaps", "p.html"], ["--probe", "fonts", "p.html"], ["--probe", "nope", "p.html"], ["--margin", "15mm", "p.html"], ["--margin", "15mm", "--format", "a4", "p.html"], ["--margin", "--json", "p.html"], ["--margin"], ["--page-ranges", "1-3,4-6", "p.html"], ["--page-ranges", " 1-3 , 4-6 ", "p.html"], ["--page-ranges", "1-0", "p.html"], ["--page-ranges", "0", "p.html"], ["--help", "p.html"], ["--help"], ["-h"], ["--frobnicate", "f.html"], ["-x", "p.html"], ["https://example.com"], ["http://x.test/a.html"], ["-", "p.html"], ["--out", "-", "p.html"], ["--out", "-weird.pdf", "p.html"], ["--settle=0", "p.html"], ["--timeout=1000", "p.html"], ["--settle", "0", "-q", "p.html"], ["p.html", "--json"], ["--json", "--json", "p.html"]];
 }
-
-fn sp(): unit { flint_rt_put_byte(32); }
-
-fn print_text(s: string): unit { flint_rt_put_str(text(s)); }
-
-fn print_int(v: int): unit { flint_rt_put_i64(v); }
-
+fn sp(): unit {
+    flint_rt_put_byte(32);
+}
+fn print_text(s: string): unit {
+    flint_rt_put_str(text(s));
+}
+fn print_int(v: int): unit {
+    flint_rt_put_i64(v);
+}
 fn print_line(n: int, o: Opts): unit {
-  print_int(n);
-  sp();
-  // A failure the original raises prints with a T, and one it returns prints
-  // with an E, so the two shapes stay distinguishable across the port.
-  // A failure the original raises by throwing abandons the options entirely,
-  // so only the line number and the mark print.
-  if o.thrown == 1 {
-    flint_rt_put_str("T:");
-    flint_rt_put_str(o.error);
-    nl();
-  } else {
-  if flint_rt_str_len(o.error) > 0 {
-    flint_rt_put_str("E:");
-    flint_rt_put_str(o.error);
-  } else {
-    flint_rt_put_str("-");
-  };
-  sp();
-  print_text(o.input);
-  sp();
-  print_text(o.out);
-  sp();
-  print_text(o.format);
-  sp();
-  print_int(flag_of(o.landscape));
-  sp();
-  print_int(flag_of(o.allowNetwork));
-  sp();
-  print_int(flag_of(o.background));
-  sp();
-  print_int(flag_of(o.noScript));
-  sp();
-  print_int(o.settleMs);
-  sp();
-  print_int(o.timeoutMs);
-  sp();
-  print_int(o.maxImagePpi);
-  sp();
-  print_int(flag_of(o.json));
-  sp();
-  print_int(flag_of(o.quiet));
-  sp();
-  print_text(o.margin);
-  sp();
-  print_text(o.auth);
-  sp();
-  print_text(o.probe);
-  sp();
-  print_text(o.root);
-  sp();
-  print_text(o.author);
-  sp();
-  print_text(o.subject);
-  sp();
-  print_text(o.keywords);
-  sp();
-  print_text(o.beforePrint);
-  sp();
-  print_text(o.pageRanges);
-  sp();
-  print_int(flag_of(o.help));
-  nl();
-  };
+    print_int(n);
+    sp();
+    if o.thrown == 1 {
+        flint_rt_put_str("T:");
+        flint_rt_put_str(o.error);
+        nl();
+    } else {
+        if flint_rt_str_len(o.error) > 0 {
+            flint_rt_put_str("E:");
+            flint_rt_put_str(o.error);
+        } else {
+            flint_rt_put_str("-");
+        };
+        sp();
+        print_text(o.input);
+        sp();
+        print_text(o.out);
+        sp();
+        print_text(o.format);
+        sp();
+        print_int(flag_of(o.landscape));
+        sp();
+        print_int(flag_of(o.allowNetwork));
+        sp();
+        print_int(flag_of(o.background));
+        sp();
+        print_int(flag_of(o.noScript));
+        sp();
+        print_int(o.settleMs);
+        sp();
+        print_int(o.timeoutMs);
+        sp();
+        print_int(o.maxImagePpi);
+        sp();
+        print_int(flag_of(o.json));
+        sp();
+        print_int(flag_of(o.quiet));
+        sp();
+        print_text(o.margin);
+        sp();
+        print_text(o.auth);
+        sp();
+        print_text(o.probe);
+        sp();
+        print_text(o.root);
+        sp();
+        print_text(o.author);
+        sp();
+        print_text(o.subject);
+        sp();
+        print_text(o.keywords);
+        sp();
+        print_text(o.beforePrint);
+        sp();
+        print_text(o.pageRanges);
+        sp();
+        print_int(flag_of(o.help));
+        nl();
+    }
 }
+// A failure the original raises prints with a T, and one it returns prints
+// with an E, so the two shapes stay distinguishable across the port.
+// A failure the original raises by throwing abandons the options entirely,
+// so only the line number and the mark print.
 
 fn run_case(n: int): unit {
-  let argv = cases()[n];
-  let flags = table();
-  let parsed = walk(defaults(), argv, 0, flags);
-  print_line(n + 1, parsed);
+    let argv = (cases())[n];
+    let flags = table();
+    let parsed = walk(defaults(), argv, 0, flags);
+    print_line(n + 1, parsed);
 }
-
 fn main(): unit {
-  let total = flint_rt_block_len(cases());
-  for n in 0..total {
-    run_case(n);
-  };
-  // The flag names, in the order the handler table records them, and only the
-  // long forms because a short form is the same handler under another name.
-  flint_rt_put_str("flags ");
-  print_names(table(), 0, 0);
-  nl();
+    let total = flint_rt_block_len(cases());
+        for n in 0..total {
+        run_case(n);
+    }
+    flint_rt_put_str("flags ");
+    print_names(table(), 0, 0);
+    nl();
 }
+// The flag names, in the order the handler table records them, and only the
+// long forms because a short form is the same handler under another name.
 
 fn print_names(flags: [Flag], index: int, seen: int): unit {
-  // The original reports the long forms only, because a short form is the same
-  // handler under another name.
-  if index >= flint_rt_block_len(flags) {
-    // Nothing left to name, and a `return` with no value is not an expression
-    // the language writes, so the walk stops by running out of work.
-    let done = 0;
-  } else {
-    if flint_rt_str_starts_with(flags[index].name, "--") {
-      // A comma goes before every name but the first one printed, so a short
-      // form skipped at the start leaves no leading comma behind.
-      if seen > 0 { flint_rt_put_str(","); };
-      flint_rt_put_str(flags[index].name);
-      print_names(flags, index + 1, seen + 1);
+    if index >= flint_rt_block_len(flags) {
+        let done = 0;
     } else {
-      print_names(flags, index + 1, seen);
-    };
-  };
+        if flint_rt_str_starts_with((flags)[index].name, "--") {
+            if seen > 0 {
+                flint_rt_put_str(",");
+            };
+            flint_rt_put_str((flags)[index].name);
+            print_names(flags, index + 1, seen + 1);
+        } else {
+            print_names(flags, index + 1, seen);
+        }
+    }
 }
+// The original reports the long forms only, because a short form is the same
+// handler under another name.
+// Nothing left to name, and a `return` with no value is not an expression
+// the language writes, so the walk stops by running out of work.
+// A comma goes before every name but the first one printed, so a short
+// form skipped at the start leaves no leading comma behind.
 
 main();

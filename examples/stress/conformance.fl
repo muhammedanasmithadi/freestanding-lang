@@ -5,171 +5,154 @@
 // the nesting depth, the empty cases, and the two ends of a comparison.
 
 use "../design/prelude.fl";
-
 type Leaf = { v: int };
 type Mid = { leaf: Leaf, tag: string };
 type Top = { mid: Mid, note: Option(string) };
 type Entry = { key: string, value: int };
-
 // ---------------------------------------------------------------------------
 // Arithmetic at the limits.
 // ---------------------------------------------------------------------------
 
-fn over_int(): int { return 0 - 9223372036854775807 - 1; }
-fn under_int(): int { return 9223372036854775807; }
-
+fn over_int(): int {
+    return 0 - 9223372036854775807 - 1;
+}
+fn under_int(): int {
+    return 9223372036854775807;
+}
 // ---------------------------------------------------------------------------
 // The escapes a string literal carries.
 // ---------------------------------------------------------------------------
 
 fn main(): unit {
-  // The largest and the smallest word, and the two sums that leave them.
-  assert under_int() == 9223372036854775807, "the maximum";
-  assert over_int() == 0 - 9223372036854775807 - 1, "the minimum";
-  assert under_int() - 1 == 9223372036854775806, "one below the maximum";
-  assert over_int() + 1 == 0 - 9223372036854775807, "one above the minimum";
-
-  // Division truncates toward zero, from both sides, and the remainder keeps
-  // the dividend's sign.
-  assert 7 / 2 == 3, "positive division truncates";
-  assert 0 - 7 / 2 == -3, "negative division truncates toward zero";
-  assert 7 % 3 == 1, "a positive remainder";
-  assert 0 - 7 % 3 == -1, "a negative remainder keeps the dividend's sign";
-  assert 9 / 3 == 3, "an exact division";
-  assert 9 % 3 == 0, "an exact remainder is zero";
-  assert 1 / 3 == 0, "a small dividend truncates to zero";
-  assert 0 - 1 / 3 == 0, "a small negative dividend truncates to zero";
-
-  // Comparison, on both sides of every boundary.
-  assert 0 - 1 < 0, "a negative is less than zero";
-  assert 0 < 1, "zero is less than a positive";
-  assert 1 <= 1, "a value is not larger than itself";
-  assert 1 >= 1, "a value is not smaller than itself";
-  assert 1 != 2, "two values are unequal";
-
-  // ---------------------------------------------------------------------------
-  // The escapes.
-  // ---------------------------------------------------------------------------
-
-  assert flint_rt_str_len("a\nb") == 3, "a newline is one byte";
-  assert flint_rt_str_len("a\tb") == 3, "a tab is one byte";
-  assert flint_rt_str_len("a\rb") == 3, "a carriage return is one byte";
-  assert flint_rt_str_len("a\\b") == 3, "a backslash is one byte";
-  assert flint_rt_str_len("a\"b") == 3, "a quote is one byte";
-  assert flint_rt_str_len("\101") == 1, "an octal escape is one byte";
-  assert flint_rt_str_at("\101", 0) == 65, "an octal escape spells A";
-  assert flint_rt_str_at("\000", 0) == 0, "an octal escape spells the zero byte";
-  assert flint_rt_str_len("") == 0, "an empty string holds nothing";
-
-  // ---------------------------------------------------------------------------
-  // The string surface at its boundaries.
-  // ---------------------------------------------------------------------------
-
-  assert flint_rt_str_slice("hello", 0, 5) == "hello", "a range covers the whole";
-  assert flint_rt_str_slice("hello", 0, 0) == "", "an empty range answers empty";
-  assert flint_rt_str_slice("hello", 2, 2) == "", "a range with both ends equal";
-  assert flint_rt_str_slice("hello", 3, 1) == "el", "a reversed range answers in order";
-  assert flint_rt_str_slice("hello", 0, 99) == "hello", "a range past the end clamps";
-  assert flint_rt_str_trim("") == "", "trimming nothing answers nothing";
-  assert flint_rt_str_trim("     ") == "", "a string of all space trims to nothing";
-  assert flint_rt_str_to_lower("") == "", "lowering nothing answers nothing";
-  assert flint_rt_str_slice("abc", 1, 1) == "", "a slice of one byte is empty";
-  assert flint_rt_block_len(flint_rt_str_split("", ",")) == 1, "an empty split holds one piece";
-  assert flint_rt_str_join(flint_rt_str_split("", ","), ",") == "", "joining an empty piece";
-  assert flint_rt_str_len(flint_rt_str_split("no-comma", ",")[0]) == 8, "a missing separator leaves the whole";
-
-  // ---------------------------------------------------------------------------
-  // Nesting: a record in a record in a record, and an option beside it.
-  // ---------------------------------------------------------------------------
-
-  let leaf: Leaf = { v: 7 };
-  let mid: Mid = { leaf: leaf, tag: "t" };
-  let top: Top = { mid: mid, note: Some("here") };
-  assert top.mid.leaf.v == 7, "three levels of field access";
-  assert top.note == Some("here"), "an option beside a record";
-
-  // Two records of the same shape compare field by field, all the way down.
-  let twin: Top = { mid: { leaf: { v: 7 }, tag: "t" }, note: Some("here") };
-  assert top == twin, "a nested record compares all the way down";
-  let changed: Top = { mid: { leaf: { v: 7 }, tag: "t" }, note: Some("elsewhere") };
-  assert top != changed, "a differing payload makes nested records unequal";
-  let none_top: Top = { mid: mid, note: None };
-  assert none_top != top, "an absence differs from a value";
-
-  // ---------------------------------------------------------------------------
-  // A block of blocks, and a block of options.
-  // ---------------------------------------------------------------------------
-
-  let inner_a: [int] = [1, 2];
-  let inner_b: [int] = [3, 4, 5];
-  let outer: [[int]] = [inner_a, inner_b];
-  assert outer[0][1] == 2, "a block read through a block";
-  assert flint_rt_block_len(outer[1]) == 3, "an inner block keeps its own length";
-  let opts: [Option(int)] = [Some(1), None, Some(3)];
-  assert opts[0] == Some(1), "a block holds a value";
-  assert opts[1] == None, "a block holds an absence";
-  assert opts[2] == Some(3), "a block holds a third value";
-
-  // ---------------------------------------------------------------------------
-  // A spread of a spread.
-  // ---------------------------------------------------------------------------
-
-  let base: Top = { mid: mid, note: None };
-  let widened: Top = { ..base, note: Some("wide") };
-  let narrowed: Top = { ..widened, note: None };
-  assert narrowed.mid.leaf.v == 7, "a spread of a spread keeps the fields";
-  assert narrowed.note == None, "a later spread writes over an earlier one";
-  assert widened.note == Some("wide"), "the first spread is untouched";
-
-  // ---------------------------------------------------------------------------
-  // A keyed block, with the entries the detector reads.
-  // ---------------------------------------------------------------------------
-
-  let entries: [Entry] = flint_rt_keyed_put([], { key: "out", value: 1 });
-  let two: [Entry] = flint_rt_keyed_put(entries, { key: "format", value: 4 });
-  let three: [Entry] = flint_rt_keyed_put(two, { key: "out", value: 9 });
-  assert flint_rt_block_len(three) == 2, "a second put of a key replaces rather than grows";
-  let found = flint_rt_keyed_index(three, "out");
-  assert three[found].value == 9, "the replaced entry carries the new value";
-  assert flint_rt_keyed_index(three, "absent") == 0 - 1, "a missing key answers minus one";
-
-  // ---------------------------------------------------------------------------
-  // Integers spelled in text, and floats beside them.
-  // ---------------------------------------------------------------------------
-
-  assert flint_rt_int_to_text(0) == "0", "zero spells as a digit";
-  assert flint_rt_int_to_text(0 - 4200) == "-4200", "a negative spells with a sign";
-  assert flint_rt_int_to_base(255, 16) == "ff", "a number in base sixteen";
-  assert flint_rt_int_to_base(35, 36) == "z", "a number in base thirty-six";
-
-  assert flint_rt_f_of_text("1299.50") == 1299.50, "a decimal text is a float";
-  assert flint_rt_f_of_int(42) == 42.0, "an integer is a float";
-  assert flint_rt_int_of_f(1299.50) == 1299, "a float truncates to an integer";
-  assert flint_rt_text_of_f(0.5) == "0.500000", "a float spells its digits";
-  assert flint_rt_f_of_text("0.001") > 0.0, "a small positive float is positive";
-  assert flint_rt_f_of_text("0.001") < 0.01, "a small positive float is small";
-
-  // ---------------------------------------------------------------------------
-  // Loops at their two boundaries.
-  // ---------------------------------------------------------------------------
-
-  let none = run_passes(0);
-  assert none == 0, "a loop with no passes runs none";
-  let one = run_passes(1);
-  assert one == 1, "a loop with one pass runs it";
-  let many = run_passes(50);
-  assert many == 1275, "a loop covers its range and no more";
-
-  say("every boundary held");
+    assert under_int() == 9223372036854775807, "the maximum";
+    assert over_int() == 0 - 9223372036854775807 - 1, "the minimum";
+    assert under_int() - 1 == 9223372036854775806, "one below the maximum";
+    assert over_int() + 1 == 0 - 9223372036854775807, "one above the minimum";
+    assert 7 / 2 == 3, "positive division truncates";
+    assert 0 - 7 / 2 == -3, "negative division truncates toward zero";
+    assert 7 % 3 == 1, "a positive remainder";
+    assert 0 - 7 % 3 == -1, "a negative remainder keeps the dividend's sign";
+    assert 9 / 3 == 3, "an exact division";
+    assert 9 % 3 == 0, "an exact remainder is zero";
+    assert 1 / 3 == 0, "a small dividend truncates to zero";
+    assert 0 - 1 / 3 == 0, "a small negative dividend truncates to zero";
+    assert 0 - 1 < 0, "a negative is less than zero";
+    assert 0 < 1, "zero is less than a positive";
+    assert 1 <= 1, "a value is not larger than itself";
+    assert 1 >= 1, "a value is not smaller than itself";
+    assert 1 != 2, "two values are unequal";
+    assert flint_rt_str_len("a\nb") == 3, "a newline is one byte";
+    assert flint_rt_str_len("a\tb") == 3, "a tab is one byte";
+    assert flint_rt_str_len("a\rb") == 3, "a carriage return is one byte";
+    assert flint_rt_str_len("a\\b") == 3, "a backslash is one byte";
+    assert flint_rt_str_len("a\"b") == 3, "a quote is one byte";
+    assert flint_rt_str_len("A") == 1, "an octal escape is one byte";
+    assert flint_rt_str_at("A", 0) == 65, "an octal escape spells A";
+    assert flint_rt_str_at("\0", 0) == 0, "an octal escape spells the zero byte";
+    assert flint_rt_str_len("") == 0, "an empty string holds nothing";
+    assert flint_rt_str_slice("hello", 0, 5) == "hello", "a range covers the whole";
+    assert flint_rt_str_slice("hello", 0, 0) == "", "an empty range answers empty";
+    assert flint_rt_str_slice("hello", 2, 2) == "", "a range with both ends equal";
+    assert flint_rt_str_slice("hello", 3, 1) == "el", "a reversed range answers in order";
+    assert flint_rt_str_slice("hello", 0, 99) == "hello", "a range past the end clamps";
+    assert flint_rt_str_trim("") == "", "trimming nothing answers nothing";
+    assert flint_rt_str_trim("     ") == "", "a string of all space trims to nothing";
+    assert flint_rt_str_to_lower("") == "", "lowering nothing answers nothing";
+    assert flint_rt_str_slice("abc", 1, 1) == "", "a slice of one byte is empty";
+    assert flint_rt_block_len(flint_rt_str_split("", ",")) == 1, "an empty split holds one piece";
+    assert flint_rt_str_join(flint_rt_str_split("", ","), ",") == "", "joining an empty piece";
+    assert flint_rt_str_len((flint_rt_str_split("no-comma", ","))[0]) == 8, "a missing separator leaves the whole";
+    let leaf: Leaf = { v: 7 };
+    let mid: Mid = { leaf: leaf, tag: "t" };
+    let top: Top = { mid: mid, note: Some("here") };
+    assert top.mid.leaf.v == 7, "three levels of field access";
+    assert top.note == Some("here"), "an option beside a record";
+    let twin: Top = { mid: { leaf: { v: 7 }, tag: "t" }, note: Some("here") };
+    assert top == twin, "a nested record compares all the way down";
+    let changed: Top = { mid: { leaf: { v: 7 }, tag: "t" }, note: Some("elsewhere") };
+    assert top != changed, "a differing payload makes nested records unequal";
+    let none_top: Top = { mid: mid, note: None };
+    assert none_top != top, "an absence differs from a value";
+    let inner_a: [int] = [1, 2];
+    let inner_b: [int] = [3, 4, 5];
+    let outer: [[int]] = [inner_a, inner_b];
+    assert ((outer)[0])[1] == 2, "a block read through a block";
+    assert flint_rt_block_len((outer)[1]) == 3, "an inner block keeps its own length";
+    let opts: [Option(int)] = [Some(1), None, Some(3)];
+    assert (opts)[0] == Some(1), "a block holds a value";
+    assert (opts)[1] == None, "a block holds an absence";
+    assert (opts)[2] == Some(3), "a block holds a third value";
+    let base: Top = { mid: mid, note: None };
+    let widened: Top = { note: Some("wide"), ..base };
+    let narrowed: Top = { note: None, ..widened };
+    assert narrowed.mid.leaf.v == 7, "a spread of a spread keeps the fields";
+    assert narrowed.note == None, "a later spread writes over an earlier one";
+    assert widened.note == Some("wide"), "the first spread is untouched";
+    let entries: [Entry] = flint_rt_keyed_put([], { key: "out", value: 1 });
+    let two: [Entry] = flint_rt_keyed_put(entries, { key: "format", value: 4 });
+    let three: [Entry] = flint_rt_keyed_put(two, { key: "out", value: 9 });
+    assert flint_rt_block_len(three) == 2, "a second put of a key replaces rather than grows";
+    let found = flint_rt_keyed_index(three, "out");
+    assert (three)[found].value == 9, "the replaced entry carries the new value";
+    assert flint_rt_keyed_index(three, "absent") == 0 - 1, "a missing key answers minus one";
+    assert flint_rt_int_to_text(0) == "0", "zero spells as a digit";
+    assert flint_rt_int_to_text(0 - 4200) == "-4200", "a negative spells with a sign";
+    assert flint_rt_int_to_base(255, 16) == "ff", "a number in base sixteen";
+    assert flint_rt_int_to_base(35, 36) == "z", "a number in base thirty-six";
+    assert flint_rt_f_of_text("1299.50") == 1299.50, "a decimal text is a float";
+    assert flint_rt_f_of_int(42) == 42.0, "an integer is a float";
+    assert flint_rt_int_of_f(1299.50) == 1299, "a float truncates to an integer";
+    assert flint_rt_text_of_f(0.5) == "0.500000", "a float spells its digits";
+    assert flint_rt_f_of_text("0.001") > 0.0, "a small positive float is positive";
+    assert flint_rt_f_of_text("0.001") < 0.01, "a small positive float is small";
+    let none = run_passes(0);
+    assert none == 0, "a loop with no passes runs none";
+    let one = run_passes(1);
+    assert one == 1, "a loop with one pass runs it";
+    let many = run_passes(50);
+    assert many == 1275, "a loop covers its range and no more";
+    say("every boundary held");
 }
+// The largest and the smallest word, and the two sums that leave them.
+// Division truncates toward zero, from both sides, and the remainder keeps
+// the dividend's sign.
+// Comparison, on both sides of every boundary.
+// ---------------------------------------------------------------------------
+// The escapes.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// The string surface at its boundaries.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Nesting: a record in a record in a record, and an option beside it.
+// ---------------------------------------------------------------------------
+// Two records of the same shape compare field by field, all the way down.
+// ---------------------------------------------------------------------------
+// A block of blocks, and a block of options.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// A spread of a spread.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// A keyed block, with the entries the detector reads.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Integers spelled in text, and floats beside them.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Loops at their two boundaries.
+// ---------------------------------------------------------------------------
 
 fn run_passes(count: int): int {
-  if count > 50 { return 0 - 1; };
-  return sum_to(count);
+    if count > 50 {
+        return 0 - 1;
+    };
+    return sum_to(count);
 }
-
 fn sum_to(n: int): int {
-  if n == 0 { return 0; };
-  return n + sum_to(n - 1);
+    if n == 0 {
+        return 0;
+    };
+    return n + sum_to(n - 1);
 }
 main();

@@ -1,34 +1,53 @@
 // Blocks of values: built as literals, read by index, checked at the bound.
 
-fn flint_rt_put_byte(b: int): unit {}
-fn flint_rt_put_i64(v: int): unit {}
-fn flint_rt_put_str(s: string): unit {}
-fn nl(): unit { flint_rt_put_byte(10); }
-fn say(s: string): unit { flint_rt_put_str(s); nl(); }
-fn show(label: string, v: int): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(v); nl(); }
-fn show_b(label: string, v: bool): unit { flint_rt_put_str(label); flint_rt_put_str("="); flint_rt_put_i64(if v { 1; } else { 0; }); nl(); }
-
-fn main(): unit {
-  let xs: [int] = [10, 20, 30, 40];
-  show("len", 4);
-  show("first", xs[0]);
-  show("second", xs[1]);
-  show("last", xs[3]);
-
-  // The length travels with the block, so a read past the end stops the program.
-  let i: int = 2;
-  show("by_variable", xs[i]);
-
-  // Blocks nest, and an inner block is itself one word.
-  let nested: [[int]] = [[1, 2], [3, 4, 5]];
-  show("nested_len", 2);
-  show("nested_first", nested[0][1]);
-  show("nested_second_len", 3);
-
-  let ys: [int] = [10, 20, 30, 40];
-  show_b("equal_by_value", xs == ys);
-  let zs: [int] = [10, 20, 30, 41];
-  show_b("differs_by_one", xs == zs);
-  show_b("same_length_differs", xs != zs);
+fn flint_rt_put_byte(b: int): unit {
 }
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn show_b(label: string, v: bool): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(if v {
+        1;
+    } else {
+        0;
+    });
+    nl();
+}
+fn main(): unit {
+    let xs: [int] = [10, 20, 30, 40];
+    show("len", 4);
+    show("first", (xs)[0]);
+    show("second", (xs)[1]);
+    show("last", (xs)[3]);
+    let i: int = 2;
+    show("by_variable", (xs)[i]);
+    let nested: [[int]] = [[1, 2], [3, 4, 5]];
+    show("nested_len", 2);
+    show("nested_first", ((nested)[0])[1]);
+    show("nested_second_len", 3);
+    let ys: [int] = [10, 20, 30, 40];
+    show_b("equal_by_value", xs == ys);
+    let zs: [int] = [10, 20, 30, 41];
+    show_b("differs_by_one", xs == zs);
+    show_b("same_length_differs", xs != zs);
+}
+// The length travels with the block, so a read past the end stops the program.
+// Blocks nest, and an inner block is itself one word.
+
 main();

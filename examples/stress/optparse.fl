@@ -1,2 +1,7 @@
-fn id(x: int): int { return x; }
-let r = match Some(1) { None => 0, Some(v) => v, };
+fn id(x: int): int {
+    return x;
+}
+let r = match Some(1) {
+    None => 0,
+    Some(v) => v
+};

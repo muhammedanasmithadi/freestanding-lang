@@ -27,254 +27,453 @@
 // below start from an empty block and append one piece at a time.
 
 use "../design/prelude.fl";
-
 // One field of a scraped card. The key is a string and the value is a string,
 // because a card arrives as words and the parsers below decide what each word
 // means.
+
 type Field = { key: string, value: string };
-
-fn flint_rt_str_starts_with(s: string, p: string): bool {}
-fn flint_rt_str_index_of(s: string, n: string): int {}
-fn flint_rt_str_includes(s: string, n: string): bool {}
-fn flint_rt_str_trim(s: string): string {}
-fn flint_rt_str_to_lower(s: string): string {}
-fn flint_rt_str_slice(s: string, a: int, b: int): string {}
-fn flint_rt_str_split(s: string, sep: string): [string] {}
-fn flint_rt_str_join(parts: [string], sep: string): string {}
-fn flint_rt_char_text(b: int): string {}
-fn flint_rt_block_len(b: [never]): int {}
-fn flint_rt_block_append(b: [never], v: never): [never] {}
-fn flint_rt_keyed_index(entries: [never], key: string): int {}
-fn flint_rt_keyed_put(entries: [never], entry: never): [never] {}
-fn flint_rt_int_to_base(v: int, base: int): string {}
-fn flint_rt_wrap_mul(a: int, b: int): int {}
-
+fn flint_rt_str_starts_with(s: string, p: string): bool {
+}
+fn flint_rt_str_index_of(s: string, n: string): int {
+}
+fn flint_rt_str_includes(s: string, n: string): bool {
+}
+fn flint_rt_str_trim(s: string): string {
+}
+fn flint_rt_str_to_lower(s: string): string {
+}
+fn flint_rt_str_slice(s: string, a: int, b: int): string {
+}
+fn flint_rt_str_split(s: string, sep: string): [string] {
+}
+fn flint_rt_str_join(parts: [string], sep: string): string {
+}
+fn flint_rt_char_text(b: int): string {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_block_append(b: [never], v: never): [never] {
+}
+fn flint_rt_keyed_index(entries: [never], key: string): int {
+}
+fn flint_rt_keyed_put(entries: [never], entry: never): [never] {
+}
+fn flint_rt_int_to_base(v: int, base: int): string {
+}
+fn flint_rt_wrap_mul(a: int, b: int): int {
+}
 // A field the card names, or the empty value every parser reads as absent.
+
 fn field_value(fields: [Field], key: string): string {
-  let at = flint_rt_keyed_index(fields, key);
-  if at < 0 { return ""; };
-  return fields[at].value;
+    let at = flint_rt_keyed_index(fields, key);
+    if at < 0 {
+        return "";
+    };
+    return (fields)[at].value;
 }
-
 // The first of a block of keys the card holds with a non-blank value.
+
 fn first_of(fields: [Field], keys: [string], index: int): string {
-  if index >= flint_rt_block_len(keys) { return ""; };
-  let value = flint_rt_str_trim(field_value(fields, keys[index]));
-  if flint_rt_str_len(value) > 0 { return value; };
-  return first_of(fields, keys, index + 1);
+    if index >= flint_rt_block_len(keys) {
+        return "";
+    };
+    let value = flint_rt_str_trim(field_value(fields, (keys)[index]));
+    if flint_rt_str_len(value) > 0 {
+        return value;
+    };
+    return first_of(fields, keys, index + 1);
 }
-
 // The first of the keys a card holds a title in.
+
 fn title_field(fields: [Field]): string {
-  let keys: [string] = ["product_name", "product_title", "title", "name", "productName"];
-  return first_of(fields, keys, 0);
+    let keys: [string] = ["product_name", "product_title", "title", "name", "productName"];
+    return first_of(fields, keys, 0);
 }
-
 // The first of the keys a card holds a URL in.
-fn url_field(fields: [Field]): string {
-  let keys: [string] = ["product_url", "product_page_url", "productUrl", "url", "link"];
-  return first_of(fields, keys, 0);
-}
 
+fn url_field(fields: [Field]): string {
+    let keys: [string] = ["product_url", "product_page_url", "productUrl", "url", "link"];
+    return first_of(fields, keys, 0);
+}
 // The platform a card belongs to. A hint wins when it is known, a label is read
 // next, a host name after that.
-fn detect_platform(fields: [Field], hint: string): string {
-  if flint_rt_str_len(hint) > 0 {
-    if hint != "unknown" { return hint; };
-  };
-  let label = flint_rt_str_to_lower(field_value(fields, "platform"));
-  if flint_rt_str_includes(label, "flipkart") { return "flipkart"; };
-  if flint_rt_str_includes(label, "amazon") { return "amazon"; };
-  if flint_rt_str_includes(label, "reliance") { return "reliance"; };
-  if flint_rt_str_includes(label, "cliq") { return "tatacliq"; };
-  let url = flint_rt_str_to_lower(url_field(fields));
-  if flint_rt_str_includes(url, "flipkart.") { return "flipkart"; };
-  if flint_rt_str_includes(url, "amazon.") { return "amazon"; };
-  if flint_rt_str_includes(url, "reliancedigital.") { return "reliance"; };
-  if flint_rt_str_includes(url, "tatacliq.") { return "tatacliq"; };
-  return "unknown";
-}
 
+fn detect_platform(fields: [Field], hint: string): string {
+    if flint_rt_str_len(hint) > 0 {
+        if hint != "unknown" {
+            return hint;
+        }
+    };
+    let label = flint_rt_str_to_lower(field_value(fields, "platform"));
+    if flint_rt_str_includes(label, "flipkart") {
+        return "flipkart";
+    };
+    if flint_rt_str_includes(label, "amazon") {
+        return "amazon";
+    };
+    if flint_rt_str_includes(label, "reliance") {
+        return "reliance";
+    };
+    if flint_rt_str_includes(label, "cliq") {
+        return "tatacliq";
+    };
+    let url = flint_rt_str_to_lower(url_field(fields));
+    if flint_rt_str_includes(url, "flipkart.") {
+        return "flipkart";
+    };
+    if flint_rt_str_includes(url, "amazon.") {
+        return "amazon";
+    };
+    if flint_rt_str_includes(url, "reliancedigital.") {
+        return "reliance";
+    };
+    if flint_rt_str_includes(url, "tatacliq.") {
+        return "tatacliq";
+    };
+    return "unknown";
+}
 // A word the original reads as a boolean, and the three it accepts as one. The
 // answer is minus one for absent, zero for false, and one for true, which is
 // what a value with no boolean type in it can say.
+
 fn parse_bool(s: string): int {
-  let t = flint_rt_str_to_lower(flint_rt_str_trim(s));
-  if t == "true" { return 1; };
-  if t == "yes" { return 1; };
-  if t == "1" { return 1; };
-  if t == "false" { return 0; };
-  if t == "no" { return 0; };
-  if t == "0" { return 0; };
-  return 0 - 1;
+    let t = flint_rt_str_to_lower(flint_rt_str_trim(s));
+    if t == "true" {
+        return 1;
+    };
+    if t == "yes" {
+        return 1;
+    };
+    if t == "1" {
+        return 1;
+    };
+    if t == "false" {
+        return 0;
+    };
+    if t == "no" {
+        return 0;
+    };
+    if t == "0" {
+        return 0;
+    };
+    return 0 - 1;
 }
-
 // A byte the original's first regular expression reads as a digit.
-fn is_digit(b: int): int { if b >= 48 { if b <= 57 { return 1; } }; return 0; }
 
+fn is_digit(b: int): int {
+    if b >= 48 {
+        if b <= 57 {
+            return 1;
+        }
+    };
+    return 0;
+}
 // A byte the original's second reads as a lowercase letter.
-fn is_lower(b: int): int { if b >= 97 { if b <= 122 { return 1; } }; return 0; }
 
+fn is_lower(b: int): int {
+    if b >= 97 {
+        if b <= 122 {
+            return 1;
+        }
+    };
+    return 0;
+}
 // A byte the original's third reads as a hex digit. The original writes the
 // class with the case-insensitive flag, so both cases read.
-fn is_hex(b: int): int {
-  if is_digit(b) == 1 { return 1; };
-  if b >= 97 { if b <= 102 { return 1; } };
-  if b >= 65 { if b <= 70 { return 1; } };
-  return 0;
-}
 
+fn is_hex(b: int): int {
+    if is_digit(b) == 1 {
+        return 1;
+    };
+    if b >= 97 {
+        if b <= 102 {
+            return 1;
+        }
+    };
+    if b >= 65 {
+        if b <= 70 {
+            return 1;
+        }
+    };
+    return 0;
+}
 // A byte the original's fourth reads as an alphanumeric, again with the
 // case-insensitive flag, so both cases read.
-fn is_alnum(b: int): int {
-  if is_digit(b) == 1 { return 1; };
-  if is_lower(b) == 1 { return 1; };
-  if b >= 65 { if b <= 90 { return 1; } };
-  return 0;
-}
 
+fn is_alnum(b: int): int {
+    if is_digit(b) == 1 {
+        return 1;
+    };
+    if is_lower(b) == 1 {
+        return 1;
+    };
+    if b >= 65 {
+        if b <= 90 {
+            return 1;
+        }
+    };
+    return 0;
+}
 // A lowercase letter uppercased, and every other byte left alone, which is what
 // the original's toUpperCase does to an ASCII word.
+
 fn upper_one(b: int): int {
-  if b >= 97 { if b <= 122 { return b - 32; } };
-  return b;
+    if b >= 97 {
+        if b <= 122 {
+            return b - 32;
+        }
+    };
+    return b;
 }
-
 fn upper_all(s: string): string {
-  if flint_rt_str_len(s) == 0 { return s; };
-  let head = upper_one(flint_rt_str_at(s, 0));
-  let tail = flint_rt_str_slice(s, 1, flint_rt_str_len(s));
-  return flint_rt_char_text(head) + upper_all(tail);
+    if flint_rt_str_len(s) == 0 {
+        return s;
+    };
+    let head = upper_one(flint_rt_str_at(s, 0));
+    let tail = flint_rt_str_slice(s, 1, flint_rt_str_len(s));
+    return flint_rt_char_text(head) + upper_all(tail);
 }
-
 fn all_hex(s: string, index: int): int {
-  if index >= flint_rt_str_len(s) { return 1; };
-  if is_hex(flint_rt_str_at(s, index)) == 0 { return 0; };
-  return all_hex(s, index + 1);
+    if index >= flint_rt_str_len(s) {
+        return 1;
+    };
+    if is_hex(flint_rt_str_at(s, index)) == 0 {
+        return 0;
+    };
+    return all_hex(s, index + 1);
 }
-
 fn all_alnum(s: string, index: int): int {
-  if index >= flint_rt_str_len(s) { return 1; };
-  if is_alnum(flint_rt_str_at(s, index)) == 0 { return 0; };
-  return all_alnum(s, index + 1);
+    if index >= flint_rt_str_len(s) {
+        return 1;
+    };
+    if is_alnum(flint_rt_str_at(s, index)) == 0 {
+        return 0;
+    };
+    return all_alnum(s, index + 1);
 }
-
 fn letters_run(s: string, index: int): int {
-  if index >= flint_rt_str_len(s) { return index; };
-  if is_lower(flint_rt_str_at(s, index)) == 0 { return index; };
-  return letters_run(s, index + 1);
+    if index >= flint_rt_str_len(s) {
+        return index;
+    };
+    if is_lower(flint_rt_str_at(s, index)) == 0 {
+        return index;
+    };
+    return letters_run(s, index + 1);
 }
-
 fn digits_run(s: string, index: int): int {
-  if index >= flint_rt_str_len(s) { return index; };
-  if is_digit(flint_rt_str_at(s, index)) == 0 { return index; };
-  return digits_run(s, index + 1);
+    if index >= flint_rt_str_len(s) {
+        return index;
+    };
+    if is_digit(flint_rt_str_at(s, index)) == 0 {
+        return index;
+    };
+    return digits_run(s, index + 1);
 }
-
 // Whether a token is an item id the original drops: `itm` then six or more hex.
+
 fn is_item_id(tok: string): int {
-  if flint_rt_str_starts_with(tok, "itm") == false { return 0; };
-  if flint_rt_str_len(tok) < 9 { return 0; };
-  return all_hex(tok, 3);
+    if flint_rt_str_starts_with(tok, "itm") == false {
+        return 0;
+    };
+    if flint_rt_str_len(tok) < 9 {
+        return 0;
+    };
+    return all_hex(tok, 3);
 }
-
 // Whether a token is a long hex run the original drops: ten or more hex digits.
-fn is_long_hex(tok: string): int {
-  if flint_rt_str_len(tok) < 10 { return 0; };
-  return all_hex(tok, 0);
-}
 
+fn is_long_hex(tok: string): int {
+    if flint_rt_str_len(tok) < 10 {
+        return 0;
+    };
+    return all_hex(tok, 0);
+}
 // Whether a token matches the original's `^[a-z]{1,3}\d+[a-z]?$`: one to three
 // lowercase letters, then digits, then an optional letter.
-fn is_short_code(tok: string): int {
-  let len = flint_rt_str_len(tok);
-  if len < 2 { return 0; };
-  let letters = letters_run(tok, 0);
-  if letters < 1 { return 0; };
-  if letters > 3 { return 0; };
-  // A run of digits answers with the index it stops at, so the count is that
-  // index less where the run began.
-  let digits = digits_run(tok, letters) - letters;
-  if digits < 1 { return 0; };
-  let after = letters + digits;
-  if after >= len { return 1; };
-  if is_lower(flint_rt_str_at(tok, after)) == 0 { return 0; };
-  if after + 1 != len { return 0; };
-  return 1;
-}
 
+fn is_short_code(tok: string): int {
+    let len = flint_rt_str_len(tok);
+    if len < 2 {
+        return 0;
+    };
+    let letters = letters_run(tok, 0);
+    if letters < 1 {
+        return 0;
+    };
+    if letters > 3 {
+        return 0;
+    };
+    let digits = digits_run(tok, letters) - letters;
+    if digits < 1 {
+        return 0;
+    };
+    let after = letters + digits;
+    if after >= len {
+        return 1;
+    };
+    if is_lower(flint_rt_str_at(tok, after)) == 0 {
+        return 0;
+    };
+    if after + 1 != len {
+        return 0;
+    };
+    return 1;
+}
+// A run of digits answers with the index it stops at, so the count is that
+// index less where the run began.
 // Whether a token matches the original's last check: an alphanumeric run of
 // five to eight, which is what a trailing model id looks like.
-fn is_model_id(tok: string): int {
-  let len = flint_rt_str_len(tok);
-  if len < 5 { return 0; };
-  if len > 8 { return 0; };
-  return all_alnum(tok, 0);
-}
 
+fn is_model_id(tok: string): int {
+    let len = flint_rt_str_len(tok);
+    if len < 5 {
+        return 0;
+    };
+    if len > 8 {
+        return 0;
+    };
+    return all_alnum(tok, 0);
+}
 // Whether a token is a size the original never drops: digits then an optional
 // unit, which is `^\d+(gb|tb|mp|mah|hz)?$` in the original.
-fn is_unit(tok: string): int {
-  if flint_rt_str_len(tok) == 0 { return 0; };
-  let digits = digits_run(tok, 0);
-  if digits == 0 { return 0; };
-  let len = flint_rt_str_len(tok);
-  if digits == len { return 1; };
-  let tail = flint_rt_str_slice(tok, digits, len);
-  if tail == "gb" { return 1; };
-  if tail == "tb" { return 1; };
-  if tail == "mp" { return 1; };
-  if tail == "mah" { return 1; };
-  if tail == "hz" { return 1; };
-  return 0;
-}
 
+fn is_unit(tok: string): int {
+    if flint_rt_str_len(tok) == 0 {
+        return 0;
+    };
+    let digits = digits_run(tok, 0);
+    if digits == 0 {
+        return 0;
+    };
+    let len = flint_rt_str_len(tok);
+    if digits == len {
+        return 1;
+    };
+    let tail = flint_rt_str_slice(tok, digits, len);
+    if tail == "gb" {
+        return 1;
+    };
+    if tail == "tb" {
+        return 1;
+    };
+    if tail == "mp" {
+        return 1;
+    };
+    if tail == "mah" {
+        return 1;
+    };
+    if tail == "hz" {
+        return 1;
+    };
+    return 0;
+}
 // The casing of one word, which the original reads out of a table of brands.
 // Flint has no map, so the table is the walk below.
+
 fn brand_case(lower: string): string {
-  if lower == "poco" { return "POCO"; };
-  if lower == "iqoo" { return "iQOO"; };
-  if lower == "oneplus" { return "OnePlus"; };
-  if lower == "realme" { return "realme"; };
-  if lower == "redmi" { return "Redmi"; };
-  if lower == "xiaomi" { return "Xiaomi"; };
-  if lower == "vivo" { return "vivo"; };
-  if lower == "oppo" { return "OPPO"; };
-  if lower == "lava" { return "LAVA"; };
-  if lower == "itel" { return "itel"; };
-  if lower == "jbl" { return "JBL"; };
-  if lower == "boat" { return "boAt"; };
-  if lower == "hp" { return "HP"; };
-  if lower == "msi" { return "MSI"; };
-  if lower == "lg" { return "LG"; };
-  if lower == "tcl" { return "TCL"; };
-  if lower == "asus" { return "ASUS"; };
-  if lower == "gb" { return "GB"; };
-  if lower == "tb" { return "TB"; };
-  if lower == "mp" { return "MP"; };
-  if lower == "mah" { return "mAh"; };
-  if lower == "hz" { return "Hz"; };
-  if lower == "ips" { return "IPS"; };
-  if lower == "lcd" { return "LCD"; };
-  if lower == "amoled" { return "AMOLED"; };
-  if lower == "5g" { return "5G"; };
-  if lower == "4g" { return "4G"; };
-  if lower == "ai" { return "Ai"; };
-  return "";
+    if lower == "poco" {
+        return "POCO";
+    };
+    if lower == "iqoo" {
+        return "iQOO";
+    };
+    if lower == "oneplus" {
+        return "OnePlus";
+    };
+    if lower == "realme" {
+        return "realme";
+    };
+    if lower == "redmi" {
+        return "Redmi";
+    };
+    if lower == "xiaomi" {
+        return "Xiaomi";
+    };
+    if lower == "vivo" {
+        return "vivo";
+    };
+    if lower == "oppo" {
+        return "OPPO";
+    };
+    if lower == "lava" {
+        return "LAVA";
+    };
+    if lower == "itel" {
+        return "itel";
+    };
+    if lower == "jbl" {
+        return "JBL";
+    };
+    if lower == "boat" {
+        return "boAt";
+    };
+    if lower == "hp" {
+        return "HP";
+    };
+    if lower == "msi" {
+        return "MSI";
+    };
+    if lower == "lg" {
+        return "LG";
+    };
+    if lower == "tcl" {
+        return "TCL";
+    };
+    if lower == "asus" {
+        return "ASUS";
+    };
+    if lower == "gb" {
+        return "GB";
+    };
+    if lower == "tb" {
+        return "TB";
+    };
+    if lower == "mp" {
+        return "MP";
+    };
+    if lower == "mah" {
+        return "mAh";
+    };
+    if lower == "hz" {
+        return "Hz";
+    };
+    if lower == "ips" {
+        return "IPS";
+    };
+    if lower == "lcd" {
+        return "LCD";
+    };
+    if lower == "amoled" {
+        return "AMOLED";
+    };
+    if lower == "5g" {
+        return "5G";
+    };
+    if lower == "4g" {
+        return "4G";
+    };
+    if lower == "ai" {
+        return "Ai";
+    };
+    return "";
 }
-
 fn title_case_token(tok: string): string {
-  let lower = flint_rt_str_to_lower(tok);
-  let brand = brand_case(lower);
-  if flint_rt_str_len(brand) > 0 { return brand; };
-  if is_short_code(lower) == 1 { return upper_all(lower); };
-  // A word that starts with a digit keeps its own casing, because a model
-  // number's case is the model number.
-  if is_digit(flint_rt_str_at(lower, 0)) == 1 { return lower; };
-  let head = upper_one(flint_rt_str_at(lower, 0));
-  return flint_rt_char_text(head) + flint_rt_str_slice(lower, 1, flint_rt_str_len(lower));
+    let lower = flint_rt_str_to_lower(tok);
+    let brand = brand_case(lower);
+    if flint_rt_str_len(brand) > 0 {
+        return brand;
+    };
+    if is_short_code(lower) == 1 {
+        return upper_all(lower);
+    };
+    if is_digit(flint_rt_str_at(lower, 0)) == 1 {
+        return lower;
+    };
+    let head = upper_one(flint_rt_str_at(lower, 0));
+    return flint_rt_char_text(head) + flint_rt_str_slice(lower, 1, flint_rt_str_len(lower));
 }
-
+// A word that starts with a digit keeps its own casing, because a model
+// number's case is the model number.
 // ---------------------------------------------------------------------------
 // titleFromUrl: the slug a URL's path names.
 //
@@ -283,133 +482,177 @@ fn title_case_token(tok: string): string {
 // slash after the host, which is the same path for the shapes a listing URL
 // takes. A URL with no scheme is read as a path already.
 // ---------------------------------------------------------------------------
-
 // The path a URL names, with the host and the query dropped.
-fn path_of(url: string): string {
-  if flint_rt_str_len(url) == 0 { return ""; };
-  // A query string ends the path, so it is cut first.
-  let cut = flint_rt_str_index_of(url, "?");
-  let head = if cut >= 0 { flint_rt_str_slice(url, 0, cut); } else { url; };
-  // A scheme and a host come before the path, so a leading double slash marks
-  // where they end.
-  let scheme = flint_rt_str_index_of(head, "://");
-  if scheme < 0 { return head; };
-  let rest = flint_rt_str_slice(head, scheme + 3, flint_rt_str_len(head));
-  let slash = flint_rt_str_index_of(rest, "/");
-  if slash < 0 { return ""; };
-  return flint_rt_str_slice(rest, slash, flint_rt_str_len(rest));
-}
 
+fn path_of(url: string): string {
+    if flint_rt_str_len(url) == 0 {
+        return "";
+    };
+    let cut = flint_rt_str_index_of(url, "?");
+    let head = if cut >= 0 {
+        flint_rt_str_slice(url, 0, cut);
+    } else {
+        url;
+    };
+    let scheme = flint_rt_str_index_of(head, "://");
+    if scheme < 0 {
+        return head;
+    };
+    let rest = flint_rt_str_slice(head, scheme + 3, flint_rt_str_len(head));
+    let slash = flint_rt_str_index_of(rest, "/");
+    if slash < 0 {
+        return "";
+    };
+    return flint_rt_str_slice(rest, slash, flint_rt_str_len(rest));
+}
+// A query string ends the path, so it is cut first.
+// A scheme and a host come before the path, so a leading double slash marks
+// where they end.
 // The pieces a path splits into on its slashes, with the empty ones gone.
 // A block literal has the length it was written with, so the filter starts from
 // an empty block and appends each piece it keeps.
+
 fn segments(path: string): [string] {
-  let raw = flint_rt_str_split(path, "/");
-  let held: [string] = [];
-  return keep(raw, 0, held);
+    let raw = flint_rt_str_split(path, "/");
+    let held: [string] = [];
+    return keep(raw, 0, held);
 }
-
 fn keep(pieces: [string], index: int, held: [string]): [string] {
-  if index >= flint_rt_block_len(pieces) { return held; };
-  let piece = pieces[index];
-  if flint_rt_str_len(piece) == 0 {
-    return keep(pieces, index + 1, held);
-  };
-  let appended: [string] = flint_rt_block_append(held, piece);
-  return keep(pieces, index + 1, appended);
+    if index >= flint_rt_block_len(pieces) {
+        return held;
+    };
+    let piece = (pieces)[index];
+    if flint_rt_str_len(piece) == 0 {
+        return keep(pieces, index + 1, held);
+    };
+    let appended: [string] = flint_rt_block_append(held, piece);
+    return keep(pieces, index + 1, appended);
 }
-
 // The index of the piece that is `p` or `dp`, or minus one.
-fn marked_at(parts: [string], index: int): int {
-  if index >= flint_rt_block_len(parts) { return 0 - 1; };
-  if parts[index] == "p" { return index; };
-  if parts[index] == "dp" { return index; };
-  return marked_at(parts, index + 1);
-}
 
+fn marked_at(parts: [string], index: int): int {
+    if index >= flint_rt_block_len(parts) {
+        return 0 - 1;
+    };
+    if (parts)[index] == "p" {
+        return index;
+    };
+    if (parts)[index] == "dp" {
+        return index;
+    };
+    return marked_at(parts, index + 1);
+}
 // The slug a URL names: the piece before a `p` or `dp`, or the piece after
 // `product`, or the last piece.
-fn slug_of(path: string): string {
-  let parts = segments(path);
-  let count = flint_rt_block_len(parts);
-  if count == 0 { return ""; };
-  let marked = marked_at(parts, 0);
-  if marked > 0 { return parts[marked - 1]; };
-  if parts[0] == "product" {
-    if count > 1 { return parts[1]; };
-  };
-  return parts[count - 1];
-}
 
+fn slug_of(path: string): string {
+    let parts = segments(path);
+    let count = flint_rt_block_len(parts);
+    if count == 0 {
+        return "";
+    };
+    let marked = marked_at(parts, 0);
+    if marked > 0 {
+        return (parts)[marked - 1];
+    };
+    if (parts)[0] == "product" {
+        if count > 1 {
+            return (parts)[1];
+        }
+    };
+    return (parts)[count - 1];
+}
 // The words a slug splits into on dashes and underscores, with the empty ones
 // and the dropped ones gone. The original splits on both separators and filters
 // three times, so the port splits on a dash, then on an underscore, and joins
 // the two runs before it filters, which is the same words in the same order.
+
 fn split_tokens(slug: string): [string] {
-  let dashed = flint_rt_str_split(slug, "-");
-  let underscored = flint_rt_str_split(flint_rt_str_join(dashed, "\n"), "_");
-  let joined = flint_rt_str_join(underscored, "\n");
-  let seen = flint_rt_str_split(joined, "\n");
-  let held: [string] = [];
-  return tokens_from(seen, 0, held);
+    let dashed = flint_rt_str_split(slug, "-");
+    let underscored = flint_rt_str_split(flint_rt_str_join(dashed, "\n"), "_");
+    let joined = flint_rt_str_join(underscored, "\n");
+    let seen = flint_rt_str_split(joined, "\n");
+    let held: [string] = [];
+    return tokens_from(seen, 0, held);
 }
-
 fn tokens_from(pieces: [string], index: int, held: [string]): [string] {
-  if index >= flint_rt_block_len(pieces) { return held; };
-  let piece = pieces[index];
-  if flint_rt_str_len(piece) == 0 { return tokens_from(pieces, index + 1, held); };
-  if is_item_id(piece) == 1 { return tokens_from(pieces, index + 1, held); };
-  if is_long_hex(piece) == 1 { return tokens_from(pieces, index + 1, held); };
-  let appended: [string] = flint_rt_block_append(held, piece);
-  return tokens_from(pieces, index + 1, appended);
+    if index >= flint_rt_block_len(pieces) {
+        return held;
+    };
+    let piece = (pieces)[index];
+    if flint_rt_str_len(piece) == 0 {
+        return tokens_from(pieces, index + 1, held);
+    };
+    if is_item_id(piece) == 1 {
+        return tokens_from(pieces, index + 1, held);
+    };
+    if is_long_hex(piece) == 1 {
+        return tokens_from(pieces, index + 1, held);
+    };
+    let appended: [string] = flint_rt_block_append(held, piece);
+    return tokens_from(pieces, index + 1, appended);
 }
-
 // The tokens with a trailing model id dropped, which is what the original's
 // pop does.
 // Every token cased, which is the original's map(titleCaseToken). A block
 // literal has the length it was written with, so the map starts from an empty
 // block and appends each cased token.
+
 fn case_all(tokens: [string], index: int, held: [string]): [string] {
-  if index >= flint_rt_block_len(tokens) { return held; };
-  let cased = title_case_token(tokens[index]);
-  let appended: [string] = flint_rt_block_append(held, cased);
-  return case_all(tokens, index + 1, appended);
+    if index >= flint_rt_block_len(tokens) {
+        return held;
+    };
+    let cased = title_case_token((tokens)[index]);
+    let appended: [string] = flint_rt_block_append(held, cased);
+    return case_all(tokens, index + 1, appended);
 }
-
 fn drop_trailing_model(tokens: [string]): [string] {
-  let count = flint_rt_block_len(tokens);
-  if count < 3 { return tokens; };
-  let last = tokens[count - 1];
-  if is_model_id(last) == 0 { return tokens; };
-  if is_unit(last) == 1 { return tokens; };
-  let held: [string] = [];
-  return drop_last(tokens, 0, count - 1, held);
+    let count = flint_rt_block_len(tokens);
+    if count < 3 {
+        return tokens;
+    };
+    let last = (tokens)[count - 1];
+    if is_model_id(last) == 0 {
+        return tokens;
+    };
+    if is_unit(last) == 1 {
+        return tokens;
+    };
+    let held: [string] = [];
+    return drop_last(tokens, 0, count - 1, held);
 }
-
 fn drop_last(pieces: [string], index: int, total: int, held: [string]): [string] {
-  if index >= total { return held; };
-  let appended: [string] = flint_rt_block_append(held, pieces[index]);
-  return drop_last(pieces, index + 1, total, appended);
+    if index >= total {
+        return held;
+    };
+    let appended: [string] = flint_rt_block_append(held, (pieces)[index]);
+    return drop_last(pieces, index + 1, total, appended);
 }
-
 fn join_tokens(tokens: [string]): string {
-  return flint_rt_str_join(tokens, " ");
+    return flint_rt_str_join(tokens, " ");
 }
-
 // The title a URL's slug names, or the empty value when there is none.
-fn title_from_url(url: string): string {
-  if flint_rt_str_len(url) == 0 { return ""; };
-  let slug = slug_of(path_of(url));
-  if flint_rt_str_len(slug) < 4 { return ""; };
-  let tokens = split_tokens(slug);
-  if flint_rt_block_len(tokens) == 0 { return ""; };
-  let trimmed = drop_trailing_model(tokens);
-  let cased: [string] = [];
-  let title = join_tokens(case_all(trimmed, 0, cased));
-  if flint_rt_str_len(title) >= 4 { return title; };
-  return "";
-}
 
+fn title_from_url(url: string): string {
+    if flint_rt_str_len(url) == 0 {
+        return "";
+    };
+    let slug = slug_of(path_of(url));
+    if flint_rt_str_len(slug) < 4 {
+        return "";
+    };
+    let tokens = split_tokens(slug);
+    if flint_rt_block_len(tokens) == 0 {
+        return "";
+    };
+    let trimmed = drop_trailing_model(tokens);
+    let cased: [string] = [];
+    let title = join_tokens(case_all(trimmed, 0, cased));
+    if flint_rt_str_len(title) >= 4 {
+        return title;
+    };
+    return "";
+}
 // ---------------------------------------------------------------------------
 // stableId: the id a card is given, which is the platform, a colon, and the
 // hash of the URL or the title in base thirty-six.
@@ -420,138 +663,91 @@ fn title_from_url(url: string): string {
 // ---------------------------------------------------------------------------
 
 fn stable_id(platform: string, url: string, title: string): string {
-  if flint_rt_str_len(url) > 0 {
-    return platform + ":" + hash_text(url);
-  };
-  return platform + ":" + hash_text(title);
+    if flint_rt_str_len(url) > 0 {
+        return platform + ":" + hash_text(url);
+    };
+    return platform + ":" + hash_text(title);
 }
-
 fn hash_text(basis: string): string {
-  return flint_rt_int_to_base(hash_of(basis, 0, 0), 36);
+    return flint_rt_int_to_base(hash_of(basis, 0, 0), 36);
 }
-
 fn hash_of(basis: string, index: int, acc: int): int {
-  if index >= flint_rt_str_len(basis) { return acc; };
-  let next = flint_rt_wrap_mul(31, acc) + flint_rt_str_at(basis, index);
-  return hash_of(basis, index + 1, next);
+    if index >= flint_rt_str_len(basis) {
+        return acc;
+    };
+    let next = flint_rt_wrap_mul(31, acc) + flint_rt_str_at(basis, index);
+    return hash_of(basis, index + 1, next);
 }
-
 // ---------------------------------------------------------------------------
 // The cases, and one line of output per case.
 // The oracle is phonescout/normalize_reference.mjs, and the gate diffs the two.
 // ---------------------------------------------------------------------------
 
 fn urls(): [string] {
-  return [
-    "https://www.flipkart.com/redmi-note-13-pro-5g/p/itm1234567890abcdef",
-    "https://www.flipkart.com/oneplus-12r-5g-cool-blue-128-gb/p/itmabcdef123456",
-    "https://www.amazon.in/OnePlus-12R-5G-128GB-Storage/dp/B0CHX1W1XY",
-    "https://www.reliancedigital.in/poco-c65-6gb-128gb/RD-12345",
-    "https://www.tatacliq.com/iqoo-z9-5g-8gb-256gb/p-mp000000012345678",
-    "https://example.com/not-a-product",
-    "https://www.flipkart.com/p/xyz",
-    "https://www.flipkart.com/poco-x6-5g-12gb-512gb",
-    "https://x.test/",
-    "",
-    "no-scheme/slug/here",
-    "https://www.flipkart.com/?q=nothing",
-    "https://www.flipkart.com/itm1234567890abcdef",
-    "https://www.flipkart.com/abcdef1234567890",
-    "https://www.flipkart.com/abc12d/p/itm1"
-  ];
+    return ["https://www.flipkart.com/redmi-note-13-pro-5g/p/itm1234567890abcdef", "https://www.flipkart.com/oneplus-12r-5g-cool-blue-128-gb/p/itmabcdef123456", "https://www.amazon.in/OnePlus-12R-5G-128GB-Storage/dp/B0CHX1W1XY", "https://www.reliancedigital.in/poco-c65-6gb-128gb/RD-12345", "https://www.tatacliq.com/iqoo-z9-5g-8gb-256gb/p-mp000000012345678", "https://example.com/not-a-product", "https://www.flipkart.com/p/xyz", "https://www.flipkart.com/poco-x6-5g-12gb-512gb", "https://x.test/", "", "no-scheme/slug/here", "https://www.flipkart.com/?q=nothing", "https://www.flipkart.com/itm1234567890abcdef", "https://www.flipkart.com/abcdef1234567890", "https://www.flipkart.com/abc12d/p/itm1"];
 }
-
 fn cards(): [[Field]] {
-  return [
-    [
-      { key: "platform", value: "Flipkart" },
-      { key: "title", value: "Redmi Note 13 Pro" }
-    ],
-    [
-      { key: "platform", value: "AMAZON.IN" },
-      { key: "title", value: "OnePlus 12R" }
-    ],
-    [
-      { key: "platform", value: "Reliance Digital" },
-      { key: "title", value: "POCO C65" }
-    ],
-    [
-      { key: "platform", value: "Tata CLiQ" },
-      { key: "title", value: "iQOO Z9" }
-    ],
-    [
-      { key: "product_url", value: "https://www.flipkart.com/redmi-13c/p/itm1" }
-    ],
-    [
-      { key: "product_page_url", value: "https://www.amazon.in/dp/B0CHX1W1XY" }
-    ],
-    [
-      { key: "url", value: "https://www.reliancedigital.in/poco-m6/p-123" }
-    ],
-    [
-      { key: "link", value: "https://www.tatacliq.com/itel-s24/p-456" }
-    ],
-    [
-      { key: "product_url", value: "https://unknown.example/x" }
-    ],
-    []
-  ];
+    return [[{ key: "platform", value: "Flipkart" }, { key: "title", value: "Redmi Note 13 Pro" }], [{ key: "platform", value: "AMAZON.IN" }, { key: "title", value: "OnePlus 12R" }], [{ key: "platform", value: "Reliance Digital" }, { key: "title", value: "POCO C65" }], [{ key: "platform", value: "Tata CLiQ" }, { key: "title", value: "iQOO Z9" }], [{ key: "product_url", value: "https://www.flipkart.com/redmi-13c/p/itm1" }], [{ key: "product_page_url", value: "https://www.amazon.in/dp/B0CHX1W1XY" }], [{ key: "url", value: "https://www.reliancedigital.in/poco-m6/p-123" }], [{ key: "link", value: "https://www.tatacliq.com/itel-s24/p-456" }], [{ key: "product_url", value: "https://unknown.example/x" }], []];
 }
-
 fn print_urls(index: int): unit {
-  // Nothing left to name, and a `return` with no value is not an expression the
-  // language writes, so the walk stops by running out of work.
-  if index >= flint_rt_block_len(urls()) {
-    let done = 0;
-  } else {
-    flint_rt_put_str("U");
-    flint_rt_put_i64(index + 1);
-    sp();
-    let title = title_from_url(urls()[index]);
-    if flint_rt_str_len(title) > 0 { flint_rt_put_str(title); } else { flint_rt_put_str("-"); };
-    nl();
-  };
+    if index >= flint_rt_block_len(urls()) {
+        let done = 0;
+    } else {
+        flint_rt_put_str("U");
+        flint_rt_put_i64(index + 1);
+        sp();
+        let title = title_from_url((urls())[index]);
+        if flint_rt_str_len(title) > 0 {
+            flint_rt_put_str(title);
+        } else {
+            flint_rt_put_str("-");
+        };
+        nl();
+    }
 }
+// Nothing left to name, and a `return` with no value is not an expression the
+// language writes, so the walk stops by running out of work.
 
 fn print_cards(index: int): unit {
-  if index >= flint_rt_block_len(cards()) {
-    let done = 0;
-  } else {
-    flint_rt_put_str("P");
-    flint_rt_put_i64(index + 1);
-    sp();
-    // The original drops a card with no title before it stamps a platform on
-    // it, so the line carries a dash when neither a field nor the slug named
-    // one.
-    let card = cards()[index];
-    if flint_rt_str_len(title_field(card)) > 0 {
-      flint_rt_put_str(detect_platform(card, ""));
+    if index >= flint_rt_block_len(cards()) {
+        let done = 0;
     } else {
-      if flint_rt_str_len(title_from_url(url_field(card))) > 0 {
-        flint_rt_put_str(detect_platform(card, ""));
-      } else {
-        flint_rt_put_str("-");
-      };
-    };
-    nl();
-  };
+        flint_rt_put_str("P");
+        flint_rt_put_i64(index + 1);
+        sp();
+        let card = (cards())[index];
+        if flint_rt_str_len(title_field(card)) > 0 {
+            flint_rt_put_str(detect_platform(card, ""));
+        } else {
+            if flint_rt_str_len(title_from_url(url_field(card))) > 0 {
+                flint_rt_put_str(detect_platform(card, ""));
+            } else {
+                flint_rt_put_str("-");
+            }
+        };
+        nl();
+    }
 }
+// The original drops a card with no title before it stamps a platform on
+// it, so the line carries a dash when neither a field nor the slug named
+// one.
 
 fn main(): unit {
-  let total = flint_rt_block_len(urls());
-  for n in 0..total {
-    print_urls(n);
-  };
-  let cards_total = flint_rt_block_len(cards());
-  for n in 0..cards_total {
-    print_cards(n);
-  };
-  // The two functions the original exports that the port covers, asserted
-  // rather than only printed.
-  assert title_from_url("https://www.flipkart.com/poco-x6-5g-12gb-512gb") == "POCO X6 5G 12gb 512gb", "a slug becomes a title";
-  assert detect_platform(cards()[0], "") == "flipkart", "a label names the platform";
-  assert detect_platform(cards()[4], "") == "flipkart", "a host names the platform";
-  assert detect_platform(cards()[9], "") == "unknown", "nothing names the platform";
-  assert hash_text("") == "0", "an empty hash is zero";
+    let total = flint_rt_block_len(urls());
+        for n in 0..total {
+        print_urls(n);
+    }
+    let cards_total = flint_rt_block_len(cards());
+        for n in 0..cards_total {
+        print_cards(n);
+    }
+    assert title_from_url("https://www.flipkart.com/poco-x6-5g-12gb-512gb") == "POCO X6 5G 12gb 512gb", "a slug becomes a title";
+    assert detect_platform((cards())[0], "") == "flipkart", "a label names the platform";
+    assert detect_platform((cards())[4], "") == "flipkart", "a host names the platform";
+    assert detect_platform((cards())[9], "") == "unknown", "nothing names the platform";
+    assert hash_text("") == "0", "an empty hash is zero";
 }
+// The two functions the original exports that the port covers, asserted
+// rather than only printed.
+
 main();
