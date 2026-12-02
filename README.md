@@ -622,3 +622,20 @@ answers nothing.
 
 A line the checker refuses answers with its diagnostic, counted against the line
 that was typed rather than the program it sits in, and the session continues.
+
+## A tutorial page
+
+`examples/stress/learn.fl` is the language written as a tutorial: one annotated
+program that covers the types, the expressions, the statements, and what the
+grammar has no place for. `scripts/make-learn-page.py` renders it as a
+learnxinyminutes-style page at `/tmp/opencode/learn-flint.html`.
+
+```
+$ python3 scripts/make-learn-page.py
+$ flintc examples/stress/learn.fl --run
+flint
+```
+
+The page is generated from a program that compiles and runs, so a claim in it that
+stops being true fails `stress-check` rather than quietly misleading a reader. The
+page highlights with the same tokenizer the language's own lexer uses.
