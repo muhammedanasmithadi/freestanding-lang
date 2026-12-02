@@ -760,3 +760,19 @@ let x: int = lie();        // was: accepted, and printed a string address
 
 A return into a declared `never` now refuses any value that is not itself
 `never`, and the bridge keeps its wildcards.
+
+## Mutation
+
+The language says nothing changes except a loop counter, which the program cannot
+name or write. The mutation suite writes every shape an assignment could take and
+demands the compiler refuse each one: `x = 1`, `r.a = 1`, `xs[0] = 1`, `x += 1`,
+`x++`, a second `let` of one name, a write inside a loop body, an if arm, a match
+arm, and a write to a parameter. Twenty probes, and a shell that compiles to a
+no-op counts as a leak, because the program believes it changed something.
+
+The one thing that changes is readable and not writable: the loop counter is bound
+in the body's scope, so `for i in 0..3 { show(i) }` works and `i = 9` is refused.
+
+Shadowing does not leak. A name bound inside an if arm or a match arm is gone
+when the arm ends, which is the aliasing question, and it is answered by the
+compiler rather than by a runtime check.

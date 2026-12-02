@@ -667,9 +667,16 @@ fn need_expr(expr: &Expr) -> usize {
         | Expr::Var { .. }
         | Expr::None { .. } => 0,
         // A None and a subject each wait in one word while an arm runs.
-        Expr::Match { subject, arms, .. } => 4
-            .max(need_expr(subject))
-            .max(arms.iter().map(|a| need_expr(&a.body)).max().unwrap_or(0)),
+        // The subject runs first and its block waits in one word while the arms
+        // run. The payload waits in another. Each arm runs above the word that
+        // holds the block, because the present arm reads it a second time after
+        // the absent arm has finished.
+        Expr::Match { subject, arms, .. } => {
+            let subj = need_expr(subject);
+            let absent = arms.first().map_or(0, |a| need_expr(&a.body));
+            let present = arms.get(1).map_or(0, |a| need_expr(&a.body));
+            (subj + 2).max(3 + present).max(subj + 2 + absent)
+        }
         Expr::Unary { operand, .. } => need_expr(operand),
         // A present option holds its block in one word and the payload in
         // another while the allocation runs.
@@ -1364,8 +1371,13 @@ impl Emitter<'_> {
                 // The tag decides the arm, and the payload is bound only in the
                 // present arm, so a body that reads it in the absent arm never
                 // compiles.
-                let slot = self.temp_slot(depth);
-                let _ = self.expr(subject, None, depth + 4);
+                // The subject runs at this depth, and its block waits in the
+                // word just past the words the subject itself used. An arm runs
+                // above that word, so the present arm can read the block a
+                // second time after the absent arm has finished with it.
+                let subject_need = need_expr(subject);
+                let slot = self.temp_slot(depth + subject_need);
+                let _ = self.expr(subject, None, depth);
                 self.line(&format!("movq %rax, {slot}"));
                 self.line(&format!("movq {slot}, %rax"));
                 self.line("movq 0(%rax), %rax");
@@ -1382,7 +1394,7 @@ impl Emitter<'_> {
                 let mut keep = self.scopes.clone();
                 keep.push(HashMap::new());
                 let outer0 = std::mem::replace(&mut self.scopes, keep);
-                let _ = self.expr(&arms[0].body, None, depth + 1);
+                let _ = self.expr(&arms[0].body, None, depth + subject_need + 1);
                 self.scopes = outer0;
                 self.line(&format!("jmp {done}"));
                 self.line(&format!("{present}:"));
@@ -1393,13 +1405,13 @@ impl Emitter<'_> {
                     Type::Option(inner) => *inner,
                     _ => Type::Never,
                 };
-                let payload_slot = self.temp_slot(depth + 2);
+                let payload_slot = self.temp_slot(depth + 1);
                 self.line(&format!("movq {slot}, %rax"));
                 self.line("movq 8(%rax), %rax");
                 self.line(&format!("movq %rax, {payload_slot}"));
                 let binding = Binding::Local {
                     frames: 0,
-                    offset: self.temp_offset(depth + 2),
+                    offset: self.temp_offset(depth + 1),
                     ty: inner,
                 };
                 let name = arms[1].binding.clone();
@@ -1407,7 +1419,7 @@ impl Emitter<'_> {
                     .last_mut()
                     .expect("a scope is open")
                     .insert(name, binding);
-                let _ = self.expr(&arms[1].body, None, depth + 3);
+                let _ = self.expr(&arms[1].body, None, depth + 2);
                 self.scopes = outer;
                 self.line(&format!("{done}:"));
                 Type::Never
