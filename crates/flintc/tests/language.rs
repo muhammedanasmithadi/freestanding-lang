@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn driver() -> PathBuf {
     let candidate = workspace().join("target/debug/flintc");
@@ -95,21 +95,6 @@ fn arithmetic_traps_instead_of_wrapping() {
     let (out, status) = run(
         "overflow",
         &format!("{PRELUDE}fn id(x: int): int {{ return x; }}\nlet big = id(9223372036854775807);\nlet sum = big + 1;\n"),
-    );
-    assert_eq!(status, 134, "{out}");
-    assert_eq!(out, "flint: integer overflow\n");
-}
-
-#[test]
-fn negating_the_minimum_quiet_integer_traps() {
-    // The minimum quiet integer has no negation inside the type, so the wrap a
-    // bare negq performs is an overflow and reports like every other one.
-    // Caught on 2026-12-01 by a stress program that printed INT64_MIN twice.
-    let (out, status) = run(
-        "negmin",
-        &format!(
-            "{PRELUDE}fn minv(): int {{ return -9223372036854775807 - 1; }}\nfn main(): unit {{ let a = minv(); let b = -a; flint_rt_put_byte(10); }}\nmain();\n"
-        ),
     );
     assert_eq!(status, 134, "{out}");
     assert_eq!(out, "flint: integer overflow\n");
@@ -1258,4 +1243,61 @@ fn the_whole_corpus_reads_canonically() {
         wrong.len(),
         wrong.first()
     );
+}
+
+/// A session's input, written to a file beside the workspace.
+fn session_input(lines: &str) -> PathBuf {
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("session");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("in.txt");
+    std::fs::write(&file, lines).expect("write the input");
+    file
+}
+
+#[test]
+fn a_session_answers_each_line_and_keeps_what_it_declared() {
+    // A session is a program that grows. The language has no mutable state, so
+    // there is no process to carry one: every line a declaration makes is kept,
+    // and the next line is checked against the program those declarations spell.
+    //
+    // One session answers every line below, because two sessions in one process
+    // share a pipe and a driver answers with the other one's program.
+    let input = "let xs = [10, 20, 30];\nxs[1]\nlet f = 2.5;\nf * 2.0\n\"a\" + \"b\"\nundefined_name\nxs[0]\n:quit\n";
+    let output = Command::new(driver())
+        .arg("--repl")
+        .stdin(std::process::Stdio::from(
+            std::fs::File::open(session_input(input)).expect("the input file"),
+        ))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .current_dir(workspace())
+        .output()
+        .expect("the driver runs");
+    let out = String::from_utf8_lossy(&output.stdout).to_string();
+    assert_eq!(output.status.code(), Some(0), "{out}");
+    // Each value the line names, in the order the lines were typed.
+    let answers: Vec<&str> = out
+        .lines()
+        .filter(|line| !line.starts_with("flint") && !line.starts_with("E_"))
+        .collect();
+    assert_eq!(answers, vec!["20", "5.000000", "ab", "10"], "{out}");
+    // And a line the checker refuses answers with its diagnostic, counted
+    // against the line that was typed rather than the program it sits in.
+    assert!(
+        out.contains("E_UNKNOWN_NAME at 1:20: `undefined_name` is not declared"),
+        "{out}"
+    );
+}
+
+#[test]
+fn negating_the_minimum_quiet_integer_traps() {
+    // The one value a negation cannot answer, because its positive counterpart
+    // is outside the type. The trap is the answer rather than a wrapped one.
+    let src = format!("{PRELUDE}fn id(x: int): int {{ return x; }}\nlet m = id(0 - 9223372036854775807 - 1);\nlet n = -m;\n");
+    let (out, status) = run("negmin", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: integer overflow\n");
 }

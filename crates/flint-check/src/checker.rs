@@ -17,6 +17,36 @@ use crate::types::{record, RecordField, Type};
 use flint_lexer::Pos;
 use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp};
 
+/// Check a program the way `check_program` does, and answer with the type one
+/// named binding holds in the outermost scope afterwards.
+///
+/// A program that reads a line and answers a value needs to know what the value
+/// is before it can print it, and the walk that checks is the walk that knows.
+/// The outermost scope survives the check, because a top-level binding lives in
+/// the one scope every statement shares.
+pub fn check_program_for_type(program: &Program, name: &str) -> Result<Type, Vec<Diagnostic>> {
+    let mut checker = Checker {
+        bridge: bridge_table(),
+        aliases: HashMap::new(),
+        scopes: vec![HashMap::new()],
+        diags: Vec::new(),
+    };
+    checker.collect_signatures(&program.stmts);
+    for stmt in &program.stmts {
+        checker.check_stmt(stmt, Ctx::new());
+    }
+    checker
+        .diags
+        .sort_by_key(|diag| (diag.pos.line, diag.pos.col));
+    if !checker.diags.is_empty() {
+        return Err(checker.diags);
+    }
+    match checker.scopes.first().and_then(|scope| scope.get(name)) {
+        Some(found) => Ok(found.clone()),
+        None => Err(Vec::new()),
+    }
+}
+
 /// Check a whole program and return every diagnostic it finds. The list is
 /// ordered by the position of the failure.
 pub fn check_program(program: &Program) -> Vec<Diagnostic> {

@@ -12,7 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use flint_check::{check_program, Diagnostic};
+use flint_check::types::Type;
+use flint_check::{check_program, check_program_for_type, Diagnostic};
 use flint_codegen::{emit_program, CodegenError};
 use flint_syntax::{parse_source, print_program};
 
@@ -38,6 +39,8 @@ enum Mode {
     /// Parse and print the canonical source back.
     Print,
     /// Parse, check, and report every diagnostic.
+    /// Read lines from stdin, answer each one, and keep the declarations.
+    Repl,
     Check,
     /// Parse, check, and write the assembly.
     Emit,
@@ -158,6 +161,10 @@ fn parse_args(args: &[String]) -> Options {
             "--emit" => options.mode = Mode::Emit,
             "--format" => options.mode = Mode::Format,
             "--fmt-check" => options.mode = Mode::FormatCheck,
+            "--repl" => {
+                options.mode = Mode::Repl;
+                options.path = None;
+            }
             "--run" => {
                 options.run = true;
                 options.mode = Mode::Build;
@@ -181,9 +188,11 @@ fn parse_args(args: &[String]) -> Options {
     }
     // A formatting mode is not a build, and no output path or run flag turns it
     // into one.
+    // A session reads lines and builds nothing beside itself, so no output path
+    // or run flag turns it into a build.
     if matches!(
         options.mode,
-        Mode::Check | Mode::Emit | Mode::Format | Mode::FormatCheck
+        Mode::Check | Mode::Emit | Mode::Format | Mode::FormatCheck | Mode::Repl
     ) {
         return options;
     }
@@ -406,6 +415,179 @@ fn assembly_of(path: &Path) -> Result<String, String> {
     }
 }
 
+/// The runtime a session compiles with.
+///
+/// A session's file lives beside the process rather than beside a workspace, so a
+/// `use` cannot name a library beside it. These are the declarations the runtime
+/// table already carries, written out once.
+const REPL_PRELUDE: &str = "\
+fn flint_rt_put_byte(b: int): unit {}\n\
+fn flint_rt_put_i64(v: int): unit {}\n\
+fn flint_rt_put_bool(v: bool): unit {}\n\
+fn flint_rt_put_str(s: string): unit {}\n\
+fn flint_rt_text_of_f(v: float): string {}\n\
+fn nl(): unit { flint_rt_put_byte(10); }\n\
+";
+
+/// Read lines from stdin, answer each, and keep everything declared so far.
+///
+/// The language has no mutable state, so a session is not a process that grows.
+/// It is a program that grows: every declaration a line makes is kept, and the
+/// next line is checked against the program those declarations spell. A bare
+/// expression is answered by compiling the whole program so far with one main
+/// that prints that expression's value, which means the answer is always the one
+/// the compiler itself would give.
+fn repl() -> ExitCode {
+    use std::io::{BufRead, IsTerminal, Write};
+    // A line's own declarations, which the session keeps between lines.
+    let mut declared = String::new();
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    println!("flint. :quit to leave.");
+    // A prompt is written only for a person, because a session whose input is a
+    // file answers one clean line per input line.
+    let interactive = std::io::stdin().is_terminal();
+    loop {
+        if interactive {
+            print!("flint> ");
+            let _ = std::io::stdout().flush();
+        }
+        let Some(Ok(line)) = lines.next() else {
+            // An end of input is the same as leaving.
+            return ExitCode::SUCCESS;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == ":quit" || trimmed == ":q" {
+            return ExitCode::SUCCESS;
+        }
+        // A declaration is kept and answers nothing, because the program is what
+        // keeps it.
+        if is_declaration(trimmed) {
+            declared.push_str(trimmed);
+            declared.push(10 as char);
+            continue;
+        }
+        let answer = answer_line(&declared, trimmed);
+        match answer {
+            Ok(text) => {
+                print!("{text}");
+                let _ = std::io::stdout().flush();
+            }
+            Err(message) => {
+                println!("{message}");
+                let _ = std::io::stdout().flush();
+            }
+        }
+    }
+}
+
+/// Whether a line declares something rather than answering a value.
+fn is_declaration(line: &str) -> bool {
+    let first = line.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "let" | "type" | "fn" | "use" | "assert" | "for" | "return"
+    )
+}
+
+/// Compile the program the session has so far, with one main that prints a
+/// value, and answer with what the program printed.
+fn answer_line(declared: &str, line: &str) -> Result<String, String> {
+    // The expression is bound to a name, because that is how the checker answers
+    // with a type and how the printer knows what to call.
+    let candidate = format!("{declared}let __repl_value = {line};");
+    let program = parse_source(&candidate).map_err(|err| err.to_string())?;
+    let ty = check_program_for_type(&program, "__repl_value")
+        .map_err(|diags| report_inline(&diags, declared.lines().count()))?;
+
+    // The printer for a value of one type, which is the runtime call that spells
+    // it. A unit answers nothing, and a value the language has no spell for
+    // answers with its type instead of a lie.
+    // A value of each type is spelled by the call that prints it. A unit answers
+    // nothing, and a value the language has no spell for answers with its type
+    // rather than a lie about what it is.
+    let print = match ty {
+        Type::Int => "flint_rt_put_i64(__repl_value);",
+        Type::Bool => "flint_rt_put_i64(if __repl_value { 1; } else { 0; });",
+        Type::Str => "flint_rt_put_str(__repl_value);",
+        Type::Float => "flint_rt_put_str(flint_rt_text_of_f(__repl_value));",
+        Type::Unit => "",
+        other => return Ok(format!("{other}\n")),
+    };
+    // The binding lives inside main, because a function body may not read a
+    // top-level one, and the value is the one the line names.
+    let program_text = format!(
+        "{REPL_PRELUDE}{declared}fn main(): unit {{ let __repl_value = {line}; {print} nl(); }}\nmain();\n"
+    );
+    let program = parse_source(&program_text).map_err(|err| err.to_string())?;
+    let diagnostics = check_program(&program);
+    if !diagnostics.is_empty() {
+        return Err(report_inline(&diagnostics, declared.lines().count()));
+    }
+    // The program is written to a file, because every stage below reads one, and
+    // a session's own file is beside the workspace it was started from.
+    // The session's file lives beside the workspace, because every stage below
+    // finds the runtime archive from the source's own directory.
+    let root = workspace_root().ok_or_else(|| {
+        "no workspace holds the runtime archive, so a session cannot answer".to_string()
+    })?;
+    // A session of its own: an atomic counter, because one process can hold more
+    // than one session at a time and two sessions that shared a file would answer
+    // with each other's program.
+    static SESSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let session = SESSIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = root
+        .join("target")
+        .join(format!("flint-repl-{}-{session}", std::process::id()));
+    let source = dir.join("repl.fl");
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+    std::fs::write(&source, &program_text)
+        .map_err(|err| format!("cannot write {}: {err}", source.display()))?;
+    let assembly = assembly_of(&source)?;
+    let assembly_path = dir.join("repl.s");
+    std::fs::write(&assembly_path, &assembly)
+        .map_err(|err| format!("cannot write {}: {err}", assembly_path.display()))?;
+    let image = dir.join("repl.elf");
+    if let Err(message) = build_image(&assembly_path, &image, &source) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(message);
+    }
+    // The image streams its own stdout, so it is captured rather than inherited,
+    // because a session answers one line at a time.
+    let output = Command::new(&image)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("cannot run {}: {err}", image.display()))?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// A diagnostic list as one line, because a session reads one line back.
+/// A diagnostic list as one line, counted against the line that was typed.
+///
+/// The candidate program is everything the session has so far plus the line, so
+/// a position in it is the line's own position once the declarations before it
+/// are subtracted.
+fn report_inline(diags: &[Diagnostic], declared_lines: usize) -> String {
+    diags
+        .iter()
+        .map(|diag| {
+            format!(
+                "{} at {}:{}: {}",
+                diag.code,
+                diag.pos.line.saturating_sub(declared_lines as u32),
+                diag.pos.col,
+                diag.msg
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
@@ -417,11 +599,17 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let options = parse_args(&args);
+    if matches!(options.mode, Mode::Repl) {
+        return repl();
+    }
     let Some(path) = options.path else {
         return usage_exit();
     };
 
     match options.mode {
+        // A session was answered before any of this ran, because it has no file
+        // to read. The arm holds the shape so the match stays exhaustive.
+        Mode::Repl => ExitCode::SUCCESS,
         Mode::Format => match format_source(&path) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {

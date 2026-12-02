@@ -589,3 +589,36 @@ A comment is prose a program carries, so the printer puts it back. Eleven lines 
 port documentation were destroyed by a first formatter that dropped them, and the
 lexer now records every comment with its position so the printer can write it
 where the program wrote it.
+
+## A session
+
+`flintc --repl` reads lines from stdin, answers each one, and keeps everything
+declared so far. The language has no mutable state, so a session is a program
+that grows rather than a process that carries one: every line a declaration makes
+is kept, and the next line is checked against the program those declarations
+spell.
+
+```
+$ flintc --repl
+let xs = [10, 20, 30];
+xs[1]
+20
+let f = 2.5;
+f * 2.0
+5.000000
+"a" + "b"
+ab
+undefined_name
+E_UNKNOWN_NAME at 1:20: `undefined_name` is not declared
+xs[0]
+10
+```
+
+A bare expression is answered by compiling the whole program so far with one main
+that prints that expression's value, so the answer is always the one the compiler
+itself would give. The checker names the type of the value, and the printer calls
+the runtime function that spells it: an int, a bool, a string, or a float. A unit
+answers nothing.
+
+A line the checker refuses answers with its diagnostic, counted against the line
+that was typed rather than the program it sits in, and the session continues.

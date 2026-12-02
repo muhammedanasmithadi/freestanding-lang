@@ -9,6 +9,6 @@ pub mod errors;
 pub mod runtime;
 pub mod types;
 
-pub use checker::check_program;
+pub use checker::{check_program, check_program_for_type};
 pub use errors::{Code, Diagnostic};
 pub use types::{record, RecordField, Type};

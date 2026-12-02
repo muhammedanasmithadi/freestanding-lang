@@ -455,6 +455,24 @@ A comment is prose a program carries. The lexer records every comment with its
 position, and the printer writes each one before the statement it precedes, so a
 formatted file keeps what its author wrote rather than the tree it parsed into.
 
+
+## A session
+
+`flintc --repl` reads lines from stdin, answers each one, and keeps everything
+declared so far. The language has no mutable state, so a session is a program that
+grows rather than a process that carries one: every line a declaration makes is
+kept, and the next line is checked against the program those declarations spell.
+
+A bare expression is answered by compiling the whole program so far with one main
+that prints that expression's value, so the answer is always the one the compiler
+itself would give. The checker names the type of the value, and the printer calls
+the runtime function that spells it. A unit answers nothing, and a value the
+language has no spell for answers with its type rather than a lie about what it
+is.
+
+A line the checker refuses answers with its diagnostic, counted against the line
+that was typed, and the session continues.
+
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the
