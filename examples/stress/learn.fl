@@ -4,19 +4,16 @@
 // compiles to freestanding x86-64 machine code. There is no operating system and
 // no libc underneath it. Values are immutable, memory is one arena, and failures
 // are traps that report rather than wrap.
-// Declare what the bridge answers. The runtime table is in scope, so these are
-// here to be read rather than required.
+//
+// The runtime is in scope. A program calls flint_rt_put_str, flint_rt_alloc, and
+// the rest without declaring them, because the compiler holds a copy of the
+// signatures the runtime answers and refuses a wrong one. Nothing above this line
+// declares a runtime symbol, because nothing needs to.
+//
+// These three are not runtime. They are ordinary Flint code written in terms of
+// it, and they are not in scope: a program writes them, or uses a file that
+// has them, which is what examples/design/prelude.fl is for.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_text_of_f(v: float): string {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }
