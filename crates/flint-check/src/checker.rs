@@ -124,6 +124,21 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Whether a runtime table entry accepts a type a program declared for it.
+///
+/// The table spells two wildcard shapes: a single word, which `never` names, and
+/// a block of anything, which `[never]` names. A program declares either as the
+/// type it actually holds, and the runtime moves the words without looking, so
+/// the declaration is accepted. This is the only place a `never` in the table is
+/// a wildcard rather than the bottom type, and keeping the rule local is what
+/// lets a declared `never` refuse a value everywhere else.
+fn bridge_accepts(found: &Type, want: &Type) -> bool {
+    if matches!(want, Type::Never) {
+        return true;
+    }
+    Type::assignable(found, want)
+}
+
 struct Checker {
     aliases: HashMap<String, Type>,
     scopes: Vec<HashMap<String, Type>>,
@@ -318,14 +333,16 @@ impl Checker {
             if let Some(entry) = runtime::find(name) {
                 let (wanted_params, wanted_ret) = runtime::signature(entry);
                 let (found_params, found_ret) = self.signature(params, ret, false);
-                // A block the runtime only counts is written any way the
-                // program likes, so the comparison asks the block rule rather
-                // than comparing two type names.
+                // The table's wildcard entries are written any way the program
+                // likes, so the comparison accepts anything the table names as
+                // a wildcard. A declared `never` is a different thing: it is the
+                // type of a path that cannot finish, and a return statement is
+                // checked against it with the usual rule.
                 let params_match = found_params.len() == wanted_params.len()
                     && found_params
                         .iter()
                         .zip(wanted_params.iter())
-                        .all(|(found, want)| Type::assignable(found, want));
+                        .all(|(found, want)| bridge_accepts(found, want));
                 if !params_match || !Type::assignable(&found_ret, &wanted_ret) {
                     self.diag(
                         Code::RuntimeSignatureMismatch,
@@ -344,12 +361,13 @@ impl Checker {
                     );
                     return;
                 }
-                // The table is the authority on the signature a bridge call
-                // carries, because a bridge body is emitted by the code
-                // generator and not by this program. A declaration says what it
-                // believes, and the check above is where that belief is tested.
+                // The declaration is the authority on the signature a call
+                // carries, because a call is checked against this program's own
+                // words. The table validated the declaration above, and the two
+                // agree, so a program that declared a wildcard entry as the type
+                // it holds has calls checked against the type it holds.
                 self.scopes.push(HashMap::new());
-                for (param, param_ty) in params.iter().zip(wanted_params) {
+                for (param, param_ty) in params.iter().zip(found_params) {
                     if let Some(param_name) = &param.name {
                         self.declare(param_name, param_ty, param.pos, "declared");
                     }
@@ -388,6 +406,20 @@ impl Checker {
         let Some(want) = ctx.ret else {
             return;
         };
+        // A function that declares it cannot return must not return a value.
+        // The rule that lets a declared `never` accept any type is what a
+        // runtime declaration needs for the parameters it moves without reading,
+        // and it is exactly wrong here: a path that answers a string was never
+        // unreachable, and a caller reads the value as whatever it named.
+        let unreachable_return = matches!(want, Type::Never) && !matches!(got, Type::Never);
+        if unreachable_return {
+            self.diag(
+                Code::ReturnTypeMismatch,
+                format!("the body of this function cannot return a value, found {got}"),
+                pos,
+            );
+            return;
+        }
         self.require(
             Code::ReturnTypeMismatch,
             &got,

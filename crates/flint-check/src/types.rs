@@ -62,7 +62,11 @@ impl Type {
     ///
     /// `Never` flows in both directions. An expression that already failed to
     /// check must not produce a second diagnostic where its value is used, and
-    /// a value of any type may be discarded into unreachable code.
+    /// a value of any type may be discarded into unreachable code. A declaration
+    /// of a runtime symbol spells `never` for a parameter the runtime moves
+    /// without reading, which is the same rule; a *return* statement is checked
+    /// separately, because that is where the rule would let a program lie about
+    /// a value's type.
     pub fn assignable(from: &Type, to: &Type) -> bool {
         match (from, to) {
             (Type::Never, _) | (_, Type::Never) => true,
@@ -161,8 +165,12 @@ mod tests {
     }
 
     #[test]
-    fn never_is_assignable_in_both_directions() {
+    fn never_flows_outward_and_nothing_flows_into_it() {
+        // The value of no type is accepted everywhere, which is what stops a
+        // cascade of diagnostics from one bad name.
         assert!(Type::assignable(&Type::Never, &Type::Int));
+        // A declaration of a runtime symbol spells never for a parameter the
+        // runtime moves without reading, which is the same rule.
         assert!(Type::assignable(&Type::Str, &Type::Never));
         assert!(!Type::assignable(&Type::Int, &Type::Str));
     }

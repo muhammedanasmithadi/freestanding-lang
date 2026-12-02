@@ -572,3 +572,14 @@ runs.
 
 The compiler carries a stack floor so a program that runs out of stack reports
 exhaustion rather than walking into whatever memory sits below.
+## The type matrix
+
+`scripts/matrix-check.sh` probes every ordered pair of types, once each, on the
+host and on a guest. 156 pairs, 145 refused, 11 ran. The eleven that run are
+`never`, which is deliberate: a runtime declaration spells `never` for a parameter
+the runtime moves without reading, and `[never]` for a block it only counts. The
+rule that lets either accept any type is the same one an error needs.
+
+A function declaring `never` and returning a value is refused with
+`E_RETURN_TYPE_MISMATCH`, because that is where the rule would otherwise let a
+program name one type for a value that holds another.

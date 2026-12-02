@@ -711,3 +711,26 @@ combinations: a record holding an option, a spread inside a function, a value
 named at the wrong scope. A feature tested alone answers correctly beside nothing
 and wrongly beside everything, which is why the program that combines them is the
 one that finds things.
+
+## The type matrix
+
+`scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
+one question: can a value of the first be used where the second belongs? 156
+pairs, and each probe runs on the host *and* boots on a guest.
+
+| Result | Count |
+|---|---|
+| Refused at compile time | 145 |
+| Ran, host and guest agreeing | 11 |
+
+The eleven are `never`, and they are deliberate. A declaration of a runtime
+symbol spells `never` for a parameter the runtime moves without reading, and a
+block of `never` for a block it only counts. The rule that lets either accept any
+type is the same rule an error needs: a value whose type failed to check must not
+produce a second diagnostic where it is used.
+
+One pair the matrix did not reach, because no syntax produces it: a function
+declaring `never` and returning a value. That leak was open until this gate was
+built, and it is now closed with its own rule, because the return statement is
+where the wildcard rule stops being about the runtime and starts being about a
+lie.

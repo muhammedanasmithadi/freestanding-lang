@@ -1413,3 +1413,28 @@ fn a_statement_arm_still_expands_and_keeps_its_semicolon() {
     );
     std::fs::remove_dir_all(&path).ok();
 }
+
+#[test]
+fn a_function_declaring_it_cannot_return_must_not_return_a_value() {
+    // The rule that lets a declared never accept any type is what a runtime
+    // declaration needs for the parameters it moves without reading, and it is
+    // exactly wrong at a return: a path that answers a string was never
+    // unreachable, and the caller reads the value as whatever it named.
+    let src = format!("{PRELUDE}fn lie(): never {{ return \"actually a string\"; }}\nfn main(): unit {{ let x = lie(); }}\nmain();\n");
+    let (out, status) = check("neverlie", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("the body of this function cannot return a value, found string"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_runtime_declaration_still_spells_a_wildcard_param() {
+    // The bridge table names a parameter the runtime moves without reading, and
+    // a program declares it as the type it holds. The leak fix must not close
+    // that door.
+    let src = format!("{PRELUDE}fn flint_rt_keyed_put(entries: [never], entry: never): [never] {{}}\ntype E = {{ key: string, value: int }};\nfn main(): unit {{ let t = flint_rt_keyed_put([], {{ key: \"a\", value: 1 }}); let s: [E] = t; }}\nmain();\n");
+    let (out, status) = run("wildcard", &src);
+    assert_eq!(status, 0, "{out}");
+}
