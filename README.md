@@ -734,3 +734,29 @@ declaring `never` and returning a value. That leak was open until this gate was
 built, and it is now closed with its own rule, because the return statement is
 where the wildcard rule stops being about the runtime and starts being about a
 lie.
+
+## Strictness
+
+`scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
+one question: can a value of the first be used where the second belongs? 156
+pairs, and each probe runs on the host *and* boots on a guest, so a claim that
+holds on one machine and not the other is caught.
+
+| Result | Count |
+|---|---|
+| Refused at compile time | 145 |
+| Ran, host and guest agreeing | 11 |
+
+The eleven are `never`, deliberate: a runtime declaration spells `never` for a
+parameter the runtime moves without reading, and `[never]` for a block it only
+counts. Building the matrix found a real leak that no single-feature test had
+reached, because no syntax produces it: a function declaring `never` could return
+a string, and the caller read it as an int.
+
+```flint
+fn lie(): never { return "actually a string"; }
+let x: int = lie();        // was: accepted, and printed a string address
+```
+
+A return into a declared `never` now refuses any value that is not itself
+`never`, and the bridge keeps its wildcards.
