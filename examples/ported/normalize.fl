@@ -99,11 +99,9 @@ fn url_field(fields: [Field]): string {
 // next, a host name after that.
 
 fn detect_platform(fields: [Field], hint: string): string {
-    if flint_rt_str_len(hint) > 0 {
-        if hint != "unknown" {
-            return hint;
-        }
-    };
+    if flint_rt_str_len(hint) > 0 { if hint != "unknown" {
+        return hint;
+    }; };
     let label = flint_rt_str_to_lower(field_value(fields, "platform"));
     if flint_rt_str_includes(label, "flipkart") {
         return "flipkart";
@@ -161,21 +159,17 @@ fn parse_bool(s: string): int {
 // A byte the original's first regular expression reads as a digit.
 
 fn is_digit(b: int): int {
-    if b >= 48 {
-        if b <= 57 {
-            return 1;
-        }
-    };
+    if b >= 48 { if b <= 57 {
+        return 1;
+    }; };
     return 0;
 }
 // A byte the original's second reads as a lowercase letter.
 
 fn is_lower(b: int): int {
-    if b >= 97 {
-        if b <= 122 {
-            return 1;
-        }
-    };
+    if b >= 97 { if b <= 122 {
+        return 1;
+    }; };
     return 0;
 }
 // A byte the original's third reads as a hex digit. The original writes the
@@ -185,16 +179,12 @@ fn is_hex(b: int): int {
     if is_digit(b) == 1 {
         return 1;
     };
-    if b >= 97 {
-        if b <= 102 {
-            return 1;
-        }
-    };
-    if b >= 65 {
-        if b <= 70 {
-            return 1;
-        }
-    };
+    if b >= 97 { if b <= 102 {
+        return 1;
+    }; };
+    if b >= 65 { if b <= 70 {
+        return 1;
+    }; };
     return 0;
 }
 // A byte the original's fourth reads as an alphanumeric, again with the
@@ -207,22 +197,18 @@ fn is_alnum(b: int): int {
     if is_lower(b) == 1 {
         return 1;
     };
-    if b >= 65 {
-        if b <= 90 {
-            return 1;
-        }
-    };
+    if b >= 65 { if b <= 90 {
+        return 1;
+    }; };
     return 0;
 }
 // A lowercase letter uppercased, and every other byte left alone, which is what
 // the original's toUpperCase does to an ASCII word.
 
 fn upper_one(b: int): int {
-    if b >= 97 {
-        if b <= 122 {
-            return b - 32;
-        }
-    };
+    if b >= 97 { if b <= 122 {
+        return b - 32;
+    }; };
     return b;
 }
 fn upper_all(s: string): string {
@@ -489,11 +475,7 @@ fn path_of(url: string): string {
         return "";
     };
     let cut = flint_rt_str_index_of(url, "?");
-    let head = if cut >= 0 {
-        flint_rt_str_slice(url, 0, cut);
-    } else {
-        url;
-    };
+    let head = if cut >= 0 { flint_rt_str_slice(url, 0, cut); } else { url; };
     let scheme = flint_rt_str_index_of(head, "://");
     if scheme < 0 {
         return head;
@@ -555,11 +537,9 @@ fn slug_of(path: string): string {
     if marked > 0 {
         return (parts)[marked - 1];
     };
-    if (parts)[0] == "product" {
-        if count > 1 {
-            return (parts)[1];
-        }
-    };
+    if (parts)[0] == "product" { if count > 1 {
+        return (parts)[1];
+    }; };
     return (parts)[count - 1];
 }
 // The words a slug splits into on dashes and underscores, with the empty ones
@@ -697,11 +677,7 @@ fn print_urls(index: int): unit {
         flint_rt_put_i64(index + 1);
         sp();
         let title = title_from_url((urls())[index]);
-        if flint_rt_str_len(title) > 0 {
-            flint_rt_put_str(title);
-        } else {
-            flint_rt_put_str("-");
-        };
+        if flint_rt_str_len(title) > 0 { flint_rt_put_str(title); } else { flint_rt_put_str("-"); };
         nl();
     }
 }
@@ -716,15 +692,7 @@ fn print_cards(index: int): unit {
         flint_rt_put_i64(index + 1);
         sp();
         let card = (cards())[index];
-        if flint_rt_str_len(title_field(card)) > 0 {
-            flint_rt_put_str(detect_platform(card, ""));
-        } else {
-            if flint_rt_str_len(title_from_url(url_field(card))) > 0 {
-                flint_rt_put_str(detect_platform(card, ""));
-            } else {
-                flint_rt_put_str("-");
-            }
-        };
+        if flint_rt_str_len(title_field(card)) > 0 { flint_rt_put_str(detect_platform(card, "")); } else { if flint_rt_str_len(title_from_url(url_field(card))) > 0 { flint_rt_put_str(detect_platform(card, "")); } else { flint_rt_put_str("-"); }; };
         nl();
     }
 }

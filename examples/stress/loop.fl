@@ -38,10 +38,6 @@ fn main(): unit {
     say("done 5000 passes");
 }
 fn show_if_odd(i: int): unit {
-    if even_odd(i) == 0 {
-        if i == 4999 {
-            show("last odd", i);
-        }
-    }
+    if even_odd(i) == 0 { if i == 4999 { show("last odd", i); }; }
 }
 main();

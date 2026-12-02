@@ -33,11 +33,9 @@ fn say(s: string): unit {
     nl();
 }
 fn is_digit(ch: int): bool {
-    if ch >= 48 {
-        if ch <= 57 {
-            return true;
-        }
-    };
+    if ch >= 48 { if ch <= 57 {
+        return true;
+    }; };
     return false;
 }
 // The digit value, or the first reason it fails with.

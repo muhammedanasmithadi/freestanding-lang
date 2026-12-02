@@ -30,8 +30,6 @@ let x = 1;
 let inner = if true {
     let x = 100;
     x + 1;
-} else {
-    0;
-};
+} else { 0; };
 show("outer", x);
 show("inner", inner);

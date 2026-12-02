@@ -73,19 +73,15 @@ fn at(s: string, i: int): int {
 // The character tests, on byte codes.
 
 fn is_digit(b: int): int {
-    if b >= 48 {
-        if b <= 57 {
-            return 1;
-        }
-    };
+    if b >= 48 { if b <= 57 {
+        return 1;
+    }; };
     return 0;
 }
 fn is_alpha(b: int): int {
-    if b >= 65 {
-        if b <= 90 {
-            return 1;
-        }
-    };
+    if b >= 65 { if b <= 90 {
+        return 1;
+    }; };
     return 0;
 }
 fn is_alnum(b: int): int {
@@ -119,11 +115,7 @@ fn sum_at(s: string, i: int): int {
     if v < 0 {
         return -1;
     };
-    let w = if i % 2 == 1 {
-        2;
-    } else {
-        1;
-    };
+    let w = if i % 2 == 1 { 2; } else { 1; };
     let p = v * w;
     let rest = sum_at(s, i + 1);
     if rest < 0 {
@@ -149,25 +141,15 @@ fn check_char(s: string): int {
 // Each position is a conditional value, because Flint has no assignment.
 
 fn pan_digit(s: string, i: int): int {
-    if i >= 2 {
-        if i <= 6 {
-            if is_alpha(at(s, i)) == 1 {
-                return 1;
-            }
-        }
-    };
-    if i >= 7 {
-        if i <= 10 {
-            if is_digit(at(s, i)) == 1 {
-                return 1;
-            }
-        }
-    };
-    if i == 11 {
-        if is_alpha(at(s, i)) == 1 {
-            return 1;
-        }
-    };
+    if i >= 2 { if i <= 6 { if is_alpha(at(s, i)) == 1 {
+        return 1;
+    }; }; };
+    if i >= 7 { if i <= 10 { if is_digit(at(s, i)) == 1 {
+        return 1;
+    }; }; };
+    if i == 11 { if is_alpha(at(s, i)) == 1 {
+        return 1;
+    }; };
     return 0;
 }
 fn pan_ok(s: string, i: int): int {

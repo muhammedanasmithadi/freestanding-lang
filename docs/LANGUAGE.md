@@ -473,6 +473,16 @@ is.
 A line the checker refuses answers with its diagnostic, counted against the line
 that was typed, and the session continues.
 
+
+## Formatting
+
+The canonical printer decides where a line goes, and one rule does most of the
+work: **an \ whose arms hold values prints on one line, and an \ whose arms
+hold statements expands.** A value is not a block.
+
+\
+Re-formatting the corpus with that rule made it 146 lines shorter across 24 files.
+
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

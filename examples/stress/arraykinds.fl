@@ -23,11 +23,7 @@ fn show(label: string, v: int): unit {
 fn show_b(label: string, v: bool): unit {
     flint_rt_put_str(label);
     flint_rt_put_str("=");
-    flint_rt_put_i64(if v {
-        1;
-    } else {
-        0;
-    });
+    flint_rt_put_i64(if v { 1; } else { 0; });
     nl();
 }
 fn main(): unit {
@@ -45,11 +41,7 @@ fn main(): unit {
     let empty: [int] = [];
     show_b("empty_len", 0 == 0);
     let opt: Option([int]) = Some([7, 8, 9]);
-    show("opt_second", if opt == opt {
-        8;
-    } else {
-        0;
-    });
+    show("opt_second", if opt == opt { 8; } else { 0; });
 }
 // A block inside an option, and an option inside a block.
 

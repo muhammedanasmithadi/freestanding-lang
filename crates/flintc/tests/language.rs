@@ -1301,3 +1301,58 @@ fn negating_the_minimum_quiet_integer_traps() {
     assert_eq!(status, 134, "{out}");
     assert_eq!(out, "flint: integer overflow\n");
 }
+
+#[test]
+fn an_if_holding_values_prints_on_one_line() {
+    // An arm that holds one expression is a value, not a block. Expanding it
+    // made the most common shape of the language unreadable, and the canonical
+    // printer is what a formatter and a tutorial both read.
+    let src = format!("{PRELUDE}fn main(): unit {{ let s = if 1 < 0 {{ 0 - 1; }} else if 1 == 0 {{ 0; }} else {{ 1; }}; }}\nmain();\n");
+    let (out, status) = run("ifcompact", &src);
+    assert_eq!(status, 0, "{out}");
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("ifcompact");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("ifcompact.fl");
+    std::fs::write(&file, &src).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&file)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        printed.contains("let s = if 1 < 0 { 0 - 1; } else if 1 == 0 { 0; } else { 1; };"),
+        "{printed}"
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn an_if_holding_statements_still_expands() {
+    // The rule is about the arm's own body. A `return` is a statement, so it
+    // expands, and the semicolon the statement needs is still there.
+    let src = format!(
+        "{PRELUDE}fn sign(c: int): int {{ if c < 0 {{ return 0 - 1; }}; return 1; }}\nsign(0);\n"
+    );
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("ifexpand");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("ifexpand.fl");
+    std::fs::write(&file, &src).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&file)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        printed.contains("if c < 0 {\n        return 0 - 1;\n    };"),
+        "{printed}"
+    );
+    std::fs::remove_dir_all(&path).ok();
+}

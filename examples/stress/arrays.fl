@@ -22,11 +22,7 @@ fn show(label: string, v: int): unit {
 fn show_b(label: string, v: bool): unit {
     flint_rt_put_str(label);
     flint_rt_put_str("=");
-    flint_rt_put_i64(if v {
-        1;
-    } else {
-        0;
-    });
+    flint_rt_put_i64(if v { 1; } else { 0; });
     nl();
 }
 fn main(): unit {

@@ -81,6 +81,24 @@ impl Printer {
         }
     }
 
+    /// One arm of an `if`, printed in the shape its own body asks for.
+    ///
+    /// An arm that holds one expression is a value, not a block, and a value
+    /// prints on one line. Expanding it into six lines makes the common shape of
+    /// the language unreadable, so a block of one statement is closed again
+    /// rather than opened.
+    fn arm(&mut self, arm: &Expr) {
+        if let Expr::Block { stmts, .. } = arm {
+            if let [Stmt::Expr(value)] = stmts.as_slice() {
+                self.out.push_str("{ ");
+                self.expr(value, 0);
+                self.out.push_str("; }");
+                return;
+            }
+        }
+        self.expr_inner(arm);
+    }
+
     fn expr_inner(&mut self, expr: &Expr) {
         match expr {
             Expr::Int { value, .. } => {
@@ -203,10 +221,10 @@ impl Printer {
                 self.out.push_str("if ");
                 self.expr(cond, 0);
                 self.out.push(' ');
-                self.expr_inner(then_branch);
+                self.arm(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.out.push_str(" else ");
-                    self.expr_inner(else_branch);
+                    self.arm(else_branch);
                 }
             }
             Expr::Block { stmts, .. } => {

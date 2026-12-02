@@ -895,7 +895,7 @@ mod tests {
         let program = parse_src("let x = if true { 1 } else { 2 };").expect("parses");
         assert_eq!(
             crate::print::print_program(&program),
-            "let x = if true {\n    1;\n} else {\n    2;\n};\n"
+            "let x = if true { 1; } else { 2; };\n"
         );
     }
 
