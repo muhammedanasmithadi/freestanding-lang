@@ -27,15 +27,15 @@ fn describe(words: Words): unit {
     let second_present = words.two != "";
     let third_present = words.three != "";
     say("the words that carry something");
-    if first_present {
+    if (first_present) {
         flint_rt_put_str(words.one);
         nl();
     };
-    if second_present {
+    if (second_present) {
         flint_rt_put_str(words.two);
         nl();
     };
-    if third_present {
+    if (third_present) {
         flint_rt_put_str(words.three);
         nl();
     }

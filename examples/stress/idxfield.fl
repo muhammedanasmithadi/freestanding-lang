@@ -6,7 +6,7 @@ fn flint_rt_put_str(s: string): unit {
 fn flint_rt_put_byte(b: int): unit {
 }
 fn walk(items: [Pair], index: int): unit {
-    if index >= flint_rt_block_len(items) {
+    if (index >= flint_rt_block_len(items)) {
         let done = 0;
     } else {
         flint_rt_put_str((items)[index].name);

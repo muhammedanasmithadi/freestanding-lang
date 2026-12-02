@@ -24,7 +24,7 @@ fn show(label: string, v: int): unit {
 }
 type Rec = { a: int, b: int, c: int };
 fn count(n: int): int {
-    if n == 0 {
+    if (n == 0) {
         return 0;
     } else {
         return 1 + count(n - 1);

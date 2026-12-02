@@ -476,13 +476,25 @@ that was typed, and the session continues.
 
 ## Formatting
 
-The canonical printer decides where a line goes, and one rule does most of the
-work: **an \ whose arms hold values prints on one line, and an \ whose arms
-hold statements expands.** A value is not a block.
+The canonical printer decides where a line goes, and two rules do most of the
+work.
 
-\
-Re-formatting the corpus with that rule made it 146 lines shorter across 24 files.
+A condition is bounded by parens, so an `else if` chain reads as separate
+conditions rather than as one run-on line. An arm that holds a value prints on one
+line with no semicolon, because a value is not a statement. An arm that holds
+statements expands and keeps the semicolon it needs.
 
+```flint
+let sign = if (n < 0) { -1 } else if (n == 0) { 0 } else { 1 };   // one line
+if (n < 0) { return -1; };                                        // six lines
+```
+
+A negative literal is `-1`, not a subtraction. The negation of a *variable* is
+`-x` and traps on the one value it cannot answer, which is the same rule every
+other arithmetic operator carries. The grammar accepts a condition without parens,
+and the canonical form is the one with them.
+
+Re-formatting the corpus with these rules made it 146 lines shorter across 24 files.
 ## Option
 
 Absence is a value. `None` carries nothing and `Some(v)` carries one, and the

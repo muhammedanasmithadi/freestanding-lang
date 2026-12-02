@@ -33,19 +33,19 @@ fn say(s: string): unit {
     nl();
 }
 fn is_digit(ch: int): bool {
-    if ch >= 48 { if ch <= 57 {
+    if (ch >= 48) { if (ch <= 57) {
         return true;
-    }; };
+    } };
     return false;
 }
 // The digit value, or the first reason it fails with.
 
 fn digit(s: string, i: int, limit: int): Parse {
-    if i >= limit {
+    if (i >= limit) {
         return bad(EMPTY);
     };
     let ch = flint_rt_str_at(s, i);
-    if is_digit(ch) == false {
+    if (is_digit(ch) == false) {
         return bad(NOT_A_DIGIT);
     };
     return ok(ch - 48);
@@ -54,21 +54,21 @@ fn digit(s: string, i: int, limit: int): Parse {
 
 fn two(s: string): Parse {
     let limit = flint_rt_str_len(s);
-    if limit == 0 {
+    if (limit == 0) {
         return bad(EMPTY);
     };
-    if limit > 2 {
+    if (limit > 2) {
         return bad(OVERFLOW);
     };
     let first = digit(s, 0, limit);
-    if first.ok == 0 {
+    if (first.ok == 0) {
         return bad(first.why);
     };
-    if limit == 1 {
+    if (limit == 1) {
         return ok(first.value);
     };
     let second = digit(s, 1, limit);
-    if second.ok == 0 {
+    if (second.ok == 0) {
         return bad(second.why);
     };
     return ok(first.value * 10 + second.value);
@@ -76,7 +76,7 @@ fn two(s: string): Parse {
 fn report(label: string, r: Parse): unit {
     flint_rt_put_str(label);
     flint_rt_put_str("=");
-    if r.ok == 1 {
+    if (r.ok == 1) {
         flint_rt_put_i64(r.value);
         nl();
     } else {

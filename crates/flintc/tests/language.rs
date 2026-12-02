@@ -1307,7 +1307,7 @@ fn an_if_holding_values_prints_on_one_line() {
     // An arm that holds one expression is a value, not a block. Expanding it
     // made the most common shape of the language unreadable, and the canonical
     // printer is what a formatter and a tutorial both read.
-    let src = format!("{PRELUDE}fn main(): unit {{ let s = if 1 < 0 {{ 0 - 1; }} else if 1 == 0 {{ 0; }} else {{ 1; }}; }}\nmain();\n");
+    let src = format!("{PRELUDE}fn main(): unit {{ let s = if (1 < 0) {{ -1 }} else if (1 == 0) {{ 0 }} else {{ 1 }}; }}\nmain();\n");
     let (out, status) = run("ifcompact", &src);
     assert_eq!(status, 0, "{out}");
     let path = workspace()
@@ -1324,7 +1324,7 @@ fn an_if_holding_values_prints_on_one_line() {
         .expect("the driver runs");
     let printed = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(
-        printed.contains("let s = if 1 < 0 { 0 - 1; } else if 1 == 0 { 0; } else { 1; };"),
+        printed.contains("let s = if (1 < 0) { -1 } else if (1 == 0) { 0 } else { 1 };"),
         "{printed}"
     );
     std::fs::remove_dir_all(&path).ok();
@@ -1335,7 +1335,7 @@ fn an_if_holding_statements_still_expands() {
     // The rule is about the arm's own body. A `return` is a statement, so it
     // expands, and the semicolon the statement needs is still there.
     let src = format!(
-        "{PRELUDE}fn sign(c: int): int {{ if c < 0 {{ return 0 - 1; }}; return 1; }}\nsign(0);\n"
+        "{PRELUDE}fn sign(c: int): int {{ if (c < 0) {{ return -1; }}; return 1; }}\nsign(0);\n"
     );
     let path = workspace()
         .join("target")
@@ -1351,7 +1351,64 @@ fn an_if_holding_statements_still_expands() {
         .expect("the driver runs");
     let printed = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(
-        printed.contains("if c < 0 {\n        return 0 - 1;\n    };"),
+        printed.contains("if (c < 0) {\n        return -1;\n    };"),
+        "{printed}"
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn a_condition_is_bounded_by_parens_and_a_value_arm_carries_no_semicolon() {
+    // The surface as it now reads: a condition parenthesised, so an else-if
+    // chain reads as separate conditions, and a value arm holding no semicolon,
+    // because a value is not a statement.
+    let src = format!("{PRELUDE}fn sign(c: int): int {{ if (c < 0) {{ -1 }} else if (c == 0) {{ 0 }} else {{ 1 }} }}\nfn main(): unit {{ show(\"v\", sign(-5)); }}\nmain();\n");
+    let (out, status) = run("parens", &src);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("v=-1"), "{out}");
+
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("parens");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("parens.fl");
+    std::fs::write(&file, &src).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&file)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        printed.contains("if (c < 0) { -1 } else if (c == 0) { 0 } else { 1 }"),
+        "{printed}"
+    );
+    std::fs::remove_dir_all(&path).ok();
+}
+
+#[test]
+fn a_statement_arm_still_expands_and_keeps_its_semicolon() {
+    // The rule reads the arm's own body. A `return` is a statement, so it
+    // expands, and the semicolon the statement needs is still there.
+    let src = format!(
+        "{PRELUDE}fn sign(c: int): int {{ if (c < 0) {{ return -1; }}; return 1; }}\nsign(-5);\n"
+    );
+    let path = workspace()
+        .join("target")
+        .join("flint-tests")
+        .join("parensstmt");
+    std::fs::create_dir_all(&path).expect("create the test dir");
+    let file = path.join("parensstmt.fl");
+    std::fs::write(&file, &src).expect("write the source");
+    let output = Command::new(driver())
+        .arg(&file)
+        .arg("--print")
+        .output()
+        .expect("the driver runs");
+    let printed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        printed.contains("if (c < 0) {\n        return -1;\n    };"),
         "{printed}"
     );
     std::fs::remove_dir_all(&path).ok();

@@ -27,9 +27,9 @@ fn words(s: string): unit {
     nl();
 }
 fn classify(n: int): string {
-    if n < 0 {
+    if (n < 0) {
         return "negative";
-    } else if n == 0 {
+    } else if (n == 0) {
         return "zero";
     } else {
         return "positive";

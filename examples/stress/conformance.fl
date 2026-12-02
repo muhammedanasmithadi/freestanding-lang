@@ -144,13 +144,13 @@ fn main(): unit {
 // ---------------------------------------------------------------------------
 
 fn run_passes(count: int): int {
-    if count > 50 {
+    if (count > 50) {
         return 0 - 1;
     };
     return sum_to(count);
 }
 fn sum_to(n: int): int {
-    if n == 0 {
+    if (n == 0) {
         return 0;
     };
     return n + sum_to(n - 1);

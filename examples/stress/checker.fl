@@ -25,7 +25,7 @@ fn main(): unit {
     let e7 = n == t;
     let e8 = r.a + s;
     let e9 = id(1, 2);
-    let e10 = if n { 1; } else { 2; };
+    let e10 = if (n) { 1 } else { 2 };
     let e11 = -t;
     let e12 = !n;
     let e13 = r.b;

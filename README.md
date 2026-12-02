@@ -653,3 +653,18 @@ if n < 0 { return 0 - 1; };                                         // six lines
 ```
 
 Re-formatting the corpus with that rule made it 146 lines shorter across 24 files.
+
+## Formatting
+
+Two rules decide where a line goes. A condition is bounded by parens, so an
+`else if` chain reads as separate conditions. An arm that holds a value prints on
+one line with no semicolon, because a value is not a statement; an arm that holds
+statements expands and keeps its semicolon.
+
+```flint
+let sign = if (n < 0) { -1 } else if (n == 0) { 0 } else { 1 };   // one line
+if (n < 0) { return -1; };                                        // six lines
+```
+
+A negative literal is `-1`, not a subtraction. The grammar accepts a condition
+without parens, and the canonical form is the one with them.

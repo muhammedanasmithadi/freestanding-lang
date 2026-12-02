@@ -32,7 +32,7 @@ fn show_i(label: string, v: int): unit {
 fn show_flag(label: string, v: bool): unit {
     flint_rt_put_str(label);
     flint_rt_put_str("=");
-    flint_rt_put_i64(if v { 1; } else { 0; });
+    flint_rt_put_i64(if (v) { 1 } else { 0 });
     nl();
 }
 fn flint_rt_int_of_f(v: float): int {

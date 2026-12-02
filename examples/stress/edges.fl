@@ -37,12 +37,12 @@ fn twice(f: int, by: int): int {
 fn main(): unit {
     let empty = "";
     show("empty_len", flint_rt_str_len(empty));
-    show("empty_first", if empty == "" { 1; } else { 0; });
-    show("empty_ne", if empty != "x" { 1; } else { 0; });
-    show("empty_eq_str", if "" == "x" { 1; } else { 0; });
+    show("empty_first", if (empty == "") { 1 } else { 0 });
+    show("empty_ne", if (empty != "x") { 1 } else { 0 });
+    show("empty_eq_str", if ("" == "x") { 1 } else { 0 });
     let one = "a";
     let one_again = "a";
-    show("single_byte_eq", if one == one_again { 1; } else { 0; });
+    show("single_byte_eq", if (one == one_again) { 1 } else { 0 });
     let a = bump(3);
     let b = bump(a);
     show("chained_globs", a + b);

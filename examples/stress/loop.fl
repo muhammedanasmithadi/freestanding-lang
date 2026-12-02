@@ -24,7 +24,7 @@ fn show(label: string, v: int): unit {
 // value while the loop holds one mutable cursor.
 
 fn even_odd(i: int): int {
-    if i % 2 == 0 {
+    if (i % 2 == 0) {
         return 1;
     } else {
         return 0;
@@ -38,6 +38,6 @@ fn main(): unit {
     say("done 5000 passes");
 }
 fn show_if_odd(i: int): unit {
-    if even_odd(i) == 0 { if i == 4999 { show("last odd", i); }; }
+    if (even_odd(i) == 0) { if (i == 4999) { show("last odd", i) } }
 }
 main();

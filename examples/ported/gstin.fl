@@ -33,10 +33,10 @@ fn show(v: int): unit {
 // follow, uppercased as we go.
 
 fn first(s: string, i: int): int {
-    if i >= flint_rt_str_len(s) {
+    if (i >= flint_rt_str_len(s)) {
         return i;
     };
-    if flint_rt_str_at(s, i) == 32 {
+    if (flint_rt_str_at(s, i) == 32) {
         return first(s, i + 1);
     };
     return i;
@@ -44,10 +44,10 @@ fn first(s: string, i: int): int {
 // The spaces the normalized string does not count, at the end.
 
 fn trailing(s: string, i: int): int {
-    if i < 0 {
+    if (i < 0) {
         return 0;
     };
-    if flint_rt_str_at(s, i) == 32 {
+    if (flint_rt_str_at(s, i) == 32) {
         return 1 + trailing(s, i - 1);
     };
     return 0;
@@ -58,14 +58,14 @@ fn trailing(s: string, i: int): int {
 fn norm_len(s: string): int {
     let total = flint_rt_str_len(s);
     let lead = first(s, 0);
-    if lead >= total {
+    if (lead >= total) {
         return 0;
     };
     return total - lead - trailing(s, total - 1);
 }
 fn at(s: string, i: int): int {
     let b = flint_rt_str_at(s, first(s, 0) + i);
-    if b >= 97 {
+    if (b >= 97) {
         return b - 32;
     };
     return b;
@@ -73,22 +73,22 @@ fn at(s: string, i: int): int {
 // The character tests, on byte codes.
 
 fn is_digit(b: int): int {
-    if b >= 48 { if b <= 57 {
+    if (b >= 48) { if (b <= 57) {
         return 1;
-    }; };
+    } };
     return 0;
 }
 fn is_alpha(b: int): int {
-    if b >= 65 { if b <= 90 {
+    if (b >= 65) { if (b <= 90) {
         return 1;
-    }; };
+    } };
     return 0;
 }
 fn is_alnum(b: int): int {
-    if is_digit(b) == 1 {
+    if (is_digit(b) == 1) {
         return 1;
     };
-    if is_alpha(b) == 1 {
+    if (is_alpha(b) == 1) {
         return 1;
     };
     return 0;
@@ -96,10 +96,10 @@ fn is_alnum(b: int): int {
 // The charset value of one character, or -1 when it is not in the charset.
 
 fn val(b: int): int {
-    if is_digit(b) == 1 {
+    if (is_digit(b) == 1) {
         return b - 48;
     };
-    if is_alpha(b) == 1 {
+    if (is_alpha(b) == 1) {
         return b - 55;
     };
     return -1;
@@ -108,17 +108,17 @@ fn val(b: int): int {
 // the charset.
 
 fn sum_at(s: string, i: int): int {
-    if i == 14 {
+    if (i == 14) {
         return 0;
     };
     let v = val(at(s, i));
-    if v < 0 {
+    if (v < 0) {
         return -1;
     };
-    let w = if i % 2 == 1 { 2; } else { 1; };
+    let w = if (i % 2 == 1) { 2 } else { 1 };
     let p = v * w;
     let rest = sum_at(s, i + 1);
-    if rest < 0 {
+    if (rest < 0) {
         return -1;
     };
     return p / 36 + p % 36 + rest;
@@ -128,11 +128,11 @@ fn sum_at(s: string, i: int): int {
 
 fn check_char(s: string): int {
     let sum = sum_at(s, 0);
-    if sum < 0 {
+    if (sum < 0) {
         return -1;
     };
     let code = (36 - sum % 36) % 36;
-    if code < 10 {
+    if (code < 10) {
         return 48 + code;
     };
     return 55 + code;
@@ -141,22 +141,22 @@ fn check_char(s: string): int {
 // Each position is a conditional value, because Flint has no assignment.
 
 fn pan_digit(s: string, i: int): int {
-    if i >= 2 { if i <= 6 { if is_alpha(at(s, i)) == 1 {
+    if (i >= 2) { if (i <= 6) { if (is_alpha(at(s, i)) == 1) {
         return 1;
-    }; }; };
-    if i >= 7 { if i <= 10 { if is_digit(at(s, i)) == 1 {
+    } } };
+    if (i >= 7) { if (i <= 10) { if (is_digit(at(s, i)) == 1) {
         return 1;
-    }; }; };
-    if i == 11 { if is_alpha(at(s, i)) == 1 {
+    } } };
+    if (i == 11) { if (is_alpha(at(s, i)) == 1) {
         return 1;
-    }; };
+    } };
     return 0;
 }
 fn pan_ok(s: string, i: int): int {
-    if i == 12 {
+    if (i == 12) {
         return 1;
     };
-    if pan_digit(s, i) == 0 {
+    if (pan_digit(s, i) == 0) {
         return 0;
     };
     return pan_ok(s, i + 1);
@@ -166,10 +166,10 @@ fn pan_ok(s: string, i: int): int {
 fn state_num(s: string): int {
     let hi = at(s, 0);
     let lo = at(s, 1);
-    if is_digit(hi) == 0 {
+    if (is_digit(hi) == 0) {
         return -1;
     };
-    if is_digit(lo) == 0 {
+    if (is_digit(lo) == 0) {
         return -1;
     };
     return (hi - 48) * 10 + (lo - 48);
@@ -177,31 +177,31 @@ fn state_num(s: string): int {
 type Verdict = { valid: int, code: int, checksum: int, len: int, state: int, entity: int, last: int };
 fn verdict(s: string): Verdict {
     let len = norm_len(s);
-    if len == 0 {
+    if (len == 0) {
         return { valid: 0, code: 1, checksum: -1, len: 0, state: -1, entity: -1, last: -1 };
     };
-    if len != 15 {
+    if (len != 15) {
         return { valid: 0, code: 2, checksum: -1, len: len, state: -1, entity: -1, last: -1 };
     };
     let want = check_char(s);
     let got = at(s, 14);
     let state = state_num(s);
-    if state < 1 {
+    if (state < 1) {
         return { valid: 0, code: 3, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
-    if state > 38 {
+    if (state > 38) {
         return { valid: 0, code: 3, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
-    if pan_ok(s, 2) == 0 {
+    if (pan_ok(s, 2) == 0) {
         return { valid: 0, code: 4, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
-    if is_alnum(at(s, 12)) == 0 {
+    if (is_alnum(at(s, 12)) == 0) {
         return { valid: 0, code: 5, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
-    if at(s, 13) != 90 {
+    if (at(s, 13) != 90) {
         return { valid: 0, code: 6, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
-    if want != got {
+    if (want != got) {
         return { valid: 0, code: 7, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };
     };
     return { valid: 1, code: 0, checksum: want, len: len, state: at(s, 0), entity: at(s, 12), last: got };

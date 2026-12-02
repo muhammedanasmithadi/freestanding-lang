@@ -92,7 +92,7 @@ impl Printer {
             if let [Stmt::Expr(value)] = stmts.as_slice() {
                 self.out.push_str("{ ");
                 self.expr(value, 0);
-                self.out.push_str("; }");
+                self.out.push_str(" }");
                 return;
             }
         }
@@ -218,9 +218,9 @@ impl Printer {
                 else_branch,
                 ..
             } => {
-                self.out.push_str("if ");
+                self.out.push_str("if (");
                 self.expr(cond, 0);
-                self.out.push(' ');
+                self.out.push_str(") ");
                 self.arm(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.out.push_str(" else ");
@@ -496,7 +496,7 @@ mod tests {
         let printed = round_trip("fn f(): int { if true { return 1; } else { return 2; } }");
         assert_eq!(
             printed,
-            "fn f(): int {\n    if true {\n        return 1;\n    } else {\n        return 2;\n    }\n}\n"
+            "fn f(): int {\n    if (true) {\n        return 1;\n    } else {\n        return 2;\n    }\n}\n"
         );
     }
 

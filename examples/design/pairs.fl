@@ -16,19 +16,19 @@ type One = { head: Row };
 type Two = { head: Row, tail: One };
 type Three = { head: Row, tail: Two };
 fn find1(rows: One, key: int): Maybe {
-    if rows.head.key == key {
+    if (rows.head.key == key) {
         return some(rows.head.value);
     };
     return none();
 }
 fn find2(rows: Two, key: int): Maybe {
-    if rows.head.key == key {
+    if (rows.head.key == key) {
         return some(rows.head.value);
     };
     return find1(rows.tail, key);
 }
 fn find3(rows: Three, key: int): Maybe {
-    if rows.head.key == key {
+    if (rows.head.key == key) {
         return some(rows.head.value);
     };
     return find2(rows.tail, key);
