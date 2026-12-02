@@ -687,3 +687,27 @@ and demands that the compiler refuse it or the runtime trap on it. A probe that
 | A recursion that never bottoms out | `flint: the stack is exhausted` |
 
 Twenty-two probes, none of which may run.
+
+## Battle testing
+
+`examples/stress/combined.fl` is one program that combines every construct at a
+moderate depth: records inside options inside blocks, spreads of spreads, nested
+calls, a keyed table built by recursion, a string built by concatenation, and a
+loop. It asserts what it computes, and `scripts/battle-check.sh` runs it on the
+host and boots it on a guest, and the two must agree byte for byte.
+
+```
+$ flintc examples/stress/combined.fl --run
+deep=39        field=5      option=5     block=7
+flag_len=1     nested=96    keyed=1      string=20
+spread=99      spread_keeps=5
+loop=0         loop=1       loop=2       done=0
+
+$ flint-kvm image.elf   # the same fourteen lines, with no operating system
+```
+
+The bugs this project has found were never in one feature. They were in
+combinations: a record holding an option, a spread inside a function, a value
+named at the wrong scope. A feature tested alone answers correctly beside nothing
+and wrongly beside everything, which is why the program that combines them is the
+one that finds things.

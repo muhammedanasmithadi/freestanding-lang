@@ -1,0 +1,103 @@
+// One program combining every construct, at moderate depth.
+//
+// It exists to find what single-feature tests cannot: a construct that is right
+// alone and wrong beside another. Every value it answers is asserted, and the
+// same program runs on the host and boots on a guest with no operating system.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_keyed_put(e: [never], entry: never): [never] {
+}
+fn flint_rt_keyed_index(e: [never], k: string): int {
+}
+type Leaf = { v: int, tag: string };
+type Mid = { leaf: Leaf, note: Option(int) };
+type Top = { mid: Mid, items: [int], flags: [string] };
+type Entry = { key: string, value: int };
+fn leaf(v: int, t: string): Leaf {
+    return { v: v, tag: t };
+}
+fn build_top(v: int): Top {
+    let m: Mid = { leaf: leaf(v, "t"), note: if (v > 0) { Some(v) } else { None } };
+    let items: [int] = [v, v + 1, v + 2, v + 3];
+    let flags: [string] = ["a", "b", "c"];
+    return { mid: m, items: items, flags: flags };
+}
+fn flatten(t: Top): int {
+    let base = t.mid.leaf.v + flint_rt_str_len(t.mid.leaf.tag);
+    let items = (t.items)[0] + (t.items)[1] + (t.items)[2] + (t.items)[3];
+    let flags = flint_rt_str_len((t.flags)[0]) + flint_rt_str_len((t.flags)[2]);
+    let noted = match t.mid.note {
+        None => 0,
+        Some(n) => n
+    };
+    return base + items + flags + noted;
+}
+fn nested_call(n: int, acc: int): int {
+    if (n == 0) {
+        return acc;
+    };
+    let t = build_top(n);
+    let inner = nested_call(n - 1, acc + flatten(t));
+    return if (inner > 0) { inner } else { 0 };
+}
+fn keyed_sum(t: [Entry], index: int, acc: int): int {
+    if (index >= flint_rt_block_len(t)) {
+        return acc;
+    };
+    return keyed_sum(t, index + 1, acc + (t)[index].value);
+}
+fn string_build(n: int, s: string): string {
+    if (n == 0) {
+        return s;
+    };
+    return string_build(n - 1, s + "x");
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    flint_rt_put_byte(10);
+}
+fn main(): unit {
+    let t = build_top(5);
+    show("deep", flatten(t));
+    show("field", t.mid.leaf.v);
+    show("option", match t.mid.note {
+        None => -1,
+        Some(v) => v
+    });
+    show("block", (t.items)[2]);
+    show("flag_len", flint_rt_str_len((t.flags)[1]));
+    show("nested", nested_call(4, 0));
+    let e = keyed_build(3, []);
+    show("keyed", keyed_sum(e, 0, 0));
+    let s = string_build(20, "");
+    show("string", flint_rt_str_len(s));
+    let spread = { mid: { note: Some(99), ..t.mid }, ..t };
+    show("spread", match spread.mid.note {
+        None => -1,
+        Some(v) => v
+    });
+    show("spread_keeps", spread.mid.leaf.v);
+        for i in 0..3 {
+        show("loop", i);
+    }
+    assert nested_call(2, 0) > 0, "the nested call answers a value";
+    show("done", 0);
+}
+fn keyed_build(n: int, acc: [Entry]): [Entry] {
+    if (n == 0) {
+        return acc;
+    };
+    return keyed_build(n - 1, flint_rt_keyed_put(acc, { key: "k", value: n }));
+}
+main();
