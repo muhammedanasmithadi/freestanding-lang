@@ -204,11 +204,12 @@ and the host and the guest agree at the floor. The number is measured, not
 derived, because `flint_main` and the program's own `main` take frames of their
 own before the recursion starts.
 
-The guest stack is a static array in `.bss`, and a program's share of it is
-`FLINT_STACK_CAPACITY`. The two move together: a capacity larger than the array
-wraps the subtraction that places the floor, the floor lands above the stack, and
-the guard fires almost at once. What the array holds past the capacity is the room
-the trap path needs to report.
+The guest stack is a 256 KiB static array in `.bss`, and a program's share of it
+is 224 KiB, `FLINT_STACK_CAPACITY`. The two move together: a capacity larger than
+the array wraps the subtraction that places the floor, the floor lands above the
+stack, and the guard fires almost at once. The 32 KiB the array holds past the
+capacity is the room the trap path needs to report. It was 32 KiB of a 64 KiB
+array until the calculator ran out of it at fifty-two terms.
 | A string index outside the string | `flint: index out of range` | 134 |
 | An arena allocation that does not fit | `flint: the arena is exhausted` | 134 |
 
