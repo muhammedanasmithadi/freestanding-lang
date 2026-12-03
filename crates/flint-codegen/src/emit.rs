@@ -181,6 +181,13 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_block_put",
+        Bridge {
+            params: &["block", "int", "never"],
+            ret: "block",
+        },
+    ),
+    (
         "flint_rt_wrap_mul",
         Bridge {
             params: &["int", "int"],

@@ -131,6 +131,13 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["block", "never"],
         ret: "block",
     },
+    // The index is the runtime's to hold, so a program that replaces one element
+    // has no start index to pass to the wrong walk.
+    Runtime {
+        symbol: "flint_rt_block_put",
+        params: &["block", "int", "never"],
+        ret: "block",
+    },
     // A finite floating-point number. Zero has one sign, and a result that
     // does not exist traps rather than answering.
     Runtime {

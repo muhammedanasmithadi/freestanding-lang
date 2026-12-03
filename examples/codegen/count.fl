@@ -209,38 +209,21 @@ fn past_space(s: string, i: int): int {
     return i;
 }
 // Add one word to the table, raising its count or adding it.
+// Add one word to the table, raising its count or adding it.
+//
+// The rebuild is one call, and it carries no start index. The version this
+// replaced searched for the entry and then rebuilt the block from an index, and
+// the two indices were the same parameter, so passing the searched-for one
+// dropped every entry before it and answered a plausible count. The runtime
+// holds the index now, so there is none to pass to the wrong walk.
 
 fn add_word(t: [Word], w: string): [Word] {
     let at = flint_rt_keyed_index(t, w);
     if (at >= 0) {
-        return set_count(t, w, (t)[at].count + 1, 0);
+        return flint_rt_block_put(t, at, { key: w, count: (t)[at].count + 1 });
     };
     let entry = { key: w, count: 1 };
     return flint_rt_block_append(t, entry);
-}
-// The table with one word's count, rebuilt.
-
-fn set_count(t: [Word], w: string, n: int, i: int): [Word] {
-    if (i >= flint_rt_block_len(t)) {
-        return t;
-    };
-    if ((t)[i].key == w) {
-        return rebuild_entry(t, w, n, 0, []);
-    };
-    return set_count(t, w, n, i + 1);
-}
-// The rebuild walks from the index it is given to the end, so it starts at
-// zero: the entries before the one being replaced are copied, not dropped.
-
-fn rebuild_entry(t: [Word], w: string, n: int, i: int, acc: [Word]): [Word] {
-    if (i >= flint_rt_block_len(t)) {
-        return acc;
-    };
-    if ((t)[i].key == w) {
-        let entry = { key: w, count: n };
-        return rebuild_entry(t, w, n, i + 1, flint_rt_block_append(acc, entry));
-    };
-    return rebuild_entry(t, w, n, i + 1, flint_rt_block_append(acc, (t)[i]));
 }
 fn count_words(s: string, i: int, t: [Word]): [Word] {
     let next = past_space(s, i);

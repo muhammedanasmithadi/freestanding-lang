@@ -1356,6 +1356,50 @@ pub unsafe extern "C" fn flint_rt_block_append(block: *const u8, value: *const u
     unsafe { str_pair(fresh.as_ptr(), count + 1) }
 }
 
+/// The block with one element replaced, and the block it was given untouched.
+///
+/// The index is the runtime's to hold. A program that rebuilds a block by
+/// walking it needs a start index, and the index that was searched for is not
+/// the index the walk starts at: passing the wrong one drops the prefix, and the
+/// answer is a plausible number rather than a failure. That mistake was written
+/// three times before this existed, and the runtime holding the index is what
+/// makes it a mistake that cannot be made.
+///
+/// An index outside the block traps rather than answering with the block
+/// unchanged, because a program that asks to replace an element that is not
+/// there has asked for something that did not happen.
+///
+/// # Safety
+///
+/// `block` names a block pair and `value` names one readable word, each for the
+/// duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_block_put(
+    block: *const u8,
+    at: usize,
+    value: *const u8,
+) -> *mut u8 {
+    // SAFETY: the block names two readable words.
+    let (base, count) = unsafe { pair_base_len(block) };
+    if at >= count {
+        flint_rt_index_out_of_range();
+    }
+    // SAFETY: the arena answers with one word per element.
+    let Some(fresh) = arena().alloc(count * 8, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the fresh block holds one writable word per element.
+    unsafe {
+        for index in 0..count {
+            let held = *(base.add(index * 8) as *const *const u8);
+            let written = if index == at { value } else { held };
+            *(fresh.as_ptr().add(index * 8) as *mut *mut u8) = written as *mut u8;
+        }
+    }
+    // SAFETY: the fresh block is inside the arena and stays live.
+    unsafe { str_pair(fresh.as_ptr(), count) }
+}
+
 /// A value that does not exist, and the trap a program that asks for one takes.
 ///
 /// A float is finite, its zero has one sign, and a result that is neither traps.

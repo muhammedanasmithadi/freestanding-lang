@@ -2349,3 +2349,33 @@ fn a_program_tells_an_empty_line_from_the_end_of_the_input() {
         "{out}"
     );
 }
+
+#[test]
+fn a_block_put_replaces_one_element_and_leaves_the_block_it_was_given() {
+    // The bug this retires: a program that replaces one element rebuilds the
+    // block by walking it, and the walk needs a start index. Passing the index
+    // that was searched for instead of the index the walk starts at drops the
+    // prefix, silently, and answers a plausible number. It was written three
+    // times before this existed. The runtime holds the index, so there is none
+    // for a program to get wrong.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_put(b: [int], at: int, v: int): [int] {{}}\n\
+         fn main(): unit {{\n\
+         \x20 let xs: [int] = [10, 20, 30];\n\
+         \x20 let ys = flint_rt_block_put(xs, 1, 99);\n\
+         \x20 show(\"len\", flint_rt_block_len(ys));\n\
+         \x20 show(\"at_1\", ys[1]);\n\
+         \x20 show(\"at_0\", ys[0]);\n\
+         \x20 show(\"at_2\", ys[2]);\n\
+         \x20 show(\"original_at_1\", xs[1]);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("block_put", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        vec!["len=3", "at_1=99", "at_0=10", "at_2=30", "original_at_1=20"],
+        "{out}"
+    );
+}
