@@ -2137,6 +2137,31 @@ fn a_let_inside_a_match_arm_leaves_the_outer_binding_alone() {
     );
 }
 
+/// Run one of the corpus's gated examples with bytes on its standard input.
+fn run_example(name: &str, input: &[u8]) -> (String, i32) {
+    let path = workspace()
+        .join("examples/codegen")
+        .join(format!("{name}.fl"));
+    let mut child = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the driver runs");
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(input).expect("the input is written");
+    }
+    let output = child.wait_with_output().expect("the driver answers");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (text, output.status.code().unwrap_or(-1))
+}
+
 /// Run a program with bytes on its standard input.
 fn run_fed(name: &str, body: &str, input: &[u8]) -> (String, i32) {
     let path = source(name, body);
@@ -2231,5 +2256,61 @@ fn a_program_with_nothing_to_read_gets_an_empty_line_rather_than_hanging() {
             .collect::<Vec<_>>(),
         vec!["length=0"],
         "{out}"
+    );
+}
+
+#[test]
+fn a_calculator_answers_a_well_formed_expression() {
+    let (out, status) = run_example("calc_input", b"2 + 3 * 4\n");
+    assert_eq!(status, 0, "{out}");
+    // The example answers six lines, and a probe feeds one, so the first line
+    // is the answer under test and the rest are the end of input.
+    assert_eq!(out.lines().next(), Some("14"), "{out}");
+    let (out, status) = run_example("calc_input", b"(2 + 3) * 4\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out.lines().next(), Some("20"), "{out}");
+    let (out, status) = run_example("calc_input", b"20 - 5 - 3\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out.lines().next(), Some("12"), "{out}");
+}
+
+#[test]
+fn a_calculator_refuses_a_byte_the_language_does_not_spell() {
+    // The old parser dropped the byte and everything after it and answered 2.
+    // Each probe is a byte string of its own length, because the type of the
+    // slice is part of the type of the array.
+    let probes: [(&str, &[u8], &str); 5] = [
+        ("dollar", b"2 + $ 3\n", "an unrecognised byte"),
+        ("question", b"2 ? 3\n", "an unrecognised operator"),
+        ("tab", b"2 +\t3\n", "a tab between operands"),
+        ("unclosed", b"(2 + 3\n", "an unclosed paren"),
+        ("trailing", b"2 3\n", "a token the parse never reached"),
+    ];
+    for (name, input, note) in probes {
+        let (out, _) = run_example("calc_input", input);
+        // The first line is the probe, and it must be refused rather than
+        // answered. The five lines after it are the end of input.
+        assert!(out.contains("cannot parse"), "{note}: {out}");
+        assert!(
+            !out.lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .all(|c| c.is_ascii_digit()),
+            "{name}: {note} must not answer a number, and it answered {out}"
+        );
+    }
+}
+
+#[test]
+fn a_calculator_refuses_the_expression_that_answered_correctly_by_accident() {
+    // `2 + -5` used to answer -3. The answer was right and the parse was wrong:
+    // the + lost its operand and the - was read as a binary minus. A right
+    // answer from a wrong parse passes a test that checks only the answer.
+    let (out, _) = run_example("calc_input", b"2 + -5\n");
+    assert_eq!(
+        out.lines().next(),
+        Some("cannot parse at 4"),
+        "a negative operand must be refused at the minus, and it answered {out}"
     );
 }
