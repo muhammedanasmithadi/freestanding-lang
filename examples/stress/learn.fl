@@ -189,15 +189,9 @@ let gone = match missing {
 
 type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
 fn spine(t: Option(Tree)): int {
-    let Some(a) = t else {
-    return 0 - 1;
-};
-    let Some(b) = a.l else {
-    return a.v;
-};
-    let Some(c) = b.l else {
-    return b.v;
-};
+    let Some(a) = t else { return 0 - 1; };
+    let Some(b) = a.l else { return a.v; };
+    let Some(c) = b.l else { return b.v; };
     return c.v;
 }
 fn grow(height: int, seed: int): Option(Tree) {
@@ -216,9 +210,7 @@ let end_of_spine = spine(spine_tree);
 // unit reads as though it meant that call's value.
 
 fn report(t: Option(Tree)): unit {
-    let Some(n) = t else {
-    return;
-};
+    let Some(n) = t else { return; };
     say("a node");
     report(n.l);
     report(n.r);

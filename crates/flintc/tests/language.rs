@@ -2101,3 +2101,34 @@ fn a_let_some_whose_initializer_is_not_an_option_is_refused() {
     assert_ne!(status, 0, "{out}");
     assert!(out.contains("reads an option"), "{out}");
 }
+
+#[test]
+fn a_let_inside_a_match_arm_leaves_the_outer_binding_alone() {
+    // The match subject runs first and its block waits in one word while the
+    // arms run. That word used to sit four past the scratch the match reserved,
+    // so a `Some` block pointer landed on the frame's first local slot and a
+    // `let` inside an arm read back an address. The layout now puts the subject
+    // at the depth it was given and each arm above the word that holds the
+    // block.
+    let src = format!(
+        "{PRELUDE}fn main(): unit {{\n\
+         \x20 let x = 1;\n\
+         \x20 let answer = match Some(41) {{\n\
+         \x20\x20 None => 0,\n\
+         \x20\x20 Some(v) => {{ let w = 9; v + w }},\n\
+         \x20 }};\n\
+         \x20 show(\"answer\", answer);\n\
+         \x20 show(\"x\", x);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("match_arm_slot", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["answer=50", "x=1"],
+        "{out}"
+    );
+}

@@ -34,21 +34,11 @@ type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
 // A five-level walk down the left spine. One line per branch.
 
 fn spine(t: Option(Tree)): int {
-    let Some(a) = t else {
-    return 0 - 1;
-};
-    let Some(b) = a.l else {
-    return a.v;
-};
-    let Some(c) = b.l else {
-    return b.v;
-};
-    let Some(d) = c.l else {
-    return c.v;
-};
-    let Some(e) = d.l else {
-    return d.v;
-};
+    let Some(a) = t else { return 0 - 1; };
+    let Some(b) = a.l else { return a.v; };
+    let Some(c) = b.l else { return b.v; };
+    let Some(d) = c.l else { return c.v; };
+    let Some(e) = d.l else { return d.v; };
     return e.v;
 }
 fn build(height: int, seed: int): Option(Tree) {
@@ -64,9 +54,7 @@ fn build(height: int, seed: int): Option(Tree) {
 // call that happens to answer unit.
 
 fn report(t: Option(Tree), depth: int): unit {
-    let Some(n) = t else {
-    return;
-};
+    let Some(n) = t else { return; };
     say("a node");
     report(n.l, depth + 1);
     report(n.r, depth + 1);

@@ -281,11 +281,40 @@ impl Printer {
                 self.out.push_str(name);
                 self.out.push_str(") = ");
                 self.expr(init, 0);
-                self.out.push_str(" else {\n");
-                for stmt in otherwise {
-                    self.stmt(stmt);
+                // The block prints the way every other block prints: one level
+                // in, the statements at that level, and the brace back out. A
+                // block of one expression closes again rather than opening,
+                // which is the shape an else block usually takes.
+                match otherwise.as_slice() {
+                    // A block that holds one statement prints on one line,
+                    // which is what an else block nearly always is: a return.
+                    // The indent is lifted for the statement so it does not
+                    // open the line, and put back afterwards.
+                    [only] => {
+                        let kept = self.indent;
+                        self.indent = 0;
+                        self.out.push_str(" else { ");
+                        self.stmt(only);
+                        // A statement ends its own line, and the one-line form
+                        // takes that line back.
+                        if self.out.ends_with('\n') {
+                            self.out.pop();
+                        }
+                        self.out.push_str(" };\n");
+                        self.indent = kept;
+                    }
+                    _ => {
+                        self.out.push_str(" else {\n");
+                        self.indent += 1;
+                        for (index, stmt) in otherwise.iter().enumerate() {
+                            self.trailing_statements = otherwise[index + 1..].to_vec();
+                            self.stmt(stmt);
+                        }
+                        self.indent -= 1;
+                        self.push_indent();
+                        self.out.push_str("};\n");
+                    }
                 }
-                self.out.push_str("};\n");
             }
             Stmt::TypeAlias { name, ty, .. } => {
                 self.out.push_str("type ");
