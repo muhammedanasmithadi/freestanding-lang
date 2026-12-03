@@ -1846,3 +1846,70 @@ fn a_runtime_declaration_still_spells_a_wildcard_parameter() {
         "{out}"
     );
 }
+
+#[test]
+fn a_tree_is_one_expression_rather_than_a_stack_of_bindings() {
+    // The expected type travels from the annotation, through Some, into the
+    // record literal, and down into the fields, which is what lets an inner
+    // None learn what it can hold. Before that, `Some` checked its payload with
+    // no expectation at all, so a tree had to be built one binding at a time
+    // and an inner None was refused with "None has no payload".
+    let src = format!(
+        "{PRELUDE}type Tree = {{ v: int, l: Option(Tree), r: Option(Tree) }};\n\
+         fn sum(t: Option(Tree)): int {{\n\
+         \x20 match t {{\n\
+         \x20\x20 None => 0,\n\
+         \x20\x20 Some(n) => n.v + sum(n.l) + sum(n.r),\n\
+         \x20 }};\n\
+         }}\n\
+         fn leaves(t: Option(Tree)): int {{\n\
+         \x20 match t {{\n\
+         \x20\x20 None => 0,\n\
+         \x20\x20 Some(n) => {{\n\
+         \x20\x20\x20 let l = leaves(n.l);\n\
+         \x20\x20\x20 let r = leaves(n.r);\n\
+         \x20\x20\x20 if l + r == 0 {{ return 1; }};\n\
+         \x20\x20\x20 return l + r;\n\
+         \x20\x20 }},\n\
+         \x20 }};\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 let inline: Option(Tree) = Some({{\n\
+         \x20\x20 v: 1,\n\
+         \x20\x20 l: Some({{ v: 2, l: Some({{ v: 4, l: None, r: None }}), r: None }}),\n\
+         \x20\x20 r: Some({{ v: 3, l: None, r: None }}),\n\
+         \x20 }});\n\
+         \x20 show(\"sum\", sum(inline));\n\
+         \x20 show(\"leaves\", leaves(inline));\n\
+         \x20 show(\"single\", sum(Some({{ v: 9, l: None, r: None }})));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("tree_expr", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["sum=10", "leaves=2", "single=9"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_node_cannot_hold_itself_because_a_value_cannot_name_an_identity() {
+    // A cycle would need a node to hold a reference to a node that already
+    // exists, and the language has no such reference: a value is either a word
+    // or a block, and every literal allocates afresh. The attempt is refused,
+    // which is the one outcome that is not a wrong answer.
+    let src = format!(
+        "{PRELUDE}type Node = {{ name: string, edges: [Node] }};\n\
+         fn main(): unit {{\n\
+         \x20 let a: Node = {{ name: \"a\", edges: [a] }};\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = check("cycle", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("`a` is not declared"), "{out}");
+}

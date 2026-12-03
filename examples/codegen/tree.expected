@@ -1,0 +1,12 @@
+inline_sum=10
+inline_leaves=2
+inline_depth=3
+made_sum=120
+made_leaves=8
+made_depth=4
+single_sum=9
+single_leaves=1
+empty_sum=0
+empty_leaves=0
+left_subtree=49
+right_subtree=70

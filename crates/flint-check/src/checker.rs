@@ -540,7 +540,16 @@ impl Checker {
                 }
             },
             Expr::Some { value, .. } => {
-                let inner = self.check_expr(value, ctx.untyped());
+                // The payload answers to the type the option is expected to
+                // hold, for the mirror of the reason `None` names its payload:
+                // a tree written as one expression holds its leaves as `None`
+                // two levels down, and the only way the inner `None` learns
+                // what it can hold is the field it sits in, which is reached
+                // only if the expectation travels this far.
+                let inner = match ctx.expected {
+                    Some(Type::Option(want)) => self.check_expr(value, ctx.expecting(want)),
+                    _ => self.check_expr(value, ctx.untyped()),
+                };
                 Type::Option(Box::new(inner))
             }
             Expr::Str { .. } => Type::Str,
