@@ -181,6 +181,49 @@ let gone = match missing {
     Some(v) => v
 };
 // ---------------------------------------------------------------------------
+// Reading a branch, one line at a time
+// ---------------------------------------------------------------------------
+// `let Some(x) = init else { block }` reads a payload and leaves the path that
+// has none. The block must end in a return, because the name is unbound there
+// and the statements that follow read it.
+
+type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
+fn spine(t: Option(Tree)): int {
+    let Some(a) = t else {
+    return 0 - 1;
+};
+    let Some(b) = a.l else {
+    return a.v;
+};
+    let Some(c) = b.l else {
+    return b.v;
+};
+    return c.v;
+}
+fn grow(height: int, seed: int): Option(Tree) {
+    if (height == 0) {
+        return Some({ v: seed, l: None, r: None });
+    };
+    let l = grow(height - 1, seed * 2);
+    let r = grow(height - 1, seed * 2 + 1);
+    return Some({ v: seed, l: l, r: r });
+}
+let spine_tree = grow(4, 1);
+let end_of_spine = spine(spine_tree);
+// 4: the root is 1, its left is 2, and that left's left is 4
+// A function that answers unit leaves the absent path with a bare return,
+// because there is no unit literal and returning a call that happens to answer
+// unit reads as though it meant that call's value.
+
+fn report(t: Option(Tree)): unit {
+    let Some(n) = t else {
+    return;
+};
+    say("a node");
+    report(n.l);
+    report(n.r);
+}
+// ---------------------------------------------------------------------------
 // Functions
 // ---------------------------------------------------------------------------
 // Six parameters fit in six registers. A seventh is refused at compile time.
@@ -250,6 +293,7 @@ let widened = { y: 7, ..left };
 // A program checks itself, and a message travels with the check.
 
 assert dist2({ x: 3, y: 4 }) == 25, "three four five";
+assert end_of_spine == 4, "the third level down the left spine";
 assert sign == 1, "a positive counts";
 assert walk(three) == 3, "a three-cell list";
 assert ((three)[0].tail)[0].head == 2, "the second cell holds two";

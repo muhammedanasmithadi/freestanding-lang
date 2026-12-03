@@ -2024,3 +2024,80 @@ fn main(): unit {{ let x = None; }}\nmain();\n"
     assert_ne!(status, 0, "{out}");
     assert!(out.contains("Option("), "{out}");
 }
+
+#[test]
+fn a_let_some_reads_a_payload_and_leaves_when_there_is_none() {
+    // The walk that reads a branch, without five nested matches. The else
+    // block leaves through the unit return the first unit added, so the path
+    // with no payload has somewhere to go in a function that answers unit.
+    let src = format!(
+        "{PRELUDE}type Tree = {{ v: int, l: Option(Tree), r: Option(Tree) }};\n\
+         fn leftmost(t: Option(Tree)): int {{\n\
+         \x20 let Some(a) = t else {{ return 0 - 1; }};\n\
+         \x20 let Some(b) = a.l else {{ return 0 - 1; }};\n\
+         \x20 let Some(c) = b.l else {{ return 0 - 1; }};\n\
+         \x20 return c.v;\n\
+         }}\n\
+         fn build(n: int, seed: int): Option(Tree) {{\n\
+         \x20 if n == 0 {{ return Some({{ v: seed, l: None, r: None }}); }};\n\
+         \x20 let l = build(n - 1, seed * 2);\n\
+         \x20 let r = build(n - 1, seed * 2 + 1);\n\
+         \x20 return Some({{ v: seed, l: l, r: r }});\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 show(\"deep\", leftmost(build(4, 1)));\n\
+         \x20 show(\"leaf\", leftmost(Some({{ v: 1, l: None, r: None }})));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("let_some_walk", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        // Three levels down: the root, its left, that left's left. A tree built
+        // to depth five has those values 1, 2, 4.
+        vec!["deep=4", "leaf=-1"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_let_some_reads_a_payload_in_a_function_that_answers_unit() {
+    // The point of the unit return: a function that answers unit can leave the
+    // absent path with a bare return instead of returning the answer of a call
+    // that happens to answer unit.
+    let src = format!(
+        "{PRELUDE}type Tree = {{ v: int, l: Option(Tree) }};\n\
+         fn report(t: Option(Tree), depth: int): unit {{\n\
+         \x20 let Some(n) = t else {{ return; }};\n\
+         \x20 say(\"a node\");\n\
+         \x20 report(n.l, depth + 1);\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 let one: Option(Tree) = Some({{ v: 1, l: Some({{ v: 2, l: None }}) }});\n\
+         \x20 report(one, 0);\n\
+         \x20 report(None, 0);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("let_some_unit", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["a node", "a node"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_let_some_whose_initializer_is_not_an_option_is_refused() {
+    let src =
+        format!("{PRELUDE}fn main(): unit {{ let Some(a) = 1 else {{ return; }}; }}\nmain();\n");
+    let (out, status) = check("let_some_not_option", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("reads an option"), "{out}");
+}

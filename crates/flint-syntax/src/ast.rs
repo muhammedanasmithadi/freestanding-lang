@@ -239,6 +239,18 @@ pub enum Stmt {
         value: Option<Expr>,
         pos: Pos,
     },
+    /// `let Some(x) = init else { block }`.
+    ///
+    /// Reads the payload of an option into a name, and takes the block when
+    /// there is no payload. The block has to leave, because the name is unbound
+    /// on that path and the statements that follow read it.
+    LetSome {
+        name: String,
+        init: Expr,
+        /// The statements of the `else` block.
+        otherwise: Vec<Stmt>,
+        pos: Pos,
+    },
     /// A counted loop. The counter is read-only inside the body and is not a
     /// binding the program can write, which is what keeps values immutable.
     For {

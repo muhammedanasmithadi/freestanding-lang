@@ -283,6 +283,14 @@ impl Checker {
                 self.scopes.pop();
             }
             Stmt::Return { value, pos } => self.check_return(value.as_ref(), *pos, ctx),
+            Stmt::LetSome {
+                name,
+                init,
+                otherwise,
+                pos,
+            } => {
+                self.check_let_some(name, init, otherwise, *pos, ctx);
+            }
             Stmt::Expr(expr) => {
                 self.check_expr(expr, ctx.untyped());
             }
@@ -864,6 +872,50 @@ impl Checker {
             return Type::Never;
         }
         *ret
+    }
+
+    /// `let Some(x) = init else { block }`.
+    ///
+    /// The initializer must answer an option. The name is bound to the payload
+    /// in the block's own scope, so the statements that follow read it. The
+    /// else block is checked with the name unbound, so a block that reads the
+    /// payload is refused rather than reading a word nobody wrote.
+    ///
+    /// The else block has to leave. It ends in a return, which is the only way
+    /// a Flint program leaves a path on which the name is still unbound.
+    fn check_let_some(
+        &mut self,
+        name: &str,
+        init: &Expr,
+        otherwise: &[Stmt],
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) {
+        let got = self.check_expr(init, ctx.untyped());
+        let payload = match &got {
+            Type::Option(inner) => (**inner).clone(),
+            _ => {
+                self.diag(
+                    Code::AnnotationMismatch,
+                    format!("a `let Some` reads an option, and {got} is not one"),
+                    pos,
+                );
+                Type::Never
+            }
+        };
+        self.scopes.push(HashMap::new());
+        for stmt in otherwise {
+            self.check_stmt(stmt, ctx.untyped());
+        }
+        self.scopes.pop();
+        if !matches!(otherwise.last(), Some(Stmt::Return { .. })) {
+            self.diag(
+                Code::AnnotationMismatch,
+                "the else block of a `let Some` must end in a return, because the name it binds is unbound on that path",
+                pos,
+            );
+        }
+        self.declare(name, payload, pos, "declared");
     }
 
     fn check_field_access(&mut self, object: &Expr, name: &str, pos: Pos, ctx: Ctx<'_>) -> Type {

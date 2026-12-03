@@ -775,6 +775,10 @@ fn need_block(stmts: &[Stmt]) -> usize {
                 .max(need_expr(to))
                 .max(1 + need_expr(from))
                 .max(2 + need_expr(body)),
+            // The option waits in one word, and the else block runs above it.
+            Stmt::LetSome {
+                init, otherwise, ..
+            } => 1.max(need_expr(init)).max(1 + need_block(otherwise)),
         })
         .max()
         .unwrap_or(0)
@@ -954,6 +958,56 @@ impl Emitter<'_> {
         for (index, stmt) in stmts.iter().enumerate() {
             let is_last = index + 1 == stmts.len();
             match stmt {
+                Stmt::LetSome {
+                    name,
+                    init,
+                    otherwise,
+                    pos,
+                } => {
+                    // The option waits in one word, the tag decides the path,
+                    // and the payload is bound in a slot of its own. The absent
+                    // path never writes that slot, which is why the else block
+                    // has to leave.
+                    let held = self.temp_slot(depth);
+                    let _ = self.expr(init, None, depth + 1);
+                    self.line(&format!("movq %rax, {held}"));
+                    let present = self.label("letsome");
+                    let absent = self.label("letnone");
+                    self.line(&format!("movq {held}, %rax"));
+                    self.line("movq 0(%rax), %rax");
+                    self.line("movq $1, %rcx");
+                    self.line("cmpq %rcx, %rax");
+                    self.line(&format!("je {present}"));
+                    self.line(&format!("jmp {absent}"));
+                    self.line(&format!("{present}:"));
+                    self.line(&format!("movq {held}, %rax"));
+                    self.line("movq 8(%rax), %rax");
+                    self.slots += 1;
+                    let slot = self.slots - 1;
+                    let address = self.local_slot(slot);
+                    let offset = self.local_offset(slot);
+                    self.line(&format!("movq %rax, {address}"));
+                    let bound = match self.infer(init) {
+                        Type::Option(payload) => (*payload).clone(),
+                        other => other,
+                    };
+                    self.declare(
+                        name,
+                        Binding::Local {
+                            frames: 0,
+                            offset,
+                            ty: bound,
+                        },
+                        *pos,
+                    );
+                    let done = self.label("letsomeend");
+                    self.line(&format!("jmp {done}"));
+                    self.line(&format!("{absent}:"));
+                    let _ = self.stmts(otherwise, depth + 1);
+                    self.line(&format!("{done}:"));
+                    last = Type::Unit;
+                    continue;
+                }
                 Stmt::Let {
                     name,
                     ty,
@@ -2842,6 +2896,24 @@ impl Emitter<'_> {
                     if is_last {
                         return Type::Never;
                     }
+                }
+                Stmt::LetSome { name, init, .. } => {
+                    // The name reads as the payload the initializer answers
+                    // with, which is what the statements that follow infer.
+                    let got = self.infer_in(init, &scopes);
+                    let payload = match got {
+                        Type::Option(inner) => (*inner).clone(),
+                        other => other,
+                    };
+                    scopes.last_mut().expect("a scope is open").insert(
+                        name.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset: 0,
+                            ty: payload,
+                        },
+                    );
+                    last = Type::Unit;
                 }
                 Stmt::Expr(expr) => last = self.infer_in(expr, &scopes),
                 // A loop binds its counter as an int in the block's scope.

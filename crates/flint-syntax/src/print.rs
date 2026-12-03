@@ -271,6 +271,22 @@ impl Printer {
                 self.expr(init, 0);
                 self.out.push_str(";\n");
             }
+            Stmt::LetSome {
+                name,
+                init,
+                otherwise,
+                ..
+            } => {
+                self.out.push_str("let Some(");
+                self.out.push_str(name);
+                self.out.push_str(") = ");
+                self.expr(init, 0);
+                self.out.push_str(" else {\n");
+                for stmt in otherwise {
+                    self.stmt(stmt);
+                }
+                self.out.push_str("};\n");
+            }
             Stmt::TypeAlias { name, ty, .. } => {
                 self.out.push_str("type ");
                 self.out.push_str(name);
@@ -441,6 +457,7 @@ impl Printer {
             | Stmt::TypeAlias { pos, .. }
             | Stmt::FnDecl { pos, .. }
             | Stmt::Return { pos, .. }
+            | Stmt::LetSome { pos, .. }
             | Stmt::Use { pos, .. }
             | Stmt::Assert { pos, .. }
             | Stmt::For { pos, .. } => *pos,

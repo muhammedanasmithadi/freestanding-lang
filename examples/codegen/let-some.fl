@@ -1,0 +1,91 @@
+// Reading a branch, without a nested match at every level.
+//
+// `let Some(x) = init else { block }` reads the payload of an option into a
+// name and takes the block when there is none. The block has to leave, because
+// the name is unbound on that path and the statements that follow read it. The
+// unit return makes that possible in a function that answers unit, which used
+// to have no way out except returning the answer of a call that happened to
+// answer unit.
+//
+// Compare the same walk written with a match at every level: seven lines per
+// branch, and a None arm that answers a sentinel. Here each branch is one line,
+// and the absent path is written where it happens.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
+// A five-level walk down the left spine. One line per branch.
+
+fn spine(t: Option(Tree)): int {
+    let Some(a) = t else {
+    return 0 - 1;
+};
+    let Some(b) = a.l else {
+    return a.v;
+};
+    let Some(c) = b.l else {
+    return b.v;
+};
+    let Some(d) = c.l else {
+    return c.v;
+};
+    let Some(e) = d.l else {
+    return d.v;
+};
+    return e.v;
+}
+fn build(height: int, seed: int): Option(Tree) {
+    if (height == 0) {
+        return Some({ v: seed, l: None, r: None });
+    };
+    let l = build(height - 1, seed * 2);
+    let r = build(height - 1, seed * 2 + 1);
+    return Some({ v: seed, l: l, r: r });
+}
+// A walk that answers unit, which is the case the unit return was added for:
+// the absent path leaves with `return;` rather than returning the answer of a
+// call that happens to answer unit.
+
+fn report(t: Option(Tree), depth: int): unit {
+    let Some(n) = t else {
+    return;
+};
+    say("a node");
+    report(n.l, depth + 1);
+    report(n.r, depth + 1);
+}
+// The whole tree in one expression, three levels deep.
+
+fn inline(): Option(Tree) {
+    let t: Option(Tree) = Some({ v: 1, l: Some({ v: 2, l: Some({ v: 4, l: None, r: None }), r: None }), r: Some({ v: 3, l: None, r: None }) });
+    return t;
+}
+fn main(): unit {
+    let deep = build(4, 1);
+    show("spine_5", spine(deep));
+    show("spine_3", spine(inline()));
+    show("spine_none", spine(None));
+    show("spine_leaf", spine(Some({ v: 9, l: None, r: None })));
+    say("the walk that answers unit:");
+    report(inline(), 0);
+    report(None, 0);
+    say("done");
+}
+main();

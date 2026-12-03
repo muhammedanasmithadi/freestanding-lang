@@ -341,6 +341,32 @@ A declaration that does not refer to itself is its shape, so a program that
 spells the fields out inline and one that names the declaration answer wherever
 either is required.
 
+## Reading a branch
+
+A `match` reads the payload of an option. When a walk has several branches in a
+row, a `let Some` reads one and leaves the path that has none:
+
+```flint
+type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
+
+fn spine(t: Option(Tree)): int {
+  let Some(a) = t else { return 0 - 1; };
+  let Some(b) = a.l else { return a.v; };
+  let Some(c) = b.l else { return b.v; };
+  return c.v;
+}
+
+spine(build(4, 1));    // 16, the leaf at the end of the left spine
+```
+
+One line per branch, against seven for a `match` and a `None` arm. The else
+block must end in a `return`, because the name is unbound on that path and the
+statements that follow read it. That is also what makes the unit return
+necessary: a function that answers unit leaves the absent path with `return;`.
+
+An initializer that is not an option is refused, and a block that does not leave
+is refused, both with the reason named.
+
 ## Evaluation order
 
 An expression is evaluated in the order it is written. A bridge call prints while
@@ -604,6 +630,12 @@ payload compares field by field and a string payload byte by byte.
 The payload is bound only in the present arm. The absent arm has no name to
 bind, which is why `Some(p) => p.a` compiles and no equivalent on `None`
 exists.
+
+A `None` is typed by what the program around it names. Where nothing reachable
+names it, the compiler says so and says what to write, because "None has no
+payload" reads like a rule about `None` rather than a hole in one place. A block
+of options infers from whichever element carries the type, so `[None, Some(1)]`
+holds one type without an annotation.
 
 ## What the language does not contain
 

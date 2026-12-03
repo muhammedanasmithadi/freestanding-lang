@@ -168,6 +168,26 @@ impl Parser {
 
     fn parse_let(&mut self) -> Result<Stmt, ParseError> {
         let pos = self.bump().pos;
+        // `let Some(x) = init else { ... };` reads a payload and leaves through
+        // the block when there is none. The pattern is the one word `Some` with
+        // the name the payload is bound to.
+        if self.at(Tok::Some) {
+            self.bump();
+            self.expect(Tok::LParen, "'('")?;
+            let (name, _) = self.expect_ident()?;
+            self.expect(Tok::RParen, "')'")?;
+            self.expect(Tok::Eq, "'='")?;
+            let init = self.parse_expr()?;
+            self.expect(Tok::Else, "'else'")?;
+            let (otherwise, _) = self.parse_block_stmts()?;
+            self.expect(Tok::Semi, "';'")?;
+            return Ok(Stmt::LetSome {
+                name,
+                init,
+                otherwise,
+                pos,
+            });
+        }
         let (name, _) = self.expect_ident()?;
         let ty = if self.at(Tok::Colon) {
             self.bump();
@@ -184,6 +204,23 @@ impl Parser {
             init,
             pos,
         })
+    }
+
+    /// The statements of a block, with its position.
+    fn parse_block_stmts(&mut self) -> Result<(Vec<Stmt>, Pos), ParseError> {
+        let pos = self.expect(Tok::LBrace, "'{'")?.pos;
+        let mut stmts = Vec::new();
+        loop {
+            if self.at(Tok::RBrace) {
+                break;
+            }
+            if self.at(Tok::Eof) {
+                return self.error("expected '}', found end of file");
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        self.bump();
+        Ok((stmts, pos))
     }
 
     fn parse_type_alias(&mut self) -> Result<Stmt, ParseError> {
