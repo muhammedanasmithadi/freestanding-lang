@@ -1125,7 +1125,11 @@ pub unsafe extern "C" fn flint_rt_assert_failed(message: *const u8, len: usize) 
 /// Always safe; the answer is the low word of the product.
 #[no_mangle]
 pub unsafe extern "C" fn flint_rt_wrap_mul(a: i64, b: i64) -> i64 {
-    ((a as i128) * (b as i128)) as i64 as u32 as i64
+    // The product is computed wide and narrowed to the word the type names. An
+    // extra narrowing through u32 kept only thirty-two bits of a sixty-four-bit
+    // answer, which is a value a caller did not ask for and no probe reached,
+    // because the one corpus use multiplies by thirty-one.
+    ((a as i128) * (b as i128)) as i64
 }
 
 /// The digits of a number in a base, with a minus sign when it is negative.

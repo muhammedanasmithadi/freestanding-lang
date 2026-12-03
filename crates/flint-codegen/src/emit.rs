@@ -2660,7 +2660,7 @@ impl Emitter<'_> {
                                 pos,
                                 format!(
                                     "`{symbol}` reads a key from a record's string field, and this block's element holds {}",
-                                    "the element names no `key` field"
+                                    "and its element names no `key` field"
                                 ),
                             );
                             return Type::Never;

@@ -826,7 +826,10 @@ fn a_wrapping_product_keeps_the_low_word_where_the_language_would_trap() {
     );
     let (out, status) = run("wrapmul", &src);
     assert_eq!(status, 0, "{out}");
-    for line in ["small=31", "big=31000000", "wrap=935228928"] {
+    // The low word is sixty-four bits, because that is the width `int` names.
+    // The value used to read 935228928, the low thirty-two bits of the same
+    // product, and the implementation had an extra narrowing through u32 to match.
+    for line in ["small=31", "big=31000000", "wrap=31000000000"] {
         assert!(out.contains(line), "{out}");
     }
 }
