@@ -1,20 +1,15 @@
 // A calculator that reads expressions and refuses the ones it cannot parse.
 //
-// The first calculator in the corpus, examples/codegen/calc.fl, was hard-coded.
-// This one reads, and it answers with a refusal rather than a number when the
-// input is not an expression.
+// The first version built a token array first and parsed that. It cost one
+// stack frame per token before parsing even began, at 144 bytes a frame against
+// the 32 KiB a program is given, so an expression of fifty-two terms exhausted
+// the stack. This version parses straight off the string, so the only frames it
+// opens are the ones the expression's own depth needs, and a refusal names a
+// byte position for free rather than through a table of them.
 //
-// The refusal is the point. The first version of this parser answered 2 for
-// `2 + $ 3`, 2 for `2 ? 3`, 5 for `(2 + 3`, and 2 for a tab. It also answered
-// -3 for `2 + -5`, which is the right answer to the wrong expression: the `+`
-// lost its operand and the `-` was read as a binary minus. A right answer from a
-// wrong parse passes a test that checks only the answer, which is the worst
-// outcome a test can have.
-//
-// The parser answers a Step whose `at` is minus one when it parsed and a
-// position when it did not. The surface language has one sum type and it is
-// Option, and Option would lose the position, and the position is the whole
-// point: a refusal that cannot say where is barely better than a wrong number.
+// The limit that remains is the language's, not this parser's: an expression of
+// depth N opens N frames, and the guest gives a program 32 KiB of a 64 KiB
+// stack so a runaway recursion still has room to report.
 
 fn flint_rt_put_byte(b: int): unit {
 }
@@ -26,13 +21,7 @@ fn flint_rt_str_len(s: string): int {
 }
 fn flint_rt_str_at(s: string, i: int): int {
 }
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_block_append(b: [never], v: never): [never] {
-}
 fn flint_rt_read_line(): string {
-}
-fn flint_rt_exit_with(code: int): unit {
 }
 fn nl(): unit {
     flint_rt_put_byte(10);
@@ -41,17 +30,19 @@ fn say(s: string): unit {
     flint_rt_put_str(s);
     nl();
 }
-type Tok = { kind: int, value: int };
-// A parse answer. `i` is where the parse stopped, and `at` is minus one when it
-// parsed and a position when it did not.
+// A parse answer. `i` is the byte the parse stopped at, and `at` is minus one
+// when it parsed and a byte when it did not. Every position in a refusal is a
+// byte, because a parser that answers in token numbers would name position 4 for
+// an input whose byte 4 is a space, and a refusal that names the wrong place is
+// the same class of bug as one that names nothing.
 
 type Step = { v: int, i: int, at: int };
-// Every position in a refusal is a byte, not a token index. The tokenizer records
-// where each token began, because a parser that answers only in token numbers
-// would name position 4 for an input whose byte 4 is a space, and a refusal that
-// names the wrong place is the same class of bug as one that names nothing.
-
-type Lexed = { toks: [Tok], ats: [int], at: int };
+fn ok(v: int, i: int): Step {
+    return { v: v, i: i, at: 0 - 1 };
+}
+fn bad_at(at: int): Step {
+    return { v: 0, i: 0, at: at };
+}
 fn digit(b: int): int {
     if (b >= 48) { if (b <= 57) {
         return 1;
@@ -74,10 +65,7 @@ fn op_of(b: int): int {
     if (b == 40) {
         return 5;
     };
-    if (b == 41) {
-        return 6;
-    };
-    return 0;
+    return 6;
 }
 fn is_op(b: int): int {
     if (op_of(b) >= 1) { if (op_of(b) <= 6) {
@@ -85,192 +73,165 @@ fn is_op(b: int): int {
     } };
     return 0;
 }
-fn digits_in(v: int): int {
-    if (v < 10) {
-        return 1;
-    };
-    return 1 + digits_in(v / 10);
-}
-fn read_num(s: string, i: int, acc: int): int {
+fn skip_spaces(s: string, i: int): int {
     if (i >= flint_rt_str_len(s)) {
-        return acc;
+        return i;
+    };
+    if (flint_rt_str_at(s, i) == 32) {
+        return skip_spaces(s, i + 1);
+    };
+    return i;
+}
+// The number that begins at a byte, and the byte past it. A number too wide for
+// the type traps in the arithmetic rather than wrapping, which is the language's
+// own rule and not this parser's.
+
+fn read_num(s: string, i: int, acc: int): Step {
+    if (i >= flint_rt_str_len(s)) {
+        return ok(acc, i);
     };
     let b = flint_rt_str_at(s, i);
     if (digit(b) == 0) {
-        return acc;
+        return ok(acc, i);
     };
     return read_num(s, i + 1, acc * 10 + (b - 48));
 }
-// A byte the language does not spell is a position, not a byte to drop. The
-// first bad position is the one reported, and the rest are not looked for.
+// An operand: a number, or a parenthesised sum. Anything else is a byte the
+// grammar does not spell at an operand's position, and it is refused there.
 
-fn tokenize(s: string, i: int, acc: [Tok], ats: [int], bad: int): Lexed {
+fn parse_atom(s: string, i: int): Step {
+    let i = skip_spaces(s, i);
     if (i >= flint_rt_str_len(s)) {
-        return { toks: acc, ats: ats, at: bad };
+        return bad_at(i);
     };
     let b = flint_rt_str_at(s, i);
-    if (b == 32) {
-        return tokenize(s, i + 1, acc, ats, bad);
-    };
     if (digit(b) == 1) {
-        let value = read_num(s, i, 0);
-        let tok = { kind: 0, value: value };
-        let grown = flint_rt_block_append(acc, tok);
-        return tokenize(s, i + digits_in(value), grown, flint_rt_block_append(ats, i), bad);
+        return read_num(s, i, 0);
     };
-    if (is_op(b) == 1) {
-        let tok = { kind: op_of(b), value: 0 };
-        let grown = flint_rt_block_append(acc, tok);
-        return tokenize(s, i + 1, grown, flint_rt_block_append(ats, i), bad);
-    };
-    if (bad < 0) {
-        return { toks: acc, ats: ats, at: i };
-    };
-    return { toks: acc, ats: ats, at: bad };
-}
-// The byte a token began at, or the end of the input when the index is past
-// every token, which is what an unterminated construct reports.
-
-fn byte_at(ats: [int], i: int, end: int): int {
-    if (i >= flint_rt_block_len(ats)) {
-        return end;
-    };
-    return (ats)[i];
-}
-fn tok_at(toks: [Tok], i: int): Tok {
-    if (i >= flint_rt_block_len(toks)) {
-        return { kind: 9, value: 0 };
-    };
-    return (toks)[i];
-}
-fn ok(v: int, i: int): Step {
-    return { v: v, i: i, at: 0 - 1 };
-}
-fn bad_at(at: int): Step {
-    return { v: 0, i: 0, at: at };
-}
-fn parse_atom(toks: [Tok], i: int): Step {
-    let t = tok_at(toks, i);
-    if (t.kind == 0) {
-        return ok(t.value, i + 1);
-    };
-    if (t.kind == 5) {
-        let inner = parse_add(toks, i + 1);
+    if (b == 40) {
+        let inner = parse_add(s, i + 1);
         if (inner.at >= 0) {
             return inner;
         };
-        let close = tok_at(toks, inner.i);
-        if (close.kind == 6) {
-            return ok(inner.v, inner.i + 1);
-        };
-        return bad_at(inner.i);
+        let j = skip_spaces(s, inner.i);
+        if (j < flint_rt_str_len(s)) { if (flint_rt_str_at(s, j) == 41) {
+            return ok(inner.v, j + 1);
+        } };
+        return bad_at(j);
     };
     return bad_at(i);
 }
-fn parse_mul(toks: [Tok], i: int): Step {
-    let left = parse_atom(toks, i);
+fn parse_mul(s: string, i: int): Step {
+    let left = parse_atom(s, i);
     if (left.at >= 0) {
         return left;
     };
-    let t = tok_at(toks, left.i);
-    if (t.kind == 3) {
-        let right = parse_atom(toks, left.i + 1);
-        if (right.at >= 0) {
-            return right;
-        };
-        return parse_mul_from(toks, left.v * right.v, right.i);
+    let j = skip_spaces(s, left.i);
+    if (j >= flint_rt_str_len(s)) {
+        return left;
     };
-    if (t.kind == 4) {
-        let right = parse_atom(toks, left.i + 1);
+    let b = flint_rt_str_at(s, j);
+    if (b == 42) {
+        let right = parse_atom(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_mul_from(toks, left.v / right.v, right.i);
+        return parse_mul_from(s, left.v * right.v, right.i);
+    };
+    if (b == 47) {
+        let right = parse_atom(s, j + 1);
+        if (right.at >= 0) {
+            return right;
+        };
+        return parse_mul_from(s, left.v / right.v, right.i);
     };
     return left;
 }
-fn parse_mul_from(toks: [Tok], acc: int, i: int): Step {
-    let t = tok_at(toks, i);
-    if (t.kind == 3) {
-        let right = parse_atom(toks, i + 1);
+fn parse_mul_from(s: string, acc: int, i: int): Step {
+    let j = skip_spaces(s, i);
+    if (j >= flint_rt_str_len(s)) {
+        return ok(acc, j);
+    };
+    let b = flint_rt_str_at(s, j);
+    if (b == 42) {
+        let right = parse_atom(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_mul_from(toks, acc * right.v, right.i);
+        return parse_mul_from(s, acc * right.v, right.i);
     };
-    if (t.kind == 4) {
-        let right = parse_atom(toks, i + 1);
+    if (b == 47) {
+        let right = parse_atom(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_mul_from(toks, acc / right.v, right.i);
+        return parse_mul_from(s, acc / right.v, right.i);
     };
-    return ok(acc, i);
+    return ok(acc, j);
 }
-fn parse_add(toks: [Tok], i: int): Step {
-    let left = parse_mul(toks, i);
+fn parse_add(s: string, i: int): Step {
+    let left = parse_mul(s, i);
     if (left.at >= 0) {
         return left;
     };
-    let t = tok_at(toks, left.i);
-    if (t.kind == 1) {
-        let right = parse_mul(toks, left.i + 1);
-        if (right.at >= 0) {
-            return right;
-        };
-        return parse_add_from(toks, left.v + right.v, right.i);
+    let j = skip_spaces(s, left.i);
+    if (j >= flint_rt_str_len(s)) {
+        return left;
     };
-    if (t.kind == 2) {
-        let right = parse_mul(toks, left.i + 1);
+    let b = flint_rt_str_at(s, j);
+    if (b == 43) {
+        let right = parse_mul(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_add_from(toks, left.v - right.v, right.i);
+        return parse_add_from(s, left.v + right.v, right.i);
+    };
+    if (b == 45) {
+        let right = parse_mul(s, j + 1);
+        if (right.at >= 0) {
+            return right;
+        };
+        return parse_add_from(s, left.v - right.v, right.i);
     };
     return left;
 }
-fn parse_add_from(toks: [Tok], acc: int, i: int): Step {
-    let t = tok_at(toks, i);
-    if (t.kind == 1) {
-        let right = parse_mul(toks, i + 1);
+fn parse_add_from(s: string, acc: int, i: int): Step {
+    let j = skip_spaces(s, i);
+    if (j >= flint_rt_str_len(s)) {
+        return ok(acc, j);
+    };
+    let b = flint_rt_str_at(s, j);
+    if (b == 43) {
+        let right = parse_mul(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_add_from(toks, acc + right.v, right.i);
+        return parse_add_from(s, acc + right.v, right.i);
     };
-    if (t.kind == 2) {
-        let right = parse_mul(toks, i + 1);
+    if (b == 45) {
+        let right = parse_mul(s, j + 1);
         if (right.at >= 0) {
             return right;
         };
-        return parse_add_from(toks, acc - right.v, right.i);
+        return parse_add_from(s, acc - right.v, right.i);
     };
-    return ok(acc, i);
+    return ok(acc, j);
 }
-// Three ways it refuses: a byte the language does not spell, a token where an
-// operand belongs, and a token the parse never reached.
+// Three ways it refuses, each naming its byte: a byte the grammar does not spell
+// at an operand's position, an unterminated construct, and a byte the parse
+// never reached after a complete expression.
 
 fn calc(s: string): Step {
-    let lexed = tokenize(s, 0, [], [], 0 - 1);
-    if (lexed.at >= 0) {
-        return bad_at(lexed.at);
-    };
-    let step = parse_add(lexed.toks, 0);
+    let step = parse_add(s, 0);
     if (step.at >= 0) {
-        return bad_at(byte_at(lexed.ats, step.at, flint_rt_str_len(s)));
+        return step;
     };
-    if (step.i < flint_rt_block_len(lexed.toks)) {
-        return bad_at(byte_at(lexed.ats, step.i, flint_rt_str_len(s)));
+    let j = skip_spaces(s, step.i);
+    if (j < flint_rt_str_len(s)) {
+        return bad_at(j);
     };
-    return ok(step.v, step.i);
+    return step;
 }
-// A byte the language does not spell fails here, and the position is the
-// byte itself, so a caller that wants to name it can.
-// A token where an operand belongs, or an unterminated construct, reports
-// the byte that token began at, so every position in a refusal is a byte.
-// Every token the parse produced must have been read. One left over is
-// input the grammar never reached.
-
 fn answer(s: string): unit {
     let step = calc(s);
     if (step.at >= 0) {
