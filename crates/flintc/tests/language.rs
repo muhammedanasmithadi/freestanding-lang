@@ -2191,9 +2191,9 @@ fn a_program_reads_a_line_it_was_given_and_answers_back() {
     // before it either computed, converted, or printed. A program now reads the
     // bytes it was given.
     let src = format!(
-        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+        "{PRELUDE}fn flint_rt_read_line(): Option(string) {{}}\n\
          fn main(): unit {{\n\
-         \x20 let line = flint_rt_read_line();\n\
+         \x20 let Some(line) = flint_rt_read_line() else {{ return; }};\n\
          \x20 say(\"read:\");\n\
          \x20 say(line);\n\
          \x20 show(\"length\", flint_rt_str_len(line));\n\
@@ -2214,9 +2214,9 @@ fn a_program_reads_a_line_it_was_given_and_answers_back() {
 #[test]
 fn a_program_reads_every_line_it_was_given_and_counts_them() {
     let src = format!(
-        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+        "{PRELUDE}fn flint_rt_read_line(): Option(string) {{}}\n\
          fn count(i: int): int {{\n\
-         \x20 let line = flint_rt_read_line();\n\
+         \x20 let Some(line) = flint_rt_read_line() else {{ return i; }};\n\
          \x20 if flint_rt_str_len(line) == 0 {{ return i; }};\n\
          \x20 return count(i + 1);\n\
          }}\n\
@@ -2237,13 +2237,14 @@ fn a_program_reads_every_line_it_was_given_and_counts_them() {
 }
 
 #[test]
-fn a_program_with_nothing_to_read_gets_an_empty_line_rather_than_hanging() {
-    // A guest with nobody typing must finish, not spin. The runtime answers an
-    // empty line when no byte ever arrives.
+fn a_program_with_nothing_to_read_answers_none_rather_than_an_empty_line() {
+    // A guest with nobody typing must finish, not spin. The runtime answers None
+    // when no byte ever arrived, which is what lets a program that reads to the
+    // end of the input stop instead of refusing once more.
     let src = format!(
-        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+        "{PRELUDE}fn flint_rt_read_line(): Option(string) {{}}\n\
          fn main(): unit {{\n\
-         \x20 let line = flint_rt_read_line();\n\
+         \x20 let Some(line) = flint_rt_read_line() else {{ say(\"none\"); return; }};\n\
          \x20 show(\"length\", flint_rt_str_len(line));\n\
          }}\n\
          main();\n"
@@ -2254,7 +2255,7 @@ fn a_program_with_nothing_to_read_gets_an_empty_line_rather_than_hanging() {
         out.lines()
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>(),
-        vec!["length=0"],
+        vec!["none"],
         "{out}"
     );
 }
@@ -2312,5 +2313,39 @@ fn a_calculator_refuses_the_expression_that_answered_correctly_by_accident() {
         out.lines().next(),
         Some("cannot parse at 4"),
         "a negative operand must be refused at the minus, and it answered {out}"
+    );
+}
+
+#[test]
+fn a_program_tells_an_empty_line_from_the_end_of_the_input() {
+    // read_line answers an empty string for both, so a program that reads until
+    // empty refuses once at the end and a program that wants to stop at the end
+    // cannot. The answer is an option: Some of the line, or None at the end.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_read_line(): Option(string) {{}}\n\
+         fn read_all(i: int): int {{\n\
+         \x20 let Some(line) = flint_rt_read_line() else {{ return i; }};\n\
+         \x20 return read_all(i + 1);\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 show(\"lines\", read_all(0));\n\
+         }}\n\
+         main();\n"
+    );
+    // Three lines, and the end of the input is not a fourth.
+    let (out, status) = run_fed("read_to_end", &src, b"one\ntwo\nthree\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        vec!["lines=3"],
+        "{out}"
+    );
+    // A blank line in the middle is a line, not the end.
+    let (out, status) = run_fed("read_blank", &src, b"one\n\nthree\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        vec!["lines=3"],
+        "{out}"
     );
 }

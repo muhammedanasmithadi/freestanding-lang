@@ -19,7 +19,7 @@ fn flint_rt_str_len(s: string): int {
 }
 fn flint_rt_get_byte(): int {
 }
-fn flint_rt_read_line(): string {
+fn flint_rt_read_line(): Option(string) {
 }
 fn nl(): unit {
     flint_rt_put_byte(10);
@@ -35,28 +35,19 @@ fn show(label: string, v: int): unit {
     nl();
 }
 fn count_lines(i: int): int {
-    let line = flint_rt_read_line();
-    if (flint_rt_str_len(line) == 0) {
-        return i;
-    };
+    let Some(line) = flint_rt_read_line() else { return i; };
     return count_lines(i + 1);
 }
 fn longest(limit: int, best: int, i: int): int {
-    let line = flint_rt_read_line();
+    let Some(line) = flint_rt_read_line() else { return best; };
     let len = flint_rt_str_len(line);
-    if (len == 0) {
-        if (i >= limit) {
-            return best;
-        };
-        return longest(limit, best, i + 1);
-    };
     if (len > best) {
         return longest(limit, len, i + 1);
     };
     return longest(limit, best, i + 1);
 }
 fn main(): unit {
-    let first = flint_rt_read_line();
+    let Some(first) = flint_rt_read_line() else { return; };
     show("first_length", flint_rt_str_len(first));
     say("first_was:");
     say(first);

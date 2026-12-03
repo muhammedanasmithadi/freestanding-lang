@@ -34,10 +34,12 @@ pub const RUNTIME: &[Runtime] = &[
         params: &[],
         ret: "int",
     },
+    // The answer is an option, because an empty line and the end of the input
+    // are different things and a string cannot tell them apart.
     Runtime {
         symbol: "flint_rt_read_line",
         params: &[],
-        ret: "string",
+        ret: "Option(string)",
     },
     Runtime {
         symbol: "flint_rt_put_i64",

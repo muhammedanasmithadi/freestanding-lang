@@ -21,7 +21,7 @@ fn flint_rt_str_len(s: string): int {
 }
 fn flint_rt_str_at(s: string, i: int): int {
 }
-fn flint_rt_read_line(): string {
+fn flint_rt_read_line(): Option(string) {
 }
 fn nl(): unit {
     flint_rt_put_byte(10);
@@ -244,11 +244,17 @@ fn answer(s: string): unit {
     nl();
 }
 fn main(): unit {
-    answer(flint_rt_read_line());
-    answer(flint_rt_read_line());
-    answer(flint_rt_read_line());
-    answer(flint_rt_read_line());
-    answer(flint_rt_read_line());
-    answer(flint_rt_read_line());
+    let Some(one) = flint_rt_read_line() else { return; };
+    answer(one);
+    let Some(two) = flint_rt_read_line() else { return; };
+    answer(two);
+    let Some(three) = flint_rt_read_line() else { return; };
+    answer(three);
+    let Some(four) = flint_rt_read_line() else { return; };
+    answer(four);
+    let Some(five) = flint_rt_read_line() else { return; };
+    answer(five);
+    let Some(six) = flint_rt_read_line() else { return; };
+    answer(six);
 }
 main();

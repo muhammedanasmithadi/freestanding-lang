@@ -396,10 +396,13 @@ waiting for a keystroke no loader can deliver.
 
 ```flint
 fn flint_rt_get_byte(): int {}
-fn flint_rt_read_line(): string {}
+fn flint_rt_read_line(): Option(string) {}
 
 let byte = flint_rt_get_byte();       // 102 for "flint", minus one at the end
-let line = flint_rt_read_line();      // "flint", with its newline consumed
+// A line is Some of its bytes, with the terminator consumed. The end of the
+// input is None, which is what lets a program read until the input runs out
+// and a blank line still count as a line.
+let Some(line) = flint_rt_read_line() else { return; };
 ```
 
 A line is read up to its terminator and the terminator is consumed rather than

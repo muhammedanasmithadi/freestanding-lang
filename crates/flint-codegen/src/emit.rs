@@ -61,7 +61,7 @@ const BRIDGE: &[(&str, Bridge)] = &[
         "flint_rt_read_line",
         Bridge {
             params: &[],
-            ret: "string",
+            ret: "Option(string)",
         },
     ),
     (

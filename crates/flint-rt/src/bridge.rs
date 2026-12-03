@@ -65,10 +65,19 @@ pub extern "C" fn flint_rt_get_byte() -> i64 {
 
 /// Read to the end of a line, and answer with the bytes before the newline.
 ///
+/// The newline is consumed and not kept, because a line is its own value and the
+/// terminator belongs to the stream. Both endings are accepted, so an input
+/// written with carriage returns reads the same.
+///
+/// The answer is an option, because an empty line and the end of the input are
+/// two different things and a string cannot tell them apart: one holds a line of
+/// no bytes and the other holds nothing at all. A program that reads until the
+/// input runs out now stops, and a program that counts blank lines counts them.
+///
 /// # Safety
 ///
-/// Always safe. The answer is a fresh pair inside the arena that holds a
-/// readable byte buffer, and the arena outlives the program.
+/// Always safe. The answer is a fresh two-word block inside the arena whose
+/// second word names a readable string pair, and the arena outlives the program.
 #[no_mangle]
 pub unsafe extern "C" fn flint_rt_read_line() -> *mut u8 {
     // SAFETY: the arena answers with sixteen bytes on success.
@@ -80,11 +89,15 @@ pub unsafe extern "C" fn flint_rt_read_line() -> *mut u8 {
     // beside the pointer and doubled with it.
     let mut cap = 16usize;
     let mut len = 0usize;
+    // Whether any byte arrived at all. A blank line reads one byte, the newline
+    // that ends it; the end of the input reads none.
+    let mut first_was_empty = true;
     loop {
         let byte = flint_rt_get_byte();
         if byte < 0 {
             break;
         }
+        first_was_empty = false;
         // The terminator ends the line and is not part of it, because a line is
         // its own value and the newline belongs to the stream. Both endings are
         // accepted, so an input written with carriage returns reads the same.
@@ -112,8 +125,42 @@ pub unsafe extern "C" fn flint_rt_read_line() -> *mut u8 {
         }
         len += 1;
     }
+    // A byte answered minus one before any byte arrived, which is the end of the
+    // input: there is no line, and the tag says so.
+    if first_was_empty {
+        return unsafe { option_block_none() };
+    }
     // SAFETY: the bytes are inside the arena and stay live.
-    unsafe { str_pair(bytes.as_ptr(), len) }
+    let line = unsafe { str_pair(bytes.as_ptr(), len) };
+    unsafe { option_block_some(line) }
+}
+
+/// A two-word block whose tag says a value is present.
+unsafe fn option_block_some(payload: *mut u8) -> *mut u8 {
+    // SAFETY: the arena answers with sixteen bytes on success.
+    let Some(block) = arena().alloc(16, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds two writable words inside the arena.
+    unsafe {
+        core::ptr::write_bytes(block.as_ptr() as *mut u64, 0, 2);
+        *(block.as_ptr() as *mut u64) = 1;
+        *(block.as_ptr().add(8) as *mut *mut u8) = payload;
+    }
+    block.as_ptr()
+}
+
+/// A two-word block whose tag says a value is absent.
+unsafe fn option_block_none() -> *mut u8 {
+    // SAFETY: the arena answers with sixteen bytes on success.
+    let Some(block) = arena().alloc(16, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the block holds two writable words inside the arena.
+    unsafe {
+        core::ptr::write_bytes(block.as_ptr() as *mut u64, 0, 2);
+    }
+    block.as_ptr()
 }
 
 /// Write `value` in signed decimal, with no newline.
