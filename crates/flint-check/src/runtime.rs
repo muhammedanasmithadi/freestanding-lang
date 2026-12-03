@@ -26,6 +26,19 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["int"],
         ret: "unit",
     },
+    // Reading is the third thing the boundary does. The byte answers minus one
+    // when no byte ever arrived, which is what lets a program tell an empty line
+    // from a zero byte, and what lets a guest with nobody typing finish.
+    Runtime {
+        symbol: "flint_rt_get_byte",
+        params: &[],
+        ret: "int",
+    },
+    Runtime {
+        symbol: "flint_rt_read_line",
+        params: &[],
+        ret: "string",
+    },
     Runtime {
         symbol: "flint_rt_put_i64",
         params: &["int"],

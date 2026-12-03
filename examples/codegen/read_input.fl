@@ -1,0 +1,73 @@
+// Reading what a program was given, on a machine with no operating system.
+//
+// This is the first program in the corpus that reads. Every runtime symbol
+// before it either computed, converted, or printed, so every earlier program
+// carried its data in its source.
+//
+// A byte answers minus one when no byte ever arrived, which is how a program
+// tells an empty line from a zero byte and how a guest with nobody typing
+// finishes instead of waiting for a keystroke no loader can deliver. A line is
+// read up to its terminator, and the terminator is consumed rather than kept.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_get_byte(): int {
+}
+fn flint_rt_read_line(): string {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn count_lines(i: int): int {
+    let line = flint_rt_read_line();
+    if (flint_rt_str_len(line) == 0) {
+        return i;
+    };
+    return count_lines(i + 1);
+}
+fn longest(limit: int, best: int, i: int): int {
+    let line = flint_rt_read_line();
+    let len = flint_rt_str_len(line);
+    if (len == 0) {
+        if (i >= limit) {
+            return best;
+        };
+        return longest(limit, best, i + 1);
+    };
+    if (len > best) {
+        return longest(limit, len, i + 1);
+    };
+    return longest(limit, best, i + 1);
+}
+fn main(): unit {
+    let first = flint_rt_read_line();
+    show("first_length", flint_rt_str_len(first));
+    say("first_was:");
+    say(first);
+    let a = flint_rt_get_byte();
+    show("next_byte", a);
+    let b = flint_rt_get_byte();
+    show("byte_after", b);
+    say("reading the rest:");
+    let total = count_lines(0);
+    show("lines_left", total);
+}
+// The bytes come one at a time, and a byte is a number.
+
+main();

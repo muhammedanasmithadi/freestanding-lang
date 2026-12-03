@@ -5,6 +5,7 @@
 //! fails here instead of silently aging in the document.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -2132,6 +2133,103 @@ fn a_let_inside_a_match_arm_leaves_the_outer_binding_alone() {
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>(),
         vec!["answer=50", "x=1"],
+        "{out}"
+    );
+}
+
+/// Run a program with bytes on its standard input.
+fn run_fed(name: &str, body: &str, input: &[u8]) -> (String, i32) {
+    let path = source(name, body);
+    let mut child = Command::new(driver())
+        .arg(&path)
+        .arg("--run")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the driver runs");
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(input).expect("the input is written");
+    }
+    let output = child.wait_with_output().expect("the driver answers");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (text, output.status.code().unwrap_or(-1))
+}
+
+#[test]
+fn a_program_reads_a_line_it_was_given_and_answers_back() {
+    // Input is the one thing the language has never had: every runtime symbol
+    // before it either computed, converted, or printed. A program now reads the
+    // bytes it was given.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+         fn main(): unit {{\n\
+         \x20 let line = flint_rt_read_line();\n\
+         \x20 say(\"read:\");\n\
+         \x20 say(line);\n\
+         \x20 show(\"length\", flint_rt_str_len(line));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run_fed("read_line", &src, b"flint\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["read:", "flint", "length=5"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_program_reads_every_line_it_was_given_and_counts_them() {
+    let src = format!(
+        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+         fn count(i: int): int {{\n\
+         \x20 let line = flint_rt_read_line();\n\
+         \x20 if flint_rt_str_len(line) == 0 {{ return i; }};\n\
+         \x20 return count(i + 1);\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 show(\"lines\", count(0));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run_fed("read_many", &src, b"one\ntwo\nthree\n");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["lines=3"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_program_with_nothing_to_read_gets_an_empty_line_rather_than_hanging() {
+    // A guest with nobody typing must finish, not spin. The runtime answers an
+    // empty line when no byte ever arrives.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_read_line(): string {{}}\n\
+         fn main(): unit {{\n\
+         \x20 let line = flint_rt_read_line();\n\
+         \x20 show(\"length\", flint_rt_str_len(line));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run_fed("read_nothing", &src, b"");
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["length=0"],
         "{out}"
     );
 }

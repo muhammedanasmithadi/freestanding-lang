@@ -63,6 +63,15 @@ for source in examples/codegen/*.fl; do
         continue
     fi
     image="$WORK/$name.elf"
+    # An input file, when the example has one, is fed to both machines. The
+    # host reads it on standard input and the guest finds it waiting on its
+    # serial port, so the two are given the same bytes.
+    input="examples/codegen/$name.input"
+    feeds=""
+    if [ -f "$input" ]; then
+        feeds="--input $input"
+    fi
+
     ./target/debug/flintc --emit "$source" -o "$WORK/$name.s" 2>"$WORK/$name.emit.err" \
         || { report bad "$name does not lower"; continue; }
     as --64 "$WORK/$name.s" -o "$WORK/$name.o" 2>"$WORK/$name.as.err" \
@@ -71,7 +80,20 @@ for source in examples/codegen/*.fl; do
         target/x86_64-unknown-none/release/libflint_rt.a 2>"$WORK/$name.ld.err" \
         || { report bad "$name does not link"; continue; }
 
-    "./target/debug/flint-kvm" "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
+    # The host runs with the same bytes, so a claim that holds on one machine
+    # and not the other is the one this gate exists to catch.
+    if [ -f "$input" ]; then
+        ./target/debug/flintc "$source" --run <"$input" >"$WORK/$name.host" 2>&1
+    else
+        ./target/debug/flintc "$source" --run >"$WORK/$name.host" 2>&1
+    fi
+    if ! cmp -s "$expected" "$WORK/$name.host"; then
+        report bad "$name prints different bytes on the host than it prints in .expected"
+        diff -u "$expected" "$WORK/$name.host" | sed 's/^/     /' | head -12
+        continue
+    fi
+
+    "./target/debug/flint-kvm" $feeds "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
     status=$?
     want=0
     case " division_by_zero remainder_by_zero overflow_add overflow_mul overflow_sub stack_overflow " in

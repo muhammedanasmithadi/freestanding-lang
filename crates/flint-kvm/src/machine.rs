@@ -64,6 +64,8 @@ pub const SERIAL_LINE_CONTROL_PORT: u16 = 0x3fb;
 pub const SERIAL_STATUS_PORT: u16 = 0x3fd;
 /// The line status answer that says the transmitter is empty both ways.
 pub const SERIAL_TRANSMIT_EMPTY: u8 = 0x60;
+/// The line status answer that says the receive holding register holds a byte.
+pub const SERIAL_DATA_READY: u8 = 0x01;
 /// The port a write to which stops the guest with a status.
 pub const EXIT_PORT: u16 = 0x501;
 /// The answer every port read other than the serial status register gets.

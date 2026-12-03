@@ -172,6 +172,31 @@ no JavaScript engine anywhere in the path. The loader answers the serial line
 status register and captures the exit port, and nothing else stands between the
 program and the machine.
 
+A program also reads. The same serial port runs both ways: the guest writes its
+console through it and reads its input from it, and `flint-kvm --input PATH`
+puts bytes on it before the guest starts. The host reads file descriptor zero.
+Every example that has a `.input` file is fed the same bytes on both machines,
+and `boot-check.sh` compares each against the bytes it prints.
+
+```
+$ printf 'flint\nreads\n' | flintc examples/codegen/read_input.fl --run
+first_length=5
+first_was:
+flint
+next_byte=114
+byte_after=101
+reading the rest:
+lines_left=1
+
+$ flint-kvm --input examples/codegen/read_input.input read_input.elf
+first_length=5
+...
+```
+
+A byte answers minus one when no byte ever arrived, which is how a program tells
+an empty line from a zero byte, and how a guest with nobody typing finishes
+instead of hanging.
+
 The gate that made this real was not the link. It was the boot, and it failed in
 three places that only the boot could find: the assembler read escape sequences
 and mangled a literal backslash, the loader captured a baud divisor as output,

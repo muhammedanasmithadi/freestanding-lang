@@ -48,6 +48,74 @@ pub extern "C" fn flint_rt_put_byte(byte: u8) {
     SelectedIo::new().put_byte(byte)
 }
 
+/// Read one byte, or answer minus one when no byte ever arrived.
+///
+/// The minus one rather than a zero is what lets a program tell an empty line
+/// from a byte that was zero, which matters because a line is built by reading
+/// until the answer is minus one. A guest with nobody typing answers minus one
+/// immediately, so a program that waits for input finishes with an empty line
+/// rather than hanging until the loader's deadline.
+#[no_mangle]
+pub extern "C" fn flint_rt_get_byte() -> i64 {
+    match SelectedIo::new().get_byte() {
+        Some(byte) => byte as i64,
+        None => -1,
+    }
+}
+
+/// Read to the end of a line, and answer with the bytes before the newline.
+///
+/// # Safety
+///
+/// Always safe. The answer is a fresh pair inside the arena that holds a
+/// readable byte buffer, and the arena outlives the program.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_read_line() -> *mut u8 {
+    // SAFETY: the arena answers with sixteen bytes on success.
+    let Some(first) = arena().alloc(16, 1) else {
+        flint_rt_out_of_memory();
+    };
+    let mut bytes = first;
+    // The arena answers a pointer and not a length, so the capacity is carried
+    // beside the pointer and doubled with it.
+    let mut cap = 16usize;
+    let mut len = 0usize;
+    loop {
+        let byte = flint_rt_get_byte();
+        if byte < 0 {
+            break;
+        }
+        // The terminator ends the line and is not part of it, because a line is
+        // its own value and the newline belongs to the stream. Both endings are
+        // accepted, so an input written with carriage returns reads the same.
+        if byte == 0x0a || byte == 0x0d {
+            break;
+        }
+        if len == cap {
+            // The buffer is full, so a wider one is taken and the bytes are
+            // moved into it. The old bytes stay in the arena unreachable, which
+            // is what a bump allocator does with every value it has finished.
+            // SAFETY: the arena answers with twice the bytes on success.
+            let Some(wider) = arena().alloc(len * 2, 1) else {
+                flint_rt_out_of_memory();
+            };
+            // SAFETY: both buffers hold `len` writable bytes.
+            unsafe {
+                flint_rt_copy_bytes(wider.as_ptr(), bytes.as_ptr(), len);
+            }
+            bytes = wider;
+            cap = len * 2;
+        }
+        // SAFETY: the buffer holds one writable byte past what it holds.
+        unsafe {
+            *bytes.as_ptr().add(len) = byte as u8;
+        }
+        len += 1;
+    }
+    // SAFETY: the bytes are inside the arena and stay live.
+    unsafe { str_pair(bytes.as_ptr(), len) }
+}
+
 /// Write `value` in signed decimal, with no newline.
 #[no_mangle]
 pub extern "C" fn flint_rt_put_i64(value: i64) {

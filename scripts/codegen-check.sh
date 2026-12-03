@@ -75,7 +75,15 @@ for source in examples/codegen/*.fl; do
         failures=$((failures + 1))
         continue
     fi
-    "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
+    # An example with an input file is fed those bytes, because a program that
+    # reads is checked against what it was given rather than answered with an
+    # empty line.
+    input="examples/codegen/$name.input"
+    if [ -f "$input" ]; then
+        "$image" <"$input" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
+    else
+        "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
+    fi
     status=$?
     want=0
     case " $TRAP_EXAMPLES " in

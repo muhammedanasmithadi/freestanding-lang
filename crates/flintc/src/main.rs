@@ -713,8 +713,10 @@ fn run() -> ExitCode {
                         return ExitCode::SUCCESS;
                     }
                     // The image streams its own stdout, so the child inherits
-                    // the driver's descriptors.
-                    match Command::new(&output).stdin(Stdio::null()).status() {
+                    // the driver's descriptors. The child inherits stdin too,
+                    // because a program reads what it was given, and a session
+                    // that nulls it is a different path below.
+                    match Command::new(&output).status() {
                         Ok(status) => match status.code() {
                             Some(code) => ExitCode::from(code as u8),
                             None => ExitCode::FAILURE,

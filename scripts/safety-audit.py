@@ -64,12 +64,15 @@ PROBES = [
     ("square a float into infinity",
      'let a = 1.0e308; let b = a * a;',
      "trap"),
+    # A text with no number in it, and a number too wide for the type, both
+    # trap rather than refuse: the text is a value a program holds, so the
+    # answer is a run-time trap and not a compile-time refusal.
     ("parse a float that is not a number",
      'let a = flint_rt_f_of_text("nan");',
-     "refused"),
+     "trap"),
     ("parse a float that overflows",
      'let a = flint_rt_f_of_text("1e999");',
-     "refused"),
+     "trap"),
     ("negate a positive zero",
      'let a = 0.0; let b = flint_rt_fneg(a);',
      "trap"),
@@ -180,27 +183,6 @@ def classify(source):
     if first.startswith("E_") or first.startswith("/"):
         return "refused", first
     return f"exit {r.returncode}", first
-
-
-print("=== safety audit ===\n")
-findings = []
-for name, src, want in PROBES:
-    got, detail = classify(src)
-    ok = "ok  " if got == want else "NOTE"
-    if got == "ran" and want != "runs":
-        findings.append(name)
-        ok = "SILENT"
-    print(f"{ok:6} {name:<46} wanted {want:<9} got {got} {detail}")
-    if got == "trap":
-        print(f"       trap message: {detail}")
-
-print()
-if findings:
-    print(f"{len(findings)} attempt(s) ran where the language should have stopped them:")
-    for f in findings:
-        print(f"  - {f}")
-else:
-    print("every attempt was refused or trapped. Nothing ran silently.")
 
 
 if __name__ == "__main__":

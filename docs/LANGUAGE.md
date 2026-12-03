@@ -387,6 +387,44 @@ of its own, and every combining construct follows the written order:
 `scripts/contract-check.sh` runs one probe per construct and fails any that
 observes a different order.
 
+## Reading what a program was given
+
+A program reads one byte at a time, and a byte is a number. The answer is minus
+one when no byte ever arrived, which is how a program tells an empty line from a
+byte that was zero, and how a guest with nobody typing finishes instead of
+waiting for a keystroke no loader can deliver.
+
+```flint
+fn flint_rt_get_byte(): int {}
+fn flint_rt_read_line(): string {}
+
+let byte = flint_rt_get_byte();       // 102 for "flint", minus one at the end
+let line = flint_rt_read_line();      // "flint", with its newline consumed
+```
+
+A line is read up to its terminator and the terminator is consumed rather than
+kept, because a line is its own value and the newline belongs to the stream. Both
+endings end a line, so an input written with carriage returns reads the same.
+
+The host reads file descriptor zero and the guest reads the 8250 receive register
+of the same UART it writes its console through. `flint-kvm --input PATH` puts
+bytes on the guest's serial port before it starts.
+
+```
+$ printf 'flint\nreads\n' | flintc examples/codegen/read_input.fl --run
+first_length=5
+first_was:
+flint
+next_byte=114
+byte_after=101
+reading the rest:
+lines_left=1
+
+$ flint-kvm --input examples/codegen/read_input.input read_input.elf
+first_length=5
+...
+```
+
 ## Keyed blocks
 
 A keyed block is a block whose entries are records with a string key in a field

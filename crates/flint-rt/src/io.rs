@@ -4,8 +4,15 @@
 #[cfg(target_os = "none")]
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// Writing a byte and stopping the program.
+/// Reading a byte, writing a byte, and stopping the program.
+///
+/// The read answers `None` when no byte ever arrived, which is the only answer
+/// a guest with nobody typing can give and the answer a host gives at the end
+/// of its input. A program that waits for a byte it will never get answers an
+/// empty line rather than hanging, because a guest has no clock to time out on.
 pub trait Io {
+    /// Read one byte, or `None` when no byte ever arrived.
+    fn get_byte(&mut self) -> Option<u8>;
     /// Write one byte.
     fn put_byte(&mut self, byte: u8);
     /// Stop, with a status the caller can read.
@@ -134,6 +141,17 @@ impl Default for GuestIo {
 
 #[cfg(target_os = "none")]
 impl Io for GuestIo {
+    fn get_byte(&mut self) -> Option<u8> {
+        Self::initialise();
+        // Bit 0 of the line status register. A byte waited for in the receive
+        // holding register, which is the one bit that says a read is honest.
+        const DATA_READY: u8 = 0x01;
+        if port_in(UART_LINE_STATUS) & DATA_READY == 0 {
+            return None;
+        }
+        Some(port_in(UART_DATA))
+    }
+
     fn put_byte(&mut self, byte: u8) {
         Self::initialise();
         while port_in(UART_LINE_STATUS) & THRE == 0 {
@@ -190,6 +208,35 @@ impl HostIo {
         }
     }
 
+    /// Read one byte from file descriptor 0 with the `read` syscall.
+    ///
+    /// The kernel answers zero at the end of the input, which is the only way a
+    /// hosted run says there is nothing more, so the caller reads that as `None`
+    /// rather than as a byte. A read that blocks waits for a keystroke, which is
+    /// what a console is for.
+    fn sys_read_fd0(&self, byte: &mut u8) -> Option<u8> {
+        let got: isize;
+        // SAFETY: the syscall gets a valid one byte buffer it may write, a
+        // length that matches it, and the kernel never reads past the length.
+        unsafe {
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") 0isize => got,
+                in("rdi") 0isize,
+                in("rsi") byte as *mut u8,
+                in("rdx") 1isize,
+                lateout("rcx") _,
+                lateout("r11") _,
+                options(nostack),
+            );
+        }
+        if got == 1 {
+            Some(*byte)
+        } else {
+            None
+        }
+    }
+
     /// Stop every thread of this process with the `exit_group` syscall.
     fn sys_exit_group(&self, code: i32) {
         let _never: isize;
@@ -216,6 +263,11 @@ impl Default for HostIo {
 
 #[cfg(not(target_os = "none"))]
 impl Io for HostIo {
+    fn get_byte(&mut self) -> Option<u8> {
+        let mut byte: u8 = 0;
+        self.sys_read_fd0(&mut byte)
+    }
+
     fn put_byte(&mut self, byte: u8) {
         self.sys_write_fd1(byte);
     }

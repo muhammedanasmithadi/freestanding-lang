@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn flintc() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flintc"));
@@ -75,7 +75,7 @@ const TRAP_EXAMPLES: [&str; 6] = [
 ];
 
 #[test]
-fn every_example_builds_runs_and_matches_its_expected_bytes() {
+fn every_example_builds_runs_and_matches_its_expected_bytes() -> std::io::Result<()> {
     let pairs = example_pairs();
     assert!(pairs.len() >= 15, "the gate wants at least 15 pairs");
     let work = temp_dir("flintc-codegen-examples");
@@ -92,7 +92,15 @@ fn every_example_builds_runs_and_matches_its_expected_bytes() {
             "{name} does not build: {}",
             stderr_of(&built)
         );
-        let ran = Command::new(&image)
+        // An example with an input file is fed the same bytes the gate feeds
+        // the guest, so a program that reads is checked rather than answered
+        // with an empty line.
+        let input = program.with_extension("input");
+        let mut command = Command::new(&image);
+        if input.exists() {
+            command.stdin(Stdio::from(std::fs::File::open(&input)?));
+        }
+        let ran = command
             .output()
             .unwrap_or_else(|err| panic!("{name} cannot run: {err}"));
         let got = stdout_of(&ran);
@@ -113,6 +121,7 @@ fn every_example_builds_runs_and_matches_its_expected_bytes() {
         );
     }
     let _ = fs::remove_dir_all(&work);
+    Ok(())
 }
 
 #[test]

@@ -67,6 +67,11 @@ pub const DEADLINE_EXIT_CODE: u8 = 124;
 /// An error means the guest never ran, which is a different thing from a guest
 /// that ran and misbehaved.
 pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
+    run_image_fed(path, deadline_ms, Vec::new())
+}
+
+/// Boot the image at `path` with `input` already waiting on its serial port.
+pub fn run_image_fed(path: &Path, deadline_ms: u64, input: Vec<u8>) -> Result<Run, String> {
     let mut guest = GuestMemory::new()?;
     let (image, _segments) = elf::load(path, guest.bytes())?;
     let pml4 = machine::write_page_tables(guest.bytes(), GUEST_MEMORY_BYTES)?;
@@ -85,7 +90,7 @@ pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
     // guest then finishes the transition itself.
     vcpu.set_efer_lme()?;
 
-    let mut output = Output::new();
+    let mut output = Output::with_input(input);
     let start = sys::Clock::now();
     let mut halted = false;
     // The status is written once, by the exit port, so the value the loop
@@ -196,14 +201,20 @@ struct Output {
     /// True while the divisor latch is open, which turns a write to the data
     /// register into a baud divisor instead of a byte on the wire.
     divisor_latch: bool,
+    /// The bytes waiting to be read, in the order the guest reads them. A guest
+    /// with nothing here answers the line status with no data-ready bit, which
+    /// is how a program that reads finishes instead of waiting for a keystroke
+    /// no loader can deliver.
+    input: Vec<u8>,
 }
 
 impl Output {
-    /// An empty console.
-    fn new() -> Self {
+    /// The console with bytes already waiting for the guest to read.
+    fn with_input(input: Vec<u8>) -> Self {
         Self {
             bytes: Vec::new(),
             divisor_latch: false,
+            input,
         }
     }
 
@@ -233,8 +244,18 @@ impl Output {
             }
             return Ok(None);
         }
+        // A guest reads two registers. The line status register says whether a
+        // byte is waiting, and the data register hands over the byte, which
+        // leaves the queue.
         let answer = if io.port() == machine::SERIAL_STATUS_PORT {
-            machine::SERIAL_TRANSMIT_EMPTY
+            let ready = if self.input.is_empty() {
+                0
+            } else {
+                machine::SERIAL_DATA_READY
+            };
+            machine::SERIAL_TRANSMIT_EMPTY | ready
+        } else if io.port() == machine::SERIAL_DATA_PORT && !self.input.is_empty() {
+            self.input.remove(0)
         } else {
             machine::UNMAPPED_PORT_READ
         };

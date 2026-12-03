@@ -51,6 +51,20 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_get_byte",
+        Bridge {
+            params: &[],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_read_line",
+        Bridge {
+            params: &[],
+            ret: "string",
+        },
+    ),
+    (
         "flint_rt_put_i64",
         Bridge {
             params: &["int"],

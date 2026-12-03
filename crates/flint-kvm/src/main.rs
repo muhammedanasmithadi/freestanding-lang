@@ -16,21 +16,29 @@ struct Options {
     path: Option<PathBuf>,
     /// How long the guest may run, in milliseconds.
     deadline_ms: u64,
+    /// The bytes already waiting on the guest's serial port.
+    input: Vec<u8>,
 }
 
-const USAGE: &str = "usage: flint-kvm [--deadline MS] <image.elf>\n\
+const USAGE: &str = "usage: flint-kvm [--deadline MS] [--input PATH] <image.elf>\n\
       \n\
       The image is a freestanding ELF the Flint driver linked against the\n\
       x86_64-unknown-none runtime archive. Every byte the guest writes to the\n\
       serial port goes to stdout, and the byte it writes to port 0x501 becomes\n\
       this loader's exit status.\n\
       \n\
-      The deadline is 2000 ms unless --deadline says otherwise.";
+      The deadline is 2000 ms unless --deadline says otherwise.\n\
+      \n\
+      --input PATH reads bytes the guest will find waiting on its serial\n\
+      port, which is how a program that reads gets something to read. Without\n\
+      it a guest reads nothing, and a program that waits finishes with an empty\n\
+      line rather than hanging.";
 
 fn parse_args(args: &[String]) -> Options {
     let mut options = Options {
         path: None,
         deadline_ms: kvm::DEFAULT_DEADLINE_MS,
+        input: Vec::new(),
     };
     let mut index = 0;
     while index < args.len() {
@@ -40,6 +48,18 @@ fn parse_args(args: &[String]) -> Options {
                 if let Some(value) = args.get(index) {
                     if let Ok(milliseconds) = value.parse() {
                         options.deadline_ms = milliseconds;
+                    }
+                }
+            }
+            "--input" => {
+                index += 1;
+                if let Some(value) = args.get(index) {
+                    match std::fs::read(value) {
+                        Ok(bytes) => options.input = bytes,
+                        Err(err) => {
+                            eprintln!("flint-kvm: cannot read {value}: {err}");
+                            std::process::exit(1);
+                        }
                     }
                 }
             }
@@ -66,7 +86,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    match kvm::run_image(&path, options.deadline_ms) {
+    match kvm::run_image_fed(&path, options.deadline_ms, options.input) {
         Err(message) => {
             eprintln!("flint-kvm: {message}");
             ExitCode::FAILURE
