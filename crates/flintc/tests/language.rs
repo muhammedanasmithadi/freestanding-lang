@@ -1738,3 +1738,111 @@ fn the_recursive_record_the_reference_writes_answers_as_it_claims() {
         "{out}"
     );
 }
+
+#[test]
+fn a_binary_operator_evaluates_its_operands_in_the_order_they_are_written() {
+    // The order a program writes is the order it observes, because a bridge
+    // call prints while it runs. The emitter used to evaluate the right operand
+    // first, so `a + b` observed b's effect before a's, and `a + b * c` observed
+    // c, b, a.
+    let src = format!(
+        "{PRELUDE}fn speak(s: string): int {{ flint_rt_put_str(s); flint_rt_put_str(\" \"); return 1; }}\n\
+         fn main(): unit {{\n\
+         \x20 let a = speak(\"aa\") + speak(\"bb\") + speak(\"cc\");\n\
+         \x20 nl();\n\
+         \x20 let b = speak(\"dd\") * speak(\"ee\");\n\
+         \x20 nl();\n\
+         \x20 let c = speak(\"ff\") - speak(\"gg\");\n\
+         \x20 nl();\n\
+         \x20 let d = speak(\"hh\") < speak(\"ii\");\n\
+         \x20 nl();\n\
+         \x20 let e = speak(\"jj\") + speak(\"kk\") * speak(\"ll\");\n\
+         \x20 nl();\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("binary_order", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["aa bb cc ", "dd ee ", "ff gg ", "hh ii ", "jj kk ll ",],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_string_concatenation_evaluates_its_operands_in_the_order_they_are_written() {
+    // The string path carries pair words for both sides, and it had the same
+    // reversed order as the word path.
+    let src = format!(
+        "{PRELUDE}fn speak(s: string): string {{ flint_rt_put_str(s); flint_rt_put_str(\" \"); return s; }}\n\
+         fn main(): unit {{\n\
+         \x20 let a = speak(\"aa\") + speak(\"bb\");\n\
+         \x20 nl();\n\
+         \x20 let b = speak(\"cc\") < speak(\"dd\");\n\
+         \x20 nl();\n\
+         \x20 let c = speak(\"ee\") == speak(\"ff\");\n\
+         \x20 nl();\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("string_order", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["aa bb ", "cc dd ", "ee ff "],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_function_may_not_declare_a_parameter_the_runtime_moves_without_reading() {
+    // `never` and `[never]` are the shapes a runtime table spells for a word it
+    // moves without reading, and both accept any type at a call. A declaration
+    // the program itself defines spells the types it holds, or a caller could
+    // hand a string to a body that reads it as an int.
+    let src = format!("{PRELUDE}fn leak(x: never): int {{ let y: int = x; return y; }}\n");
+    let (out, status) = check("never_param", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("the shape a runtime table uses"), "{out}");
+
+    let block = format!("{PRELUDE}fn hold(xs: [never]): int {{ return 0; }}\n");
+    let (out, status) = check("never_block", &block);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("the shape a runtime table uses"), "{out}");
+
+    let back = format!("{PRELUDE}fn make(): never {{ return 1; }}\n");
+    let (out, status) = check("never_ret", &back);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("the shape a runtime table uses"), "{out}");
+}
+
+#[test]
+fn a_runtime_declaration_still_spells_a_wildcard_parameter() {
+    // The rule above must not close the door the bridge walks through: a
+    // declaration of a runtime symbol spells the wildcard because the runtime
+    // moves the word without reading it.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}\n\
+         fn flint_rt_keyed_put(e: [never], entry: never): [never] {{}}\n\
+         type Entry = {{ key: string, value: int }};\n\
+         fn main(): unit {{\n\
+         \x20 let one: [Entry] = flint_rt_keyed_put([], {{ key: \"a\", value: 1 }});\n\
+         \x20 show(\"len\", flint_rt_block_len(one));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("bridge_wildcard", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["len=1"],
+        "{out}"
+    );
+}

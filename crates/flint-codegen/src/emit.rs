@@ -706,8 +706,11 @@ fn need_expr(expr: &Expr) -> usize {
         // another while the allocation runs.
         Expr::Some { value, .. } => 2 + need_expr(value),
 
-        // The right operand waits in one word while the left side evaluates.
-        Expr::Binary { lhs, rhs, .. } => need_expr(rhs).max(1 + need_expr(lhs)),
+        // The left operand runs first and waits in one word, and the right
+        // operand waits in the word above it, so two words are reserved even
+        // when both operands are leaves. Reserving one made a call argument
+        // write its second word onto the first local of the frame.
+        Expr::Binary { lhs, rhs, .. } => 2.max(need_expr(lhs)).max(1 + need_expr(rhs)),
         // The block base waits in one word while the field values evaluate.
         Expr::Record { fields, .. } => {
             1 + fields
@@ -763,9 +766,15 @@ fn need_block(stmts: &[Stmt]) -> usize {
             Stmt::TypeAlias { .. } => 0,
             // A nested function is emitted with a frame of its own.
             Stmt::FnDecl { .. } => 0,
-            // A loop parks its cursor in one word while the body runs, and the
-            // limit is read from wherever it was bound, so it needs one word.
-            Stmt::For { body, .. } => 1.max(need_expr(body)),
+            // The limit waits in one word, the cursor waits in the word above
+            // it, and the body runs above the cursor, so the body has to be
+            // counted from two words up. Counting the cursor alone left the
+            // frame one word short of the body's own scratch, and the body
+            // wrote onto the first local of the frame.
+            Stmt::For { from, to, body, .. } => 2
+                .max(need_expr(to))
+                .max(1 + need_expr(from))
+                .max(2 + need_expr(body)),
         })
         .max()
         .unwrap_or(0)
@@ -1603,15 +1612,19 @@ impl Emitter<'_> {
         ty: &Type,
         depth: usize,
     ) -> Type {
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
 
         let descriptor = self.option_descriptor(ty);
-        self.line("movq %r13, %rdi");
-        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("movq {left}, %rdi"));
+        self.line("movq %r13, %rsi");
         self.line(&format!("leaq {descriptor}(%rip), %rdx"));
         self.line("call flint_rt_option_eq");
         if matches!(op, BinOp::NotEq) {
@@ -1635,15 +1648,19 @@ impl Emitter<'_> {
         ty: &Type,
         depth: usize,
     ) -> Type {
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
 
         let descriptor = self.array_descriptor(ty);
-        self.line("movq %r13, %rdi");
-        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("movq {left}, %rdi"));
+        self.line("movq %r13, %rsi");
         self.line(&format!("leaq {descriptor}(%rip), %rdx"));
         self.line("call flint_rt_array_eq");
         if matches!(op, BinOp::NotEq) {
@@ -1744,38 +1761,46 @@ impl Emitter<'_> {
     /// answer is a fresh pair whose bytes are the left bytes and then the right
     /// ones.
     fn string_concat(&mut self, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
 
-        self.line("movq %r13, %r11");
+        self.line(&format!("movq {left}, %r11"));
         self.line("movq (%r11), %rdi");
         self.line("movq 8(%r11), %rsi");
-        self.line(&format!("movq {right}, %r11"));
+        self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
         self.line("call flint_rt_str_concat");
-        // The result is parked in the same frame word the right side used, so
-        // an enclosing expression reads it from a stable place.
-        self.line(&format!("movq %rax, {right}"));
-        self.line(&format!("movq {right}, %rax"));
+        // The result is parked in the same frame word the left side used, so an
+        // enclosing expression reads it from a stable place.
+        self.line(&format!("movq %rax, {left}"));
+        self.line(&format!("movq {left}, %rax"));
         Type::Str
     }
 
     /// Order two strings by the runtime's byte comparison.
     fn string_order(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
 
-        self.line("movq %r13, %r11");
+        self.line(&format!("movq {left}, %r11"));
         self.line("movq (%r11), %rdi");
         self.line("movq 8(%r11), %rsi");
-        self.line(&format!("movq {right}, %r11"));
+        self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
         self.line("call flint_rt_str_cmp");
@@ -1822,13 +1847,17 @@ impl Emitter<'_> {
     /// a string's is, and the runtime checks the answer against the three things
     /// a float holds: finite, one sign for zero, and never unordered.
     fn float_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
-        self.line("movq %r13, %rdi");
-        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("movq {left}, %rdi"));
+        self.line("movq %r13, %rsi");
         let callee = match op {
             BinOp::Add => "flint_rt_fadd",
             BinOp::Sub => "flint_rt_fsub",
@@ -1843,8 +1872,8 @@ impl Emitter<'_> {
         // strict ones with the equal case folded in.
         if matches!(op, BinOp::LtEq | BinOp::GtEq) {
             self.line("movq %rax, %r13");
-            self.line("movq %r13, %rdi");
-            self.line(&format!("movq {right}, %rsi"));
+            self.line(&format!("movq {left}, %rdi"));
+            self.line("movq %r13, %rsi");
             self.line("call flint_rt_feq");
             self.line("movq %rax, %rcx");
             self.line("movq %r13, %rax");
@@ -1878,15 +1907,19 @@ impl Emitter<'_> {
         // The right side waits in one frame word while the left side evaluates,
         // and the left side then waits in a register. Two frame words would
         // reach into the locals the parameters occupy.
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
         self.line("movq %rax, %r13");
-        self.line("movq %r13, %r11");
+        self.line(&format!("movq {left}, %r11"));
         self.line("movq (%r11), %rdi");
         self.line("movq 8(%r11), %rsi");
-        self.line(&format!("movq {right}, %r11"));
+        self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
         self.line("call flint_rt_str_eq");
@@ -1915,17 +1948,17 @@ impl Emitter<'_> {
         // to both blocks. A literal evaluated with no expected type would lay
         // its fields out in the order it was written and land under the wrong
         // offsets, which made two equal records compare unequal.
-        let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, Some(ty), depth);
-        self.line(&format!("movq %rax, {right}"));
-        let _ = self.expr(lhs, None, depth + 1);
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, Some(ty), depth + 1);
         self.line("movq %rax, %r13");
 
         let descriptor = self
             .record_descriptor(ty, String::new())
             .unwrap_or_default();
-        self.line("movq %r13, %rdi");
-        self.line(&format!("movq {right}, %rsi"));
+        self.line(&format!("movq {left}, %rdi"));
+        self.line("movq %r13, %rsi");
         self.line(&format!("leaq {descriptor}(%rip), %rdx"));
         self.line("call flint_rt_record_eq");
         if matches!(op, BinOp::NotEq) {
@@ -2055,10 +2088,14 @@ impl Emitter<'_> {
             }
         }
 
-        let _ = self.expr(rhs, None, depth);
+        // The left operand runs first, for the reason the string and float
+        // paths give: the written order is the observable one.
+        let _ = self.expr(lhs, None, depth);
         self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
-        let _ = self.expr(lhs, None, depth + 1);
-        self.line(&format!("movq {}, %rcx", self.temp_slot(depth)));
+        let _ = self.expr(rhs, None, depth + 1);
+        self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
+        self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
+        self.line(&format!("movq {}, %rcx", self.temp_slot(depth + 1)));
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let instruction = match op {

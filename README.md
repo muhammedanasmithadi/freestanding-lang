@@ -843,3 +843,49 @@ The adversarial suite found that a thousand additions overflowed the compiler's
 own stack and aborted the process with no diagnostic, which is the one outcome the
 language promises never to produce. The compiler now walks on a thread with 512
 MiB of its own, and two thousand additions print canonically.
+
+## What you write is what you get
+
+The contract has one shape: the order a program writes is the order it observes,
+and a declaration spells the type it holds. `scripts/contract-check.sh` checks
+both, over twelve combining constructs and three programs run twice.
+
+| Construct | Written | Observed |
+|---|---|---|
+| `a + b + c` | a b c | a b c |
+| `a * b` | d e | d e |
+| `a - b` | f g | f g |
+| `a < b` | h i | h i |
+| `"s1" + "s2"` | s1 s2 | s1 s2 |
+| `"c1" == "c2"` | c1 c2 | c1 c2 |
+| `a + b * c` | m1 m2 m3 | m1 m2 m3 |
+| `f(x, y)` | a1 a2 | a1 a2 |
+| `[x, y, z]` | e1 e2 e3 | e1 e2 e3 |
+| `{ p: x, q: y }` | f1 f2 | f1 f2 |
+| `{ ..base, b: x, c: y }` | b1 o1 o2 | b1 o1 o2 |
+
+A bridge call prints while it runs, which is what makes the order observable
+without the language granting any side effect of its own.
+
+The first version of this check failed eleven of twelve probes: every binary
+operator observed its right operand first, and `a + b * c` observed c, b, a. The
+frame allocator parks the right operand below the words the left one uses,
+because a register cannot survive another evaluation, and the emitter had been
+evaluating the right side first and keeping it there. Both operands now wait in
+frame words, in the order they are written, and the reservation counts both.
+
+A declaration spells the type it holds. `never` and `[never]` are the shapes the
+runtime table uses for a word it moves without reading, and both accept any type
+at a call. A declaration the program itself defines may not spell either, because
+a parameter typed `never` let a caller hand a string to a body that read it as an
+int, and the body printed the string's address as a number:
+
+```flint
+fn leak(x: never): int { let y: int = x; return y; }
+let s = "a string";
+leak(s);            // was: accepted, and printed 4210688
+```
+
+`E_WILDCARD_IN_USER_SIGNATURE` refuses that, and a declaration of a runtime symbol
+keeps its wildcards, because the runtime really does move those words without
+reading them.

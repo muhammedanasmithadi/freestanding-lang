@@ -17,6 +17,10 @@ pub enum Code {
     DuplicateLet,
     /// A type annotation naming a type that does not exist.
     UnknownTypeName,
+    /// A declaration of a function the program itself defines spells `never` or
+    /// a block of `never`, which is the shape a runtime table uses for a
+    /// parameter it moves without reading.
+    WildcardInUserSignature,
     /// A condition that is not a bool.
     ConditionNotBool,
     /// The operand of `!` is not a bool.
@@ -69,6 +73,7 @@ impl Code {
             Code::UnknownName => "E_UNKNOWN_NAME",
             Code::DuplicateLet => "E_DUPLICATE_LET",
             Code::UnknownTypeName => "E_UNKNOWN_TYPE_NAME",
+            Code::WildcardInUserSignature => "E_WILDCARD_IN_USER_SIGNATURE",
             Code::ConditionNotBool => "E_CONDITION_NOT_BOOL",
             Code::NotOperandNotBool => "E_NOT_OPERAND_NOT_BOOL",
             Code::ArithmeticOperandNotInt => "E_ARITHMETIC_OPERAND_NOT_INT",
@@ -122,6 +127,7 @@ mod tests {
         Code::UnknownName,
         Code::DuplicateLet,
         Code::UnknownTypeName,
+        Code::WildcardInUserSignature,
         Code::ConditionNotBool,
         Code::NotOperandNotBool,
         Code::ArithmeticOperandNotInt,

@@ -29,7 +29,7 @@ declared later, because every signature is collected before any body is checked.
 | `string` | Byte strings, UTF-8 in practice | Immutable, and no operations beyond the ones below |
 | `unit` | The value of a statement that produces none | Written `unit` |
 | `never` | The value of a path that cannot finish | Absorbed everywhere, which is what stops error cascades |
-| `Point` style records | Named fields, each its own type | Exact, ordered as declared |
+| `Point` style records | Named fields, each its own type | Exact, and laid out in name order |
 | `(int) => bool` style functions | A function value | Named inside a `type` alias, or written bare as a parameter |
 
 There is no `any`. There is no `null` and no `undefined`. There is no
@@ -316,7 +316,15 @@ three[0].tail[0].head;   // 2
 
 A walk through the declaration goes as deep as the program goes and no further,
 because the declaration holds its own name at the position the program has not
-reached yet. A branch is an option of the same declaration, which is the other
+reached yet. A declaration spells the types it holds, so a function the program itself
+defines may not declare a parameter or an answer of `never` or `[never]`. Those
+two shapes are what the runtime table spells for a word it moves without reading,
+and both accept any type at a call. A parameter typed `never` would let a caller
+hand a string to a body that read it as an int. A declaration of a runtime symbol
+keeps them, because the runtime really does move those words without reading
+them.
+
+A branch is an option of the same declaration, which is the other
 shape a recursive type takes. A `None` is typed by what the name says it can
 hold, so a chain of them is built from named bindings rather than written out
 inline:
@@ -332,6 +340,26 @@ let head: Option(Node) = Some({ v: 1, next: two });
 A declaration that does not refer to itself is its shape, so a program that
 spells the fields out inline and one that names the declaration answer wherever
 either is required.
+
+## Evaluation order
+
+An expression is evaluated in the order it is written. A bridge call prints while
+it runs, so the order is observable without the language granting a side effect
+of its own, and every combining construct follows the written order:
+
+| Written | Observed |
+|---|---|
+| `a + b + c` | a b c |
+| `a + b * c` | a b c |
+| `"s1" + "s2"` | s1 s2 |
+| `f(x, y)` | x y |
+| `[x, y, z]` | x y z |
+| `{ p: x, q: y }` | x y |
+| `{ ..base, b: x, c: y }` | base x y |
+| `if c { t } else { f }` | c, then the arm that runs |
+
+`scripts/contract-check.sh` runs one probe per construct and fails any that
+observes a different order.
 
 ## Keyed blocks
 

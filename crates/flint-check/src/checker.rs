@@ -135,6 +135,27 @@ impl<'a> Ctx<'a> {
 /// the declaration is accepted. This is the only place a `never` in the table is
 /// a wildcard rather than the bottom type, and keeping the rule local is what
 /// lets a declared `never` refuse a value everywhere else.
+/// Whether a type expression spells one of the two wildcard shapes a runtime
+/// table uses.
+///
+/// `never` names a word the runtime moves without reading, and `[never]` names a
+/// block whose elements nothing reads. Both accept any type at a call, which is
+/// what makes them useful to the table and dangerous in a declaration the
+/// program itself defines.
+///
+/// The spelling is checked rather than the resolved type, because a name that
+/// resolves to nothing also answers `never`, and a program that misspelled a
+/// type deserves the diagnostic about the name.
+fn spells_wildcard(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Name { name, .. } => name == "never",
+        TypeExpr::Array { inner, .. } => {
+            matches!(&**inner, TypeExpr::Name { name, .. } if name == "never")
+        }
+        _ => false,
+    }
+}
+
 fn bridge_accepts(found: &Type, want: &Type) -> bool {
     if matches!(want, Type::Never) {
         return true;
@@ -396,6 +417,38 @@ impl Checker {
             }
         }
         let (param_types, ret_ty) = self.signature(params, ret, true);
+        // A declaration the program itself defines spells the types it holds.
+        // `never` and a block of `never` are the shapes a runtime table uses
+        // for a word it moves without reading, and they accept any type at a
+        // call. A function that is not a runtime symbol may not declare one,
+        // because a parameter typed `never` would let a caller hand a string to
+        // a body that reads it as an int, which is a value of one type read as
+        // another.
+        for (index, param) in params.iter().enumerate() {
+            if spells_wildcard(&param.ty) {
+                let spelled = self.resolve_type(&param.ty, false);
+                self.diag(
+                    Code::WildcardInUserSignature,
+                    format!(
+                        "parameter {} of `{name}` is spelled {spelled}, which is the shape a runtime table uses for a word it moves without reading",
+                        index + 1
+                    ),
+                    param.pos,
+                );
+            }
+        }
+        if let Some(ret) = ret {
+            if spells_wildcard(ret) {
+                let spelled = self.resolve_type(ret, false);
+                self.diag(
+                    Code::WildcardInUserSignature,
+                    format!(
+                        "`{name}` answers {spelled}, which is the shape a runtime table uses for a word it moves without reading"
+                    ),
+                    expr_pos(body),
+                );
+            }
+        }
         self.scopes.push(HashMap::new());
         for (param, param_ty) in params.iter().zip(param_types.iter()) {
             if let Some(param_name) = &param.name {
