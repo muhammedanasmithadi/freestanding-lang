@@ -773,26 +773,23 @@ pairs, and each probe runs on the host *and* boots on a guest.
 | Refused at compile time | 145 |
 | Ran, host and guest agreeing | 11 |
 
-The eleven are `never`, and they are deliberate. A declaration of a runtime
-symbol spells `never` for a parameter the runtime moves without reading, and a
-block of `never` for a block it only counts. The rule that lets either accept any
-type is the same rule an error needs: a value whose type failed to check must not
-produce a second diagnostic where it is used.
+The eleven are `never`, and they are deliberate. A value whose type failed to
+check must not produce a second diagnostic where it is used, and a `let`
+annotation never changes which type a value holds, so a value declared `never` is
+read back as the type it really holds. The probe measures that: `let x: never =
+"s"` runs, and reading `x` as a string answers `s`.
 
-One pair the matrix did not reach, because no syntax produces it: a function
-declaring `never` and returning a value. That leak was open until this gate was
-built, and it is now closed with its own rule, because the return statement is
-where the wildcard rule stops being about the runtime and starts being about a
-lie.
+What a `let` annotation cannot do, a function signature used to. `never` and
+`[never]` are the shapes the runtime table spells for a word it moves without
+reading, and a declaration the program itself defines was free to spell them too.
+A parameter typed `never` let a caller hand a string to a body that read it as an
+int, which is the same leak a `never` *return* used to carry. Both are now closed
+with one rule: a signature the program writes spells the type it holds, and a
+declaration of a runtime symbol keeps the wildcard because the runtime really does
+move those words unread.
 
 ## Strictness
 
-`scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
-one question: can a value of the first be used where the second belongs? 156
-pairs, and each probe runs on the host *and* boots on a guest, so a claim that
-holds on one machine and not the other is caught.
-
-| Result | Count |
 |---|---|
 | Refused at compile time | 145 |
 | Ran, host and guest agreeing | 11 |

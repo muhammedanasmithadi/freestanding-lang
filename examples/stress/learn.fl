@@ -27,6 +27,9 @@ fn show(label: string, v: int): unit {
     flint_rt_put_i64(v);
     nl();
 }
+fn list_len(b: [Cell]): int {
+    return flint_rt_block_len(b);
+}
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -36,7 +39,10 @@ let count: int = 3;
 let pi: float = 3.5;
 let ready: bool = true;
 let greeting: string = "hello";
-// Records are named, ordered, and exact. A literal must name every field once.
+// A record is named and exact. A literal must name every field once, and the
+// fields are laid out in name order, whatever order either was written in. A
+// comparison reads one layout and applies each offset to both values, so the
+// order is shared rather than declared.
 
 type Point = { x: int, y: int };
 let origin: Point = { x: 0, y: 0 };
@@ -55,6 +61,50 @@ let absent: Maybe = None;
 
 let xs: [int] = [10, 20, 30];
 let names: [string] = ["ann", "bo", "cy"];
+// ---------------------------------------------------------------------------
+// Records that name themselves
+// ---------------------------------------------------------------------------
+// A record may name itself, which is how a list and a tree are written. The
+// self-reference is cut at the declaration rather than unfolded, so a walk goes
+// as deep as the program goes.
+
+type Cell = { head: int, tail: [Cell] };
+fn cons(v: int, rest: [Cell]): [Cell] {
+    return [{ head: v, tail: rest }];
+}
+fn walk(xs: [Cell]): int {
+    if (list_len(xs) == 0) {
+        return 0;
+    };
+    return 1 + walk((xs)[0].tail);
+}
+// A branch takes the other shape: an option of the same declaration.
+
+type Node = { v: int, next: Option(Node) };
+fn tree_depth(n: Option(Node), i: int): int {
+    match n {
+        None => i,
+        Some(m) => tree_depth(m.next, i + 1)
+    };
+}
+fn build(n: int): Option(Node) {
+    if (n == 0) {
+        let last: Option(Node) = None;
+        return last;
+    };
+    let rest = build(n - 1);
+    let made: Option(Node) = Some({ v: n, next: rest });
+    return made;
+}
+let three = cons(1, cons(2, cons(3, [])));
+let listed = walk(three);
+// 3
+
+let second = ((three)[0].tail)[0].head;
+// 2
+
+let deep = tree_depth(build(4), 0);
+// 4
 // ---------------------------------------------------------------------------
 // Expressions
 // ---------------------------------------------------------------------------
@@ -81,6 +131,16 @@ let rest = 0 - 7 % 3;
 // `if` is an expression, so both branches agree on a type.
 
 let sign = if (count < 0) { -1 } else if (count == 0) { 0 } else { 1 };
+// An expression runs in the order it is written. A bridge call prints while it
+// runs, so the order is observable without the language granting a side effect
+// of its own.
+
+fn hear(s: string): int {
+    say(s);
+    return 1;
+}
+let written = hear("aa") + hear("bb") + hear("cc");
+// prints aa bb cc, not cc bb aa
 // ---------------------------------------------------------------------------
 // Strings
 // ---------------------------------------------------------------------------
@@ -133,6 +193,11 @@ fn add(a: int, b: int): int {
 }
 let sum = add(3, 4);
 // 7
+// A signature spells the type it holds. `never` and `[never]` are what the
+// runtime table spells for a word it moves without reading, and a function the
+// program itself defines may not spell either, because a parameter typed
+// `never` would let a caller hand a string to a body that read it as an int.
+// A declaration of a runtime symbol keeps them.
 // ---------------------------------------------------------------------------
 // The counted loop
 // ---------------------------------------------------------------------------
@@ -186,6 +251,10 @@ let widened = { y: 7, ..left };
 
 assert dist2({ x: 3, y: 4 }) == 25, "three four five";
 assert sign == 1, "a positive counts";
+assert walk(three) == 3, "a three-cell list";
+assert ((three)[0].tail)[0].head == 2, "the second cell holds two";
+assert tree_depth(build(4), 0) == 4, "a four-deep chain";
+assert written == 3, "three calls, three words";
 // ---------------------------------------------------------------------------
 // What is absent from the grammar
 // ---------------------------------------------------------------------------

@@ -137,18 +137,25 @@ page = """<!DOCTYPE html>
   <p>Flint looks like TypeScript and behaves like neither it nor Rust. It compiles to
   <b>freestanding x86-64 machine code</b>: no operating system, no libc, one megabyte
   of static memory, no garbage collector.</p>
-  <p>Four rules do most of the work. Values are immutable, so there is no assignment and
+  <p>Five rules do most of the work. Values are immutable, so there is no assignment and
   a record that changes is a new record. Every condition is a bool, so there is no
-  truthiness and no coercion. Failures are traps that report, not values that wrap. And
-  absence is a value: <b>None</b> carries nothing, and its payload is reachable only
-  through <b>Some</b>.</p>
+  truthiness and no coercion. Failures are traps that report, not values that wrap.
+  Absence is a value: <b>None</b> carries nothing, and its payload is reachable only
+  through <b>Some</b>. And a program runs in the order it is written, so a bridge call
+  that prints prints where the expression is written.</p>
+  <p>A record may name itself, which is how a list and a tree are written. The
+  self-reference is cut at the declaration rather than unfolded, so a walk goes as deep
+  as the program goes and no further.</p>
 </div>
 
 <pre><code>__BODY__</code></pre>
 
 <div class="run">
 <span class="t">$</span> flintc learn-flint.fl --run<br>
-<span class="p">everything the tutorial asserts holds</span><span class="o">, and the program prints one line:</span><br>
+<span class="p">every claim the tutorial asserts holds</span><span class="o">, and the program prints:</span><br>
+aa<br>
+bb<br>
+cc<br>
 flint
 </div>
 
