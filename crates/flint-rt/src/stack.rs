@@ -1,20 +1,25 @@
 //! The stack floor a program may not run past.
 //!
-//! The guest gets 64 KiB of static stack. A program that recurses past that
-//! floor does not get a clean message by luck; it walks into whatever memory
-//! sits below. The emitter guards every prologue against this floor, and the
-//! hosted build uses the same capacity so a program that traps under `--run`
-//! is the same program that traps on the machine.
+//! The guest gets a static stack array in .bss, and a program may use the part
+//! of it this module names. A program that recurses past the floor does not get
+//! a clean message by luck; it walks into whatever memory sits below. The
+//! emitter guards every prologue against this floor, and the hosted build uses
+//! the same capacity so a program that traps under `--run` is the same program
+//! that traps on the machine.
 
 use crate::bridge::TRAP_STATUS;
 use crate::io::{write_str, Io, SelectedIo};
 
 /// Bytes of stack a Flint program may use, counting every frame it opens.
 ///
-/// The guest stack is 64 KiB and this capacity leaves room for a trap frame and
-/// an interrupt. The hosted build uses the same number, so `flintc --run`
+/// The guest stack array and this capacity move together. A capacity larger
+/// than the array wraps the subtraction in `flint_rt_init_stack`, the floor
+/// lands above the stack, and the guard fires almost at once, which is how a
+/// first attempt at raising this number made a guest trap at a depth of one
+/// hundred. What the array holds past this capacity is the room the trap path
+/// needs to report. The hosted build uses the same number, so `flintc --run`
 /// answers the same question the guest would answer.
-pub const FLINT_STACK_CAPACITY: usize = 32 * 1024;
+pub const FLINT_STACK_CAPACITY: usize = 224 * 1024;
 
 /// Below this address a Flint frame must not go.
 #[no_mangle]

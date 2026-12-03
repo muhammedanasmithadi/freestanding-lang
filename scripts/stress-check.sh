@@ -61,9 +61,15 @@ step "check 2: every stress program runs on the host and boots on the guest"
 
 # The status each program is named for. A trap reports 134 and a program that
 # is a checker case reports 1, because a refused program never runs.
+#
+# guards is not on the trap list. It counts to a thousand, which used to
+# exhaust the 32 KiB a program was given, so it was listed as a trap by
+# accident rather than by intent: the program was written to print five values
+# and it died on the stack instead. The 224 KiB capacity lets it answer what it
+# was written to answer, on the host and on the guest, and the list now says so.
 want_status() {
     case "$1" in
-        arraytraps|divmin|remmin|safe|guards|negmin|assertfail|floattrap|floatovf|floatzero)
+        arraytraps|divmin|remmin|safe|negmin|assertfail|floattrap|floatovf|floatzero)
             echo 134
             ;;
         checker) echo 1 ;;

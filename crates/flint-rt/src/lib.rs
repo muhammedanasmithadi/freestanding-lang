@@ -42,7 +42,7 @@ fn on_panic(_: &core::panic::PanicInfo) -> ! {
 /// Bytes in the stack `_start` sets up. The stack is separate static memory, so
 /// the arena can hand out every byte it owns.
 #[cfg(target_os = "none")]
-const GUEST_STACK_BYTES: usize = 64 * 1024;
+const GUEST_STACK_BYTES: usize = 256 * 1024;
 
 #[cfg(target_os = "none")]
 static GUEST_STACK: [u8; GUEST_STACK_BYTES] = [0; GUEST_STACK_BYTES];
