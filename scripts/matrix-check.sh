@@ -96,20 +96,37 @@ def host(path):
 
 
 def guest(path, tag):
+    """Boot the image, or say which step refused to build it.
+
+    A gate that discards the output of the steps it runs cannot tell a guest
+    that answered differently from a build that failed. Under memory pressure
+    the link dies, the image is never written, and every later case reports a
+    disagreement that is not one, which sends a reader looking for a
+    strictness leak where there is a missing file. The steps are checked and
+    their answer is carried, so a failure names itself.
+    """
     image = WORK / f"{tag}.elf"
-    subprocess.run([DRIVER, "--emit", str(path), "-o", str(WORK / f"{tag}.s")],
-                   capture_output=True, timeout=300)
-    subprocess.run(["as", "--64", str(WORK / f"{tag}.s"), "-o", str(WORK / f"{tag}.o")],
-                   capture_output=True)
-    subprocess.run(["ld", "-e", "_start", "--static", "-o", str(image),
-                    str(WORK / f"{tag}.o"), ARCHIVE], capture_output=True)
+    for step, command in (
+        ("lower", [DRIVER, "--emit", str(path), "-o", str(WORK / f"{tag}.s")]),
+        ("assemble", ["as", "--64", str(WORK / f"{tag}.s"),
+                      "-o", str(WORK / f"{tag}.o")]),
+        ("link", ["ld", "-e", "_start", "--static", "-o", str(image),
+                  str(WORK / f"{tag}.o"), ARCHIVE]),
+    ):
+        done = subprocess.run(command, capture_output=True, timeout=300, text=True)
+        if done.returncode != 0:
+            reason = (done.stderr or done.stdout).strip().split("\n")
+            return None, f"{step} failed: {reason[0][:70] if reason else 'no output'}"
+    if not image.exists():
+        return None, f"the image was never written"
     r = subprocess.run([GUEST, str(image)], capture_output=True, timeout=300, text=True)
-    return r.returncode, r.stdout, r.stderr
+    return (r.returncode, r.stdout, r.stderr), ""
 
 
 names = list(VALUES)
 ran = []
 disagreed = []
+broken = []
 closed = 0
 n = 0
 
@@ -122,7 +139,13 @@ for want, got in itertools.permutations(names, 2):
         closed += 1
         continue
     ran.append((want, got, out.strip()[:40]))
-    grc, gout, gerr = guest(path, tag)
+    ran_guest, why = guest(path, tag)
+    if ran_guest is None:
+        # A step refused to build the image, which is a different thing from a
+        # guest that answered differently, and it is reported as itself.
+        broken.append((want, got, why))
+        continue
+    grc, gout, gerr = ran_guest
     if grc != 0 or gout != out:
         disagreed.append((want, got, rc, grc, gout.strip()[:40], gerr.strip()[:60]))
 
@@ -142,6 +165,14 @@ if disagreed:
     for want, got, hrc, grc, gout, gerr in disagreed:
         print(f"  {got} as {want}: host {hrc}, guest {grc} [{gout}] {gerr}")
     sys.exit(1)
+
+if broken:
+    print("\n--- pairs whose image would not build ---")
+    for want, got, why in broken:
+        print(f"  {got} as {want}: {why}")
+    print("\nA step refused to build. This is not a strictness result: the guest")
+    print("never ran, so the pair is untested rather than open or closed.")
+    sys.exit(2)
 
 # The pairs that run are the `never` ones, and they are deliberate: a value's
 # own type is what a `let` annotation never changes, so a value declared
