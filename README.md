@@ -861,6 +861,24 @@ unterminated strings, unclosed braces, 400 nested parens, a thousand additions, 
 hundred-thousand-byte string, an emoji identifier — and requires each to be
 answered: refused, accepted, or trapped. A crash and a hang are the only failures.
 
+Four more suites hunt the two bug classes this language actually has.
+
+| Suite | Probes | What it hunts |
+|---|---|---|
+| `scripts/nesting-check.py` | 22 | Depth: loops, parens, calls, evaluates at every level |
+| `scripts/frames-check.py` | 26 | The frame allocator against deep right-operand chains |
+| `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
+| `scripts/corpus-check.py` | 84 | Print, reparse, print; run both; the source stays canonical |
+| `scripts/parse-check.py` | 40 | The expression parser's ceiling, and 21 adversarial inputs |
+
+Each exits nonzero when a probe fails, which was verified by breaking one
+expectation on purpose and watching the gate report `19/22 clean`.
+
+These four suites found the match-subject slot collision, the loop frame
+reservation two words short, the evaluation-order break, and the 52-term ceiling
+in the calculator. They ran from a scratch directory for most of the session,
+which meant the evidence for every safety claim lived outside the repository.
+
 The adversarial suite found that a thousand additions overflowed the compiler's
 own stack and aborted the process with no diagnostic, which is the one outcome the
 language promises never to produce. The compiler now walks on a thread with 512
