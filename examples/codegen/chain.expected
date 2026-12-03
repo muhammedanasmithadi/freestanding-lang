@@ -1,0 +1,67 @@
+=== the word chain, every branch ===
+pick=0
+pick=1
+pick=4
+pick=9
+pick=16
+pick=25
+pick=36
+pick=49
+pick=64
+pick=81
+pick=100
+pick=121
+pick=144
+pick=169
+pick=196
+pick=225
+pick=256
+pick=289
+pick=324
+pick=361
+pick=400
+pick=441
+pick=484
+pick=529
+pick=576
+pick=625
+pick=676
+pick=729
+pick=784
+pick=841
+=== out of range ===
+pick_neg=-1
+pick_30=-1
+=== the string chain ===
+grade_95=1
+grade_85=1
+grade_75=1
+grade_65=1
+grade_10=1
+grade_60_is_low=1
+grade_70_is_mid=1
+grade_80_is_high=1
+grade_90_is_top=1
+=== the record chain ===
+tag1=1
+tag2=2
+tag_other=0
+tag_other_name=1
+=== the option chain ===
+maybe_0=1
+maybe_5=5000
+=== a chain as a call argument ===
+as_arg=36
+as_arg_two=16
+=== a chain inside a loop body ===
+zero
+many
+many
+many
+=== a chain inside a match arm ===
+three
+=== a chain inside a nested block ===
+big
+=== a chain whose branches hold blocks ===
+listed_len=3
+empty_len=0

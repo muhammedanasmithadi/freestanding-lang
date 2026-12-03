@@ -1,0 +1,138 @@
+// Insertion sort over a block, producing a new block.
+//
+// Nothing mutates, so sorting builds the answer rather than rearranging a list:
+// the block is walked left to right and each value is inserted into place in the
+// block built so far. That block is rebuilt at each step, which is the whole cost
+// of immutability and it is paid in one place.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_block_append(b: [never], v: never): [never] {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+fn single(v: int): string {
+    if (v == 0) {
+        return "0";
+    };
+    if (v == 1) {
+        return "1";
+    };
+    if (v == 2) {
+        return "2";
+    };
+    if (v == 3) {
+        return "3";
+    };
+    if (v == 4) {
+        return "4";
+    };
+    if (v == 5) {
+        return "5";
+    };
+    if (v == 6) {
+        return "6";
+    };
+    if (v == 7) {
+        return "7";
+    };
+    if (v == 8) {
+        return "8";
+    };
+    return "9";
+}
+fn digits(v: int): string {
+    if (v < 10) {
+        return single(v);
+    };
+    return digits(v / 10) + single(v % 10);
+}
+fn show_block(xs: [int], i: int, acc: string): unit {
+    if (i >= flint_rt_block_len(xs)) { say(acc) } else {
+        let sep = if (i == 0) { "" } else { "," };
+        let step = if (i == 0) { digits((xs)[i]) } else { sep + digits((xs)[i]) };
+        show_block(xs, i + 1, acc + step);
+    }
+}
+fn show_all(xs: [int]): unit {
+    show_block(xs, 0, "");
+}
+// Insert one value into a sorted block, in order, producing a new block.
+
+fn insert(xs: [int], v: int, i: int): [int] {
+    if (i >= flint_rt_block_len(xs)) {
+        return rebuild(xs, v, i, 0, []);
+    };
+    let held = (xs)[i];
+    if (v <= held) {
+        return rebuild(xs, v, i, 0, []);
+    };
+    return insert(xs, v, i + 1);
+}
+// The block with v at index at, built up from the front.
+
+fn rebuild(xs: [int], v: int, at: int, i: int, acc: [int]): [int] {
+    if (i >= flint_rt_block_len(xs)) {
+        return flint_rt_block_append(acc, v);
+    };
+    if (i == at) {
+        return rebuild_rest(xs, flint_rt_block_append(acc, v), i);
+    };
+    return rebuild(xs, v, at, i + 1, flint_rt_block_append(acc, (xs)[i]));
+}
+// The value goes here, and the rest follows it unchanged.
+// The block from an index on, appended to what is already built.
+
+fn rebuild_rest(xs: [int], acc: [int], i: int): [int] {
+    if (i >= flint_rt_block_len(xs)) {
+        return acc;
+    };
+    return rebuild_rest(xs, flint_rt_block_append(acc, (xs)[i]), i + 1);
+}
+fn sort(xs: [int], i: int, acc: [int]): [int] {
+    if (i >= flint_rt_block_len(xs)) {
+        return acc;
+    };
+    let next = insert(acc, (xs)[i], 0);
+    return sort(xs, i + 1, next);
+}
+fn main(): unit {
+    let raw: [int] = [5, 3, 8, 1, 9, 2, 7];
+    say("sorted:");
+    show_all(sort(raw, 0, []));
+    show("len", flint_rt_block_len(sort(raw, 0, [])));
+    say("duplicates:");
+    show_all(sort([3, 1, 3, 1, 3], 0, []));
+    say("single:");
+    show_all(sort([42], 0, []));
+    say("empty:");
+    show_all(sort([], 0, []));
+    show("empty_len", flint_rt_block_len(sort([], 0, [])));
+    say("already_sorted:");
+    show_all(sort([1, 2, 3, 4], 0, []));
+    say("original:");
+    show_all(raw);
+    let want: [int] = [1, 2, 3, 5, 7, 8, 9];
+    show("equal_to_expected", if (sort(raw, 0, []) == want) { 1 } else { 0 });
+}
+// The original block is untouched, which is the whole promise.
+// And the sorted block is equal to what a hand-written one holds.
+
+main();

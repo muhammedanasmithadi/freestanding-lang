@@ -1480,3 +1480,261 @@ fn a_left_deep_expression_prints_canonically() {
     assert!(printed.contains("+ 1;"), "{printed}");
     std::fs::remove_dir_all(&path).ok();
 }
+
+#[test]
+fn a_declaration_that_refers_to_itself_is_a_value_the_program_can_walk() {
+    // A list is a record whose tail is a block of itself. The declaration used
+    // to be unfolded, one level per path, so two spellings of one type landed on
+    // different shapes and neither compiled. The self-reference now names the
+    // declaration, and a walk goes as deep as the program goes.
+    let src = format!(
+        "{PRELUDE}type Cell = {{ head: int, tail: [Cell] }};\n\
+         fn cons(v: int, rest: [Cell]): [Cell] {{ return [{{ head: v, tail: rest }}]; }}\n\
+         fn count(xs: [Cell]): int {{\n\
+         \x20 if flint_rt_block_len(xs) == 0 {{ return 0; }};\n\
+         \x20 return 1 + count(xs[0].tail);\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 let three = cons(1, cons(2, cons(3, [])));\n\
+         \x20 show(\"count\", count(three));\n\
+         \x20 show(\"third\", three[0].tail[0].tail[0].head);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("recursive_cell", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["count=3", "third=3"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_declaration_that_refers_to_itself_holds_at_every_depth_the_program_walks() {
+    // A branch is an option of the same declaration, so the walk and the build
+    // both recurse through the name rather than through a shape that stops.
+    let src = format!(
+        "{PRELUDE}type Node = {{ v: int, next: Option(Node) }};\n\
+         fn depth(n: Option(Node), i: int): int {{\n\
+         \x20 match n {{ None => i, Some(m) => depth(m.next, i + 1), }};\n\
+         }}\n\
+         fn chain(n: int): Option(Node) {{\n\
+         \x20 if n == 0 {{\n\
+         \x20\x20 let last: Option(Node) = None;\n\
+         \x20\x20 return last;\n\
+         \x20 }};\n\
+         \x20 let rest = chain(n - 1);\n\
+         \x20 let made: Option(Node) = Some({{ v: n, next: rest }});\n\
+         \x20 return made;\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 show(\"three\", depth(chain(3), 0));\n\
+         \x20 show(\"ten\", depth(chain(10), 0));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("recursive_node", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["three=3", "ten=10"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_declaration_that_does_not_refer_to_itself_stays_its_shape() {
+    // A declaration without a self-reference is its shape, so a program that
+    // spells the fields out inline and one that names the declaration compare
+    // equal. Making every declaration nominal broke this, and the nesting suite
+    // reported it as a refused comparison between a name and its own fields.
+    let src = format!(
+        "{PRELUDE}type Inner = {{ n: int }};\n\
+         type Middle = {{ label: string, inner: Inner }};\n\
+         fn same(a: Middle, b: Middle): bool {{ return a == b; }}\n\
+         fn main(): unit {{\n\
+         \x20 let a: Middle = {{ label: \"same\", inner: {{ n: 5 }} }};\n\
+         \x20 show_b(\"named\", same(a, a));\n\
+         \x20 show_b(\"inline\", a == {{ inner: {{ n: 5 }}, label: \"same\" }});\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("plain_alias", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["named=1", "inline=1"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_block_literal_takes_its_element_type_from_the_annotation() {
+    // A record nested in a block literal fills a field of its own from the
+    // block's element type, so an empty block inside a recursive declaration
+    // answers rather than asking for a shape it cannot infer.
+    let src = format!(
+        "{PRELUDE}type Cell = {{ head: int, tail: [Cell] }};\n\
+         fn cons(v: int, rest: [Cell]): [Cell] {{ return [{{ head: v, tail: rest }}]; }}\n\
+         fn main(): unit {{\n\
+         \x20 let made: [Cell] = [{{ head: 7, tail: [] }}];\n\
+         \x20 show(\"head\", made[0].head);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("annotated_block", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["head=7"],
+        "{out}"
+    );
+}
+
+#[test]
+fn two_records_of_one_type_compare_equal_whatever_order_they_were_written() {
+    // A comparison reads one descriptor and applies each offset to both blocks,
+    // so the right side must be laid out where the left's descriptor looks. The
+    // emitter used to evaluate the right side with no expected type, so a
+    // literal spelled in a different order landed under the wrong offsets and
+    // two equal records compared unequal.
+    let src = format!(
+        "{PRELUDE}type R = {{ a: int, b: int }};\n\
+         fn main(): unit {{\n\
+         \x20 let x: R = {{ a: 1, b: 2 }};\n\
+         \x20 show_b(\"written_the_same\", x == {{ a: 1, b: 2 }});\n\
+         \x20 show_b(\"written_the_other_way\", x == {{ b: 2, a: 1 }});\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("record_order_eq", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["written_the_same=1", "written_the_other_way=1"],
+        "{out}"
+    );
+}
+
+#[test]
+fn two_declarations_of_the_same_fields_compare_equal() {
+    // The checker sorts a record's fields by name, so two declarations of one
+    // field set are the same type whatever order either spelled. The emitter
+    // kept the declared order, so the two values held their fields at different
+    // offsets and a comparison said they differed while a field read said they
+    // matched.
+    let src = format!(
+        "{PRELUDE}type A = {{ x: int, y: int }};\n\
+         type B = {{ y: int, x: int }};\n\
+         fn same(a: A, b: B): bool {{ return a == b; }}\n\
+         fn main(): unit {{\n\
+         \x20 let p: A = {{ x: 1, y: 2 }};\n\
+         \x20 let q: B = {{ x: 1, y: 2 }};\n\
+         \x20 show_b(\"same_values\", same(p, q));\n\
+         \x20 show_b(\"field_reads_agree\", p.x == q.x);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("alias_order_eq", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["same_values=1", "field_reads_agree=1"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_keyed_block_reads_its_key_from_the_field_the_record_names() {
+    // A record's fields sit at fixed offsets in name order, so a key is not the
+    // first word of a record unless the program named it `key`. The keyed calls
+    // now carry the offset of the `key` field, which is what lets a key sit
+    // anywhere in the declaration and still be read.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}\n\
+         fn flint_rt_keyed_index(e: [never], k: string): int {{}}\n\
+         fn flint_rt_keyed_put(e: [never], entry: never): [never] {{}}\n\
+         type Word = {{ key: string, count: int }};\n\
+         fn main(): unit {{\n\
+         \x20 let one: [Word] = flint_rt_keyed_put([], {{ key: \"the\", count: 1 }});\n\
+         \x20 show(\"len\", flint_rt_block_len(one));\n\
+         \x20 show(\"index\", flint_rt_keyed_index(one, \"the\"));\n\
+         \x20 show(\"absent\", flint_rt_keyed_index(one, \"cat\"));\n\
+         \x20 show(\"count\", one[0].count);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("keyed_offset", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["len=1", "index=0", "absent=-1", "count=1"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_keyed_block_whose_element_names_no_key_is_refused() {
+    // The offset is read off the element's own type, so an element with no
+    // `key` field has no key to read, and the compiler says so rather than
+    // reading the first word as if it were a pointer.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_keyed_index(e: [never], k: string): int {{}}\n\
+         type Row = {{ left: string, right: string }};\n\
+         fn main(): unit {{\n\
+         \x20 let one: [Row] = [{{ left: \"a\", right: \"b\" }}];\n\
+         \x20 show(\"index\", flint_rt_keyed_index(one, \"a\"));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("keyed_no_key", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("names no `key` field"), "{out}");
+}
+
+#[test]
+fn the_recursive_record_the_reference_writes_answers_as_it_claims() {
+    // The reference's own worked example, run. A claim in the document that
+    // stops holding fails here rather than aging quietly.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}\n\
+         type Cell = {{ head: int, tail: [Cell] }};\n\
+         fn cons(v: int, rest: [Cell]): [Cell] {{\n\
+         \x20 return [{{ head: v, tail: rest }}];\n\
+         }}\n\
+         fn count(xs: [Cell]): int {{\n\
+         \x20 if flint_rt_block_len(xs) == 0 {{ return 0; }};\n\
+         \x20 return 1 + count(xs[0].tail);\n\
+         }}\n\
+         let three = cons(1, cons(2, cons(3, [])));\n\
+         fn main(): unit {{\n\
+         \x20 show(\"count\", count(three));\n\
+         \x20 show(\"second\", three[0].tail[0].head);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("doc_recursive", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["count=3", "second=2"],
+        "{out}"
+    );
+}

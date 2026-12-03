@@ -95,9 +95,10 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["block"],
         ret: "int",
     },
-    // A keyed block: a block whose every element is a record whose first field
-    // is a string key. The two words of an element are read by position, so any
-    // block of records answers.
+    // A keyed block: a block whose every element is a record holding its key in
+    // one string field. A program writes the block and the key; the compiler
+    // adds the byte offset of the key, because a record's fields sit at fixed
+    // offsets and a program declares its key wherever it likes.
     Runtime {
         symbol: "flint_rt_keyed_index",
         params: &["block", "string"],

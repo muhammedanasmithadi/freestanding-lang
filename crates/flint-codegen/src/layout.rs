@@ -83,13 +83,16 @@ impl RecordLayout {
     }
 }
 
-/// Build a record type from fields in the order given.
+/// Build a record type from fields, sorted by name.
 ///
-/// The checker's own `record` helper sorts by name, which would reorder the
-/// layout away from the order the source declares. Codegen builds the type
-/// directly instead, so a later slice that reads these layouts sees the
-/// declared order.
-pub fn record_type(fields: Vec<RecordField>) -> Type {
+/// The checker's own `record` helper sorts, and a comparison reads one
+/// descriptor and applies each offset to both blocks it compares. Two records
+/// of one type must therefore hold their fields at the same offsets, whatever
+/// order either declaration or literal spelled them in, and the name is the one
+/// order both agree on. Sorting here is what keeps the writer, the reader, and
+/// the comparator saying the same thing.
+pub fn record_type(mut fields: Vec<RecordField>) -> Type {
+    fields.sort_by(|a, b| a.name.cmp(&b.name));
     Type::Record(fields)
 }
 
@@ -105,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn fields_lie_in_declared_order() {
+    fn fields_lie_in_name_order() {
         let ty = record_type(vec![
             field("y", Type::Int),
             field("x", Type::Bool),
@@ -113,8 +116,8 @@ mod tests {
         ]);
         let layout = RecordLayout::of(&ty).expect("a record has a layout");
         assert_eq!(layout.size, 24);
-        assert_eq!(layout.offset("y"), Some(0));
-        assert_eq!(layout.offset("x"), Some(8));
+        assert_eq!(layout.offset("x"), Some(0));
+        assert_eq!(layout.offset("y"), Some(8));
         assert_eq!(layout.offset("z"), Some(16));
         assert_eq!(layout.offset("w"), None);
     }

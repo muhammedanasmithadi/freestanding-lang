@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::errors::{Code, Diagnostic};
 use crate::runtime;
@@ -28,6 +29,7 @@ pub fn check_program_for_type(program: &Program, name: &str) -> Result<Type, Vec
     let mut checker = Checker {
         bridge: bridge_table(),
         aliases: HashMap::new(),
+        resolving: Vec::new(),
         scopes: vec![HashMap::new()],
         diags: Vec::new(),
     };
@@ -53,6 +55,7 @@ pub fn check_program(program: &Program) -> Vec<Diagnostic> {
     let mut checker = Checker {
         bridge: bridge_table(),
         aliases: HashMap::new(),
+        resolving: Vec::new(),
         scopes: vec![HashMap::new()],
         diags: Vec::new(),
     };
@@ -141,6 +144,11 @@ fn bridge_accepts(found: &Type, want: &Type) -> bool {
 
 struct Checker {
     aliases: HashMap<String, Type>,
+    /// The declarations currently being resolved. A name found here is a
+    /// declaration that refers to itself, and it is cut to an alias name
+    /// instead of being unfolded, because unfolding a recursive declaration
+    /// never finishes.
+    resolving: Vec<String>,
     scopes: Vec<HashMap<String, Type>>,
     /// The bridge, bound once, so a program may call a runtime symbol without
     /// writing the declaration out.
@@ -157,8 +165,14 @@ impl Checker {
         for stmt in stmts {
             match stmt {
                 Stmt::TypeAlias { name, ty, .. } => {
+                    // The name is on the stack while its own body is being
+                    // resolved, so a self-reference inside it is cut rather
+                    // than unfolded.
+                    self.resolving.push(name.clone());
                     let resolved = self.resolve_type(ty, false);
-                    self.aliases.insert(name.clone(), resolved);
+                    self.resolving.pop();
+                    self.aliases
+                        .insert(name.clone(), crate::types::alias(name, resolved));
                 }
                 Stmt::FnDecl {
                     name,
@@ -212,8 +226,13 @@ impl Checker {
             Stmt::TypeAlias { name, ty, .. } => {
                 // Pass one already recorded this alias quietly. Recording it
                 // again here reports the diagnostics of its type expression.
+                // The guard cuts the self-reference the same way, so the two
+                // passes agree on the shape they store.
+                self.resolving.push(name.clone());
                 let resolved = self.resolve_type(ty, true);
-                self.aliases.insert(name.clone(), resolved);
+                self.resolving.pop();
+                self.aliases
+                    .insert(name.clone(), crate::types::alias(name, resolved));
             }
             Stmt::FnDecl {
                 name,
@@ -769,7 +788,7 @@ impl Checker {
     }
 
     fn check_field_access(&mut self, object: &Expr, name: &str, pos: Pos, ctx: Ctx<'_>) -> Type {
-        let object_ty = self.check_expr(object, ctx.untyped());
+        let object_ty = self.check_expr(object, ctx.untyped()).unaliased().clone();
         match object_ty.fields() {
             Some(fields) => match fields.iter().find(|field| field.name == name) {
                 Some(field) => field.ty.clone(),
@@ -799,10 +818,21 @@ impl Checker {
     /// empty literal has nothing to infer from.
     fn check_array(&mut self, elements: &[Expr], pos: Pos, ctx: Ctx<'_>) -> Type {
         let mut element: Option<Type> = None;
+        // The first element is checked against the element type the annotation
+        // names, because a block literal's own shape comes from where it is
+        // going and not only from what it holds. A record nested inside one
+        // needs that to fill a field of its own.
+        let wanted = ctx.expected.and_then(|ty| match ty {
+            Type::Array(inner) => Some(&**inner),
+            _ => None,
+        });
         for item in elements {
             let found = match &element {
                 Some(want) => self.check_expr(item, ctx.expecting(want)),
-                None => self.check_expr(item, ctx.untyped()),
+                None => match wanted {
+                    Some(want) => self.check_expr(item, ctx.expecting(want)),
+                    None => self.check_expr(item, ctx.untyped()),
+                },
             };
             match &element {
                 Some(want) => {
@@ -883,7 +913,7 @@ impl Checker {
         // every field it contributes is verified by its own value rather than
         // assumed. A base that is not a record has no fields to contribute.
         if let Some(base) = spread {
-            let base_ty = self.check_expr(base, ctx);
+            let base_ty = self.check_expr(base, ctx).unaliased().clone();
             if base_ty.fields().is_none() {
                 self.diag(
                     Code::FieldAccessNotRecord,
@@ -1014,6 +1044,8 @@ impl Checker {
     /// Report the field-level reason a record cannot stand in for another. Used
     /// where a record value arrives without a literal to point at.
     fn mismatch_record_fields(&mut self, got: &Type, want: &Type, pos: Pos) -> bool {
+        let got = got.unaliased();
+        let want = want.unaliased();
         let (Some(got_fields), Some(want_fields)) = (got.fields(), want.fields()) else {
             return false;
         };
@@ -1088,6 +1120,20 @@ impl Checker {
             TypeExpr::Name { name, pos } => {
                 if let Some(builtin) = builtin(name) {
                     return Some(builtin);
+                }
+                // A declaration that refers to itself is cut here rather than
+                // unfolded, and the cut is the declaration's name. The name is
+                // the type: two of them are equal when they name the same
+                // declaration, and a reader that wants the fields asks the
+                // declaration for them.
+                if self.resolving.iter().any(|open| open == name) {
+                    // A placeholder whose body is never read. The declaration
+                    // is joined to itself once its body is fully resolved, and
+                    // every placeholder with this name is replaced there.
+                    return Some(Type::Alias {
+                        name: name.clone(),
+                        body: Arc::new(crate::types::AliasBody::default()),
+                    });
                 }
                 if let Some(found) = self.aliases.get(name) {
                     return Some(found.clone());

@@ -294,6 +294,56 @@ The measured stack depth is 680 frames for a function that holds one parameter,
 which is 32 KiB divided by 40 bytes, less the frames `flint_main` and the
 program's own `main` take first.
 
+## Lists and trees
+
+A record may name itself, which is how a list and a tree are written. The
+declaration is cut at the self-reference rather than unfolded, so a walk goes as
+deep as the program goes and no further.
+
+```flint
+type Cell = { head: int, tail: [Cell] };
+
+fn cons(v: int, rest: [Cell]): [Cell] {
+  return [{ head: v, tail: rest }];
+}
+
+fn count(xs: [Cell]): int {
+  if flint_rt_block_len(xs) == 0 { return 0; };
+  return 1 + count(xs[0].tail);
+}
+
+let three = cons(1, cons(2, cons(3, [])));
+count(three);            // 3
+three[0].tail[0].head;   // 2
+```
+
+Before this, a recursive declaration was refused with a diagnostic comparing two
+unfoldings of one type against each other, and the language could not build a
+linked structure of any kind. The self-reference now names the declaration, and
+a declaration joins itself at the position it names.
+
+A branch takes the other shape: `type Node = { v: int, next: Option(Node) }`.
+
+```
+$ flintc examples/codegen/list.fl --run          # 10 cells, and a tree of 31
+count=10
+...
+t1_nodes=31
+t1_sum=496
+t1_depth=5
+t1_leaves=16
+```
+
+## Field order
+
+A record's fields are matched by name and laid out in name order. A comparison
+reads one descriptor and applies each offset to both blocks, so two values of
+one type hold their fields at the same offsets however either was written. Two
+declarations of one field set are the same type and hold their fields alike,
+which was not true while the emitter kept the declared order: the two values
+held the same fields at different offsets, a field read agreed, and `==` said
+they differed.
+
 ## Option and match
 
 Absence is a value. `None` carries nothing, `Some(v)` carries one value, and the

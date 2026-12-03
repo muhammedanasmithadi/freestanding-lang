@@ -1,0 +1,201 @@
+// A calculator: tokenize, parse with precedence, evaluate.
+//
+// There is no mutable index, so the parser carries one in the value it returns:
+// a step answers the value it parsed and the position it stopped at. There is no
+// loop, so every walk is a recursion whose counter is a parameter.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_str_at(s: string, i: int): int {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_block_append(b: [never], v: never): [never] {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+type Tok = { kind: int, value: int };
+fn kind_digit(b: int): int {
+    if (b >= 48) { if (b <= 57) {
+        return 1;
+    } };
+    return 0;
+}
+fn op_of(b: int): int {
+    if (b == 43) {
+        return 1;
+    };
+    if (b == 45) {
+        return 2;
+    };
+    if (b == 42) {
+        return 3;
+    };
+    if (b == 47) {
+        return 4;
+    };
+    if (b == 40) {
+        return 5;
+    };
+    return 6;
+}
+fn is_op(b: int): int {
+    if (op_of(b) >= 1) { if (op_of(b) <= 6) {
+        return 1;
+    } };
+    return 0;
+}
+// One token from one position, and the position past it.
+
+fn read_num(s: string, i: int, acc: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (kind_digit(b) == 0) {
+        return acc;
+    };
+    return read_num(s, i + 1, acc * 10 + (b - 48));
+}
+fn skip_spaces(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return i;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (b == 32) {
+        return skip_spaces(s, i + 1);
+    };
+    return i;
+}
+fn tokenize(s: string, i: int, acc: [Tok]): [Tok] {
+    let i = skip_spaces(s, i);
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (kind_digit(b) == 1) {
+        let value = read_num(s, i, 0);
+        let tok = { kind: 0, value: value };
+        let digits = digits_in(value);
+        return tokenize(s, i + digits, flint_rt_block_append(acc, tok));
+    };
+    if (is_op(b) == 1) {
+        let tok = { kind: op_of(b), value: 0 };
+        return tokenize(s, i + 1, flint_rt_block_append(acc, tok));
+    };
+    return acc;
+}
+// How many digits a number spells, which is how far a token reads.
+
+fn digits_in(v: int): int {
+    if (v < 10) {
+        return 1;
+    };
+    return 1 + digits_in(v / 10);
+}
+fn tok_at(toks: [Tok], i: int): Tok {
+    if (i >= flint_rt_block_len(toks)) {
+        return { kind: 9, value: 0 };
+    };
+    return (toks)[i];
+}
+// A step answers the value it parsed and the position it stopped at.
+
+type Step = { v: int, i: int };
+fn parse_atom(toks: [Tok], i: int): Step {
+    let t = tok_at(toks, i);
+    if (t.kind == 0) {
+        return { v: t.value, i: i + 1 };
+    };
+    if (t.kind == 5) {
+        let inner = parse_add(toks, i + 1);
+        let close = tok_at(toks, inner.i);
+        if (close.kind == 6) {
+            return { v: inner.v, i: inner.i + 1 };
+        };
+        return { v: inner.v, i: inner.i };
+    };
+    return { v: 0, i: i };
+}
+fn parse_mul(toks: [Tok], i: int): Step {
+    let left = parse_atom(toks, i);
+    let t = tok_at(toks, left.i);
+    if (t.kind == 3) {
+        let right = parse_atom(toks, left.i + 1);
+        return parse_mul_from(toks, left.v * right.v, right.i);
+    };
+    if (t.kind == 4) {
+        let right = parse_atom(toks, left.i + 1);
+        return parse_mul_from(toks, left.v / right.v, right.i);
+    };
+    return left;
+}
+fn parse_mul_from(toks: [Tok], acc: int, i: int): Step {
+    let t = tok_at(toks, i);
+    if (t.kind == 3) {
+        let right = parse_atom(toks, i + 1);
+        return parse_mul_from(toks, acc * right.v, right.i);
+    };
+    if (t.kind == 4) {
+        let right = parse_atom(toks, i + 1);
+        return parse_mul_from(toks, acc / right.v, right.i);
+    };
+    return { v: acc, i: i };
+}
+fn parse_add(toks: [Tok], i: int): Step {
+    let left = parse_mul(toks, i);
+    let t = tok_at(toks, left.i);
+    if (t.kind == 1) {
+        let right = parse_mul(toks, left.i + 1);
+        return parse_add_from(toks, left.v + right.v, right.i);
+    };
+    if (t.kind == 2) {
+        let right = parse_mul(toks, left.i + 1);
+        return parse_add_from(toks, left.v - right.v, right.i);
+    };
+    return left;
+}
+fn parse_add_from(toks: [Tok], acc: int, i: int): Step {
+    let t = tok_at(toks, i);
+    if (t.kind == 1) {
+        let right = parse_mul(toks, i + 1);
+        return parse_add_from(toks, acc + right.v, right.i);
+    };
+    if (t.kind == 2) {
+        let right = parse_mul(toks, i + 1);
+        return parse_add_from(toks, acc - right.v, right.i);
+    };
+    return { v: acc, i: i };
+}
+fn calc(s: string): int {
+    let toks = tokenize(s, 0, []);
+    let step = parse_add(toks, 0);
+    return step.v;
+}
+fn main(): unit {
+    show("two_plus_two", calc("2 + 2"));
+    show("precedence", calc("2 + 3 * 4"));
+    show("parens", calc("(2 + 3) * 4"));
+    show("left_to_right", calc("20 - 5 - 3"));
+    show("mixed", calc("2 * (3 + 4) - 5 / 5"));
+    show("deep", calc("((1 + 2) * (3 + 4)) / 3"));
+    show("single", calc("42"));
+}
+main();

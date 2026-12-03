@@ -1,0 +1,7 @@
+two_plus_two=4
+precedence=14
+parens=20
+left_to_right=12
+mixed=13
+deep=7
+single=42

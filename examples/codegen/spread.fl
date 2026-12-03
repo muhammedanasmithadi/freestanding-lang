@@ -1,0 +1,126 @@
+// Record spread: a new block from an old one, with some fields replaced.
+//
+// A spread copies every field of the base and then writes the ones it names, in
+// the order the base declared them. Nothing is shared and nothing is mutated,
+// so the base survives unchanged and the new block is a value like any other.
+//
+// The point of the test is the corners: a spread of a spread, a spread that
+// names a field the base does not have, a spread inside a function argument, a
+// spread whose base holds an option and a block, and a spread at the end of a
+// chain of four, where an earlier field must survive two later spreads.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+type Point = { x: int, y: int, name: string };
+type Box = { at: Point, w: int, h: int, tag: string };
+fn point_eq(p: Point, q: Point): int {
+    if (p.x != q.x) {
+        return 0;
+    };
+    if (p.y != q.y) {
+        return 0;
+    };
+    if (p.name != q.name) {
+        return 0;
+    };
+    return 1;
+}
+// One spread, naming one field.
+
+fn moved(p: Point, dx: int): Point {
+    return { x: p.x + dx, ..p };
+}
+// A spread whose base holds a record, a block and an option.
+
+type Carry = { held: Point, list: [int], maybe: Option(int) };
+fn main(): unit {
+    let p = { x: 1, y: 2, name: "origin" };
+    say("=== one field ===");
+    let q = { y: 20, ..p };
+    show("q.x", q.x);
+    show("q.y", q.y);
+    show("q.name_is_origin", if (q.name == "origin") { 1 } else { 0 });
+    show("p.y_unchanged", p.y);
+    show("equal", point_eq(p, q));
+    say("=== every field ===");
+    let r = { x: 10, y: 20, name: "far", ..p };
+    show("r.x", r.x);
+    show("r.y", r.y);
+    show("r.is_far", if (r.name == "far") { 1 } else { 0 });
+    show("p_still_origin", point_eq(p, { x: 1, y: 2, name: "origin" }));
+    say("=== a spread of a spread ===");
+    let a = { x: 5, ..p };
+    let b = { y: 6, ..a };
+    let c = { name: "third", ..b };
+    show("c.x_from_first", c.x);
+    show("c.y_from_second", c.y);
+    show("c_is_third", if (c.name == "third") { 1 } else { 0 });
+    show("a_name_still_origin", if (a.name == "origin") { 1 } else { 0 });
+    show("b_name_still_origin", if (b.name == "origin") { 1 } else { 0 });
+    say("=== a field the base does not have ===");
+    let d = { z: 7, ..p };
+    show("d.x", d.x);
+    show("d.z", d.z);
+    show("d_name", if (d.name == "origin") { 1 } else { 0 });
+    say("=== spread through a function ===");
+    let e = moved(p, 100);
+    show("e.x", e.x);
+    show("e.y", e.y);
+    show("e_name_is_origin", if (e.name == "origin") { 1 } else { 0 });
+    say("=== nested spreads ===");
+    let box = { at: p, w: 4, h: 5, tag: "box" };
+    let bigger = { w: 40, h: 50, ..box };
+    show("bigger.w", bigger.w);
+    show("bigger.h", bigger.h);
+    show("bigger.at.x", bigger.at.x);
+    show("bigger_at_is_origin", point_eq(bigger.at, p));
+    let shifted = { at: { x: 9, ..p }, ..box };
+    show("shifted.at.x", shifted.at.x);
+    show("shifted.at.y", shifted.at.y);
+    show("shifted.w", shifted.w);
+    show("box.at.x_unchanged", box.at.x);
+    say("=== spread over a block and an option field ===");
+    let held: Carry = { held: p, list: [1, 2, 3], maybe: Some(7) };
+    let grown = { list: [1, 2, 3, 4], ..held };
+    show("grown_list_len", flint_rt_block_len(grown.list));
+    show("held_list_len", flint_rt_block_len(held.list));
+    match grown.maybe {
+        None => say("grown.maybe is none"),
+        Some(v) => show("grown.maybe", v)
+    };
+    match held.maybe {
+        None => say("held.maybe is none"),
+        Some(v) => show("held.maybe_unchanged", v)
+    };
+    say("=== four spreads in a row ===");
+    let s1 = { x: 11, ..p };
+    let s2 = { y: 22, ..s1 };
+    let s3 = { name: "kept", ..s2 };
+    let s4 = { x: 111, ..s3 };
+    show("s4.x", s4.x);
+    show("s4.y_from_s2", s4.y);
+    show("s4_is_kept", if (s4.name == "kept") { 1 } else { 0 });
+    show("s1.y_from_base", s1.y);
+    show("s2_x_from_s1", s2.x);
+    show("p_x_never_moved", p.x);
+}
+main();

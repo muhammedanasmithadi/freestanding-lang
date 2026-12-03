@@ -1,0 +1,46 @@
+=== one field ===
+q.x=1
+q.y=20
+q.name_is_origin=1
+p.y_unchanged=2
+equal=0
+=== every field ===
+r.x=10
+r.y=20
+r.is_far=1
+p_still_origin=1
+=== a spread of a spread ===
+c.x_from_first=5
+c.y_from_second=6
+c_is_third=1
+a_name_still_origin=1
+b_name_still_origin=1
+=== a field the base does not have ===
+d.x=1
+d.z=7
+d_name=1
+=== spread through a function ===
+e.x=101
+e.y=2
+e_name_is_origin=1
+=== nested spreads ===
+bigger.w=40
+bigger.h=50
+bigger.at.x=1
+bigger_at_is_origin=1
+shifted.at.x=9
+shifted.at.y=2
+shifted.w=4
+box.at.x_unchanged=1
+=== spread over a block and an option field ===
+grown_list_len=4
+held_list_len=3
+grown.maybe=7
+held.maybe_unchanged=7
+=== four spreads in a row ===
+s4.x=111
+s4.y_from_s2=22
+s4_is_kept=1
+s1.y_from_base=2
+s2_x_from_s1=11
+p_x_never_moved=1

@@ -27,6 +27,8 @@ pub enum CodegenCode {
     UnknownName,
     /// An empty-bodied declaration that names no runtime bridge symbol.
     UnknownBridge,
+    /// A keyed block whose element names no `key` field to read a key from.
+    KeyedBlockNeedsAKey,
 }
 
 impl CodegenCode {
@@ -41,6 +43,7 @@ impl CodegenCode {
             CodegenCode::UnknownRecordField => "E_CODEGEN_UNKNOWN_RECORD_FIELD",
             CodegenCode::UnknownName => "E_CODEGEN_UNKNOWN_NAME",
             CodegenCode::UnknownBridge => "E_CODEGEN_UNKNOWN_BRIDGE",
+            CodegenCode::KeyedBlockNeedsAKey => "E_CODEGEN_KEYED_BLOCK_NEEDS_A_KEY",
         }
     }
 }

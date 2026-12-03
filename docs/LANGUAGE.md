@@ -45,8 +45,11 @@ let moved = { x: 0, y: 5 };
 ```
 
 A record literal must name every field exactly once, with no extra field and no
-missing one. Field order in the literal does not matter for the type, because a
-record's fields are matched by name, but the layout follows the declared order.
+missing one. Field order does not matter anywhere: a record's fields are matched
+by name, and the layout follows the name order the checker and the emitter both
+use, so two declarations of one field set hold their fields at the same offsets
+however either spelled them. A comparison reads one descriptor and applies each
+offset to both blocks, which is what the shared order buys.
 
 A field access is a single load, and the offset comes from the type:
 
@@ -287,11 +290,59 @@ parser above found three gaps the unit tests had not: a block could not report
 its own length, the runtime table could not spell a parameterized type, and a
 record spread reordered the base's fields.
 
+## Recursive records
+
+A record may name itself, which is how a list or a tree is written. The
+declaration is cut at the self-reference rather than unfolded, because unfolding
+one never finishes and unfolding it a fixed number of times makes two spellings
+of one type land on different shapes.
+
+```flint
+type Cell = { head: int, tail: [Cell] };
+
+fn cons(v: int, rest: [Cell]): [Cell] {
+  return [{ head: v, tail: rest }];
+}
+
+fn count(xs: [Cell]): int {
+  if flint_rt_block_len(xs) == 0 { return 0; };
+  return 1 + count(xs[0].tail);
+}
+
+let three = cons(1, cons(2, cons(3, [])));
+count(three);            // 3
+three[0].tail[0].head;   // 2
+```
+
+A walk through the declaration goes as deep as the program goes and no further,
+because the declaration holds its own name at the position the program has not
+reached yet. A branch is an option of the same declaration, which is the other
+shape a recursive type takes. A `None` is typed by what the name says it can
+hold, so a chain of them is built from named bindings rather than written out
+inline:
+
+```flint
+type Node = { v: int, next: Option(Node) };
+
+let last: Option(Node) = None;
+let two: Option(Node) = Some({ v: 2, next: last });
+let head: Option(Node) = Some({ v: 1, next: two });
+```
+
+A declaration that does not refer to itself is its shape, so a program that
+spells the fields out inline and one that names the declaration answer wherever
+either is required.
+
 ## Keyed blocks
 
-A keyed block is a block whose entries are records with a string key in their
-first field. Two operations answer with one, and neither changes the block it
+A keyed block is a block whose entries are records with a string key in a field
+they name `key`. Two operations answer with one, and neither changes the block it
 was given, because a block is a value and a value does not change.
+
+The key does not have to be the first field, because a record's fields sit at
+fixed offsets in name order and the compiler passes the offset of the `key` field
+to the runtime rather than assuming it is word zero. An element whose record
+names no `key` field is refused, because there is no key to read.
 
 ```flint
 type Entry = { key: string, value: int };

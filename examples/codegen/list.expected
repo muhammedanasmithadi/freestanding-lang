@@ -1,0 +1,51 @@
+=== the list ===
+1,2,3
+count=3
+sum=6
+at_0=1
+at_2=3
+at_3=-1
+=== reversed ===
+3,2,1
+count_after=3
+sum_after=6
+=== the original is untouched ===
+1,2,3
+=== a longer list ===
+10,9,8,7,6,5,4,3,2,1
+ten_count=10
+ten_sum=55
+ten_at_9=1
+ten_at_10=-1
+=== a single cell ===
+42
+one_count=1
+=== an empty list ===
+
+nil_count=0
+nil_sum=0
+nil_at_0=-1
+=== the trees ===
+t1_nodes=31
+t1_sum=496
+t1_depth=5
+t1_leaves=16
+t0_nodes=1
+t0_leaves=1
+t3_nodes=15
+t3_leaves=8
+t3_sum=120
+=== nested loops over the lists ===
+pair=0
+pair=1
+pair=2
+pair=10
+pair=11
+pair=12
+pair=20
+pair=21
+pair=22
+=== a loop that binds inside a loop ===
+made_head=0
+made_head=2
+made_head=4

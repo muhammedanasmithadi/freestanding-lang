@@ -6,6 +6,7 @@
 //! aligned at every call.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use flint_check::types::{RecordField, Type};
 use flint_lexer::Pos;
@@ -377,6 +378,9 @@ struct Emitter<'a> {
     id: usize,
     errors: Vec<CodegenError>,
     aliases: HashMap<String, Type>,
+    /// The declarations currently being resolved. A name found here refers to
+    /// itself, and it is cut to an alias name rather than unfolded.
+    resolving: Vec<String>,
     scopes: Vec<HashMap<String, Binding>>,
     /// One entry per scope: how many frames up that scope's values live.
     frames: Vec<usize>,
@@ -414,6 +418,7 @@ impl<'a> Emitter<'a> {
             id: 0,
             errors: Vec::new(),
             aliases: HashMap::new(),
+            resolving: Vec::new(),
             scopes: Vec::new(),
             frames: Vec::new(),
             slots: 0,
@@ -439,8 +444,14 @@ impl<'a> Emitter<'a> {
         for stmt in &self.program.stmts {
             match stmt {
                 Stmt::TypeAlias { name, ty, .. } => {
+                    // The name is on the stack while its own body is being
+                    // resolved, so a self-reference inside it is cut rather
+                    // than unfolded.
+                    self.resolving.push(name.clone());
                     let resolved = self.resolve(ty, false);
-                    self.aliases.insert(name.clone(), resolved);
+                    self.resolving.pop();
+                    self.aliases
+                        .insert(name.clone(), flint_check::types::alias(name, resolved));
                 }
                 Stmt::FnDecl { name, body, .. } => {
                     let empty = matches!(&**body, Expr::Block { stmts, .. } if stmts.is_empty());
@@ -657,6 +668,19 @@ fn frame_bytes(slots: usize, temps: usize) -> usize {
     ((slots + temps) * WORD).div_ceil(16) * 16
 }
 
+/// Whether a call names one of the two keyed bridge symbols.
+///
+/// The emitter adds a word to the register list for those two, so the frame has
+/// to reserve it. The check is the same here as there, because the callee of a
+/// keyed call is always a plain name.
+fn keyed_call(callee: &Expr) -> bool {
+    matches!(
+        callee,
+        Expr::Var { name, .. }
+            if name == "flint_rt_keyed_index" || name == "flint_rt_keyed_put"
+    )
+}
+
 /// Scratch words one expression needs at depth zero.
 fn need_expr(expr: &Expr) -> usize {
     match expr {
@@ -705,6 +729,13 @@ fn need_expr(expr: &Expr) -> usize {
             for arg in args {
                 need = need.max(args.len() + need_expr(arg));
             }
+            // The two keyed calls carry one word the program did not write: the
+            // byte offset of the key inside an element. The word parks just past
+            // the arguments, so the reservation has to reach it, or it lands on
+            // a local the body still needs.
+            if keyed_call(callee) {
+                need += 1;
+            }
             need
         }
         Expr::FieldAccess { object, .. } => need_expr(object),
@@ -738,6 +769,16 @@ fn need_block(stmts: &[Stmt]) -> usize {
         })
         .max()
         .unwrap_or(0)
+}
+
+/// Whether a type names a record, whether inline or through a declaration.
+///
+/// A declaration holds its own name at the position the program has not
+/// reached yet, so the kind of a field is the kind of the body it declared.
+/// Nothing here needs the alias table, because the declaration carries its own
+/// body.
+fn names_record(ty: &Type) -> bool {
+    ty.unaliased().fields().is_some()
 }
 
 /// The binding a name holds, looking through the scope stack from the inside.
@@ -1495,7 +1536,7 @@ impl Emitter<'_> {
             } => self.call(callee, args, *pos, depth),
             Expr::FieldAccess { object, name, pos } => {
                 let ty = self.expr(object, None, depth);
-                let Some(layout) = RecordLayout::of(&ty) else {
+                let Some(layout) = RecordLayout::of(ty.unaliased()) else {
                     self.error(
                         CodegenCode::UnknownRecordField,
                         *pos,
@@ -1630,15 +1671,15 @@ impl Emitter<'_> {
         // the base offset and the kind of an element.
         let kind = match &**inner {
             Type::Str => 2,
-            Type::Record(_) => 3,
             Type::Array(_) => 4,
             Type::Option(_) => 5,
+            other if names_record(other) => 3,
             _ => 1,
         };
         // A payload that carries a descriptor of its own needs it here, so a
         // block of blocks compares all the way down.
         let nested = match &**inner {
-            Type::Record(_) => self.record_descriptor(inner, String::new()),
+            other if names_record(other) => self.record_descriptor(other, String::new()),
             Type::Array(_) => Some(self.array_descriptor(inner)),
             Type::Option(_) => Some(self.option_descriptor(inner)),
             _ => None,
@@ -1673,8 +1714,8 @@ impl Emitter<'_> {
         // option is a two-word block built by Some and None.
         let kind = match &**inner {
             Type::Str => 2,
-            Type::Record(_) => 3,
             Type::Option(_) => 4,
+            other if names_record(other) => 3,
             _ => 1,
         };
         // The nested descriptor only exists for a payload that carries one,
@@ -1682,7 +1723,7 @@ impl Emitter<'_> {
         // Both nested helpers answer with an option, and a payload without a
         // nested descriptor carries none.
         let nested = match &**inner {
-            Type::Record(_) => self.record_descriptor(inner, String::new()),
+            other if names_record(other) => self.record_descriptor(other, String::new()),
             Type::Option(_) => Some(self.option_descriptor(inner)),
             _ => None,
         };
@@ -1868,8 +1909,14 @@ impl Emitter<'_> {
     ) -> Type {
         // One frame word and one register, so the comparison never reaches into
         // the locals the parameters occupy.
+        //
+        // The right side answers to the left's type, because the descriptor
+        // that walks the comparison is the left's, and it applies each offset
+        // to both blocks. A literal evaluated with no expected type would lay
+        // its fields out in the order it was written and land under the wrong
+        // offsets, which made two equal records compare unequal.
         let right = self.temp_slot(depth);
-        let _ = self.expr(rhs, None, depth);
+        let _ = self.expr(rhs, Some(ty), depth);
         self.line(&format!("movq %rax, {right}"));
         let _ = self.expr(lhs, None, depth + 1);
         self.line("movq %rax, %r13");
@@ -1893,11 +1940,11 @@ impl Emitter<'_> {
     /// record the descriptor that describes the nested type, so a record of any
     /// depth compares without the emitter walking it inline.
     fn record_descriptor(&mut self, ty: &Type, path: String) -> Option<String> {
-        let layout = RecordLayout::of(ty)?;
+        let layout = RecordLayout::of(ty.unaliased())?;
         if let Some((_, name)) = self
             .record_descriptors
             .iter()
-            .find(|(existing, _)| existing == ty)
+            .find(|(existing, _)| *existing == *ty)
         {
             return Some(name.clone());
         }
@@ -1913,14 +1960,14 @@ impl Emitter<'_> {
             // equal values unequal.
             let kind = match &slot.ty {
                 Type::Str => 2,
-                Type::Record(_) => 3,
                 Type::Option(_) => 4,
                 Type::Array(_) => 5,
+                other if names_record(other) => 3,
                 _ => 1,
             };
             let nested = match &slot.ty {
-                Type::Record(_) => {
-                    self.record_descriptor(&slot.ty, format!("{path}->{}", slot.name))
+                other if names_record(other) => {
+                    self.record_descriptor(other, format!("{path}->{}", slot.name))
                 }
                 Type::Option(_) => Some(self.option_descriptor(&slot.ty)),
                 Type::Array(_) => Some(self.array_descriptor(&slot.ty)),
@@ -2229,7 +2276,7 @@ impl Emitter<'_> {
         depth: usize,
     ) -> Type {
         let _ = pos;
-        let expected = want.and_then(RecordLayout::of);
+        let expected = want.map(|want| want.unaliased()).and_then(RecordLayout::of);
         let layout = match &expected {
             Some(layout) => layout.clone(),
             None => built_layout(fields, &|field| self.infer(&field.value)),
@@ -2245,7 +2292,7 @@ impl Emitter<'_> {
         // order the checker infers and the reader then walks.
         let base_layout = spread
             .map(|base| self.infer(base))
-            .and_then(|ty| RecordLayout::of(&ty));
+            .and_then(|ty| RecordLayout::of(ty.unaliased()));
         let merged = spread.map(|base| match &expected {
             Some(layout) => layout.clone(),
             None => self.merged_layout(base, fields, base_layout.as_ref()),
@@ -2403,6 +2450,10 @@ impl Emitter<'_> {
                 });
             }
         }
+        // The merged layout answers to the same canonical order as every other
+        // layout, so a value a spread built is read and compared by the same
+        // offsets as one a plain literal built.
+        slots.sort_by(|a, b| a.name.cmp(&b.name));
         let mut at = 0;
         for slot in &mut slots {
             slot.offset = at;
@@ -2414,8 +2465,43 @@ impl Emitter<'_> {
         }
     }
 
+    /// The byte offset of the key inside a keyed block's element.
+    ///
+    /// The two keyed calls read an element's key from the field the element
+    /// names `key`, and a record's fields sit at fixed offsets, so the offset is
+    /// passed rather than assumed. The block is asked first and the entry
+    /// second, because a block a bridge answered with is typed by the program
+    /// that declared it and an entry is typed by the record literal that built
+    /// it.
+    fn key_offset(&self, args: &[Expr]) -> Option<usize> {
+        for arg in args {
+            let ty = self.infer(arg);
+            let element = match ty.unaliased() {
+                Type::Array(inner) => (**inner).clone(),
+                other => other.clone(),
+            };
+            let Some(layout) = RecordLayout::of(element.unaliased()) else {
+                continue;
+            };
+            if layout
+                .fields
+                .iter()
+                .any(|slot| slot.name == "key" && matches!(slot.ty, Type::Str))
+            {
+                return layout.offset("key");
+            }
+        }
+        None
+    }
+
     /// A call. Arguments park in scratch words, then load into registers.
     fn call(&mut self, callee: &Expr, args: &[Expr], pos: Pos, depth: usize) -> Type {
+        // The keyed calls carry one word the program did not write, and it is
+        // read off the arguments' types, so it is worked out before any of them
+        // is evaluated.
+        let symbol = self.direct_symbol(callee);
+        let keyed = keyed_call(callee) && symbol.is_some();
+        let key_at = if keyed { self.key_offset(args) } else { None };
         let ret = match self.signature(callee) {
             Some((params, ret)) => {
                 if args.len() > ARG_REGS.len() {
@@ -2444,7 +2530,7 @@ impl Emitter<'_> {
                 Type::Never
             }
         };
-        match self.direct_symbol(callee) {
+        match symbol {
             Some(symbol) => {
                 // A string argument costs two registers, because the pointer and
                 // the length travel separately, so the operands are laid out in
@@ -2456,6 +2542,31 @@ impl Emitter<'_> {
                     if expands.contains(&index) {
                         let _ = arg;
                         words.push((index, true));
+                    }
+                }
+                // The offset travels after every word the program wrote. An
+                // element whose type names no single string field has no key to
+                // read, and a block of such records is refused rather than read
+                // as if the first word held a pointer.
+                if keyed {
+                    match key_at {
+                        Some(offset) => {
+                            let parked = self.temp_slot(depth + args.len());
+                            self.line(&format!("movq ${offset}, %rax"));
+                            self.line(&format!("movq %rax, {parked}"));
+                            words.push((args.len(), false));
+                        }
+                        None => {
+                            self.error(
+                                CodegenCode::KeyedBlockNeedsAKey,
+                                pos,
+                                format!(
+                                    "`{symbol}` reads a key from a record's string field, and this block's element holds {}",
+                                    "the element names no `key` field"
+                                ),
+                            );
+                            return Type::Never;
+                        }
                     }
                 }
                 if words.len() > ARG_REGS.len() {
@@ -2597,7 +2708,7 @@ impl Emitter<'_> {
             },
             Expr::FieldAccess { object, name, .. } => {
                 let ty = self.infer_in(object, scopes);
-                RecordLayout::of(&ty)
+                RecordLayout::of(ty.unaliased())
                     .and_then(|layout| layout.field_type(name).cloned())
                     .unwrap_or(Type::Never)
             }
@@ -2769,6 +2880,14 @@ impl Emitter<'_> {
             TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve(inner, report))),
             TypeExpr::Name { name, pos } => match self.builtin(name) {
                 Some(builtin) => builtin,
+                None if self.resolving.iter().any(|open| open == name) => {
+                    // A placeholder whose body is never read, replaced when
+                    // the declaration is joined to itself.
+                    Type::Alias {
+                        name: name.clone(),
+                        body: Arc::new(flint_check::types::AliasBody::default()),
+                    }
+                }
                 None => match self.aliases.get(name) {
                     Some(found) => found.clone(),
                     None => {
@@ -2891,16 +3010,25 @@ impl Emitter<'_> {
 
 /// Lay out the fields of a literal in the order the literal writes them.
 fn built_layout(fields: &[Field], typed: &dyn Fn(&Field) -> Type) -> RecordLayout {
-    let mut slots = Vec::with_capacity(fields.len());
-    for (index, field) in fields.iter().enumerate() {
-        slots.push(FieldSlot {
+    let mut slots: Vec<FieldSlot> = fields
+        .iter()
+        .map(|field| FieldSlot {
             name: field.name.clone(),
-            offset: index * WORD,
+            offset: 0,
             ty: typed(field),
-        });
+        })
+        .collect();
+    // The order a literal spells its fields in is not the order a reader walks.
+    // A comparison reads one descriptor and applies each offset to both blocks,
+    // so two values of one type must hold their fields at the same offsets, and
+    // the name is the one order a declaration, a literal, and a comparator all
+    // agree on.
+    slots.sort_by(|a, b| a.name.cmp(&b.name));
+    for (index, slot) in slots.iter_mut().enumerate() {
+        slot.offset = index * WORD;
     }
     RecordLayout {
-        size: fields.len() * WORD,
+        size: slots.len() * WORD,
         fields: slots,
     }
 }

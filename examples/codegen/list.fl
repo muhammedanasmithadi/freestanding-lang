@@ -1,0 +1,229 @@
+// A cons list and a tree over records, built and walked in an arena.
+//
+// The language has no pointers a program can name, so a list is a record whose
+// tail is a block of itself: the block holds one word, that word holds a record,
+// and the record's tail field holds the next block. A tree is a record with an
+// option at each branch. Nothing is freed, because nothing is mutated.
+//
+// A walk follows `.tail` rather than indexing, because a cons cell holds one
+// value and the block that holds the rest. That is the shape the type gives,
+// and the walk that reads it is a recursion whose counter is the list itself.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+// A cell holds one value and the block that holds the next cell.
+
+type Cell = { head: int, tail: [Cell] };
+fn nil(): [Cell] {
+    return [];
+}
+fn cons(v: int, rest: [Cell]): [Cell] {
+    return [{ head: v, tail: rest }];
+}
+fn count(xs: [Cell]): int {
+    if (flint_rt_block_len(xs) == 0) {
+        return 0;
+    };
+    return 1 + count((xs)[0].tail);
+}
+fn sum(xs: [Cell]): int {
+    if (flint_rt_block_len(xs) == 0) {
+        return 0;
+    };
+    return (xs)[0].head + sum((xs)[0].tail);
+}
+fn at(xs: [Cell], k: int): int {
+    if (flint_rt_block_len(xs) == 0) {
+        return 0 - 1;
+    };
+    if (k == 0) {
+        return (xs)[0].head;
+    };
+    return at((xs)[0].tail, k - 1);
+}
+fn reverse(xs: [Cell], acc: [Cell]): [Cell] {
+    if (flint_rt_block_len(xs) == 0) {
+        return acc;
+    };
+    return reverse((xs)[0].tail, cons((xs)[0].head, acc));
+}
+fn digits(v: int): string {
+    if (v < 10) {
+        if (v == 0) {
+            return "0";
+        };
+        if (v == 1) {
+            return "1";
+        };
+        if (v == 2) {
+            return "2";
+        };
+        if (v == 3) {
+            return "3";
+        };
+        if (v == 4) {
+            return "4";
+        };
+        if (v == 5) {
+            return "5";
+        };
+        if (v == 6) {
+            return "6";
+        };
+        if (v == 7) {
+            return "7";
+        };
+        if (v == 8) {
+            return "8";
+        };
+        return "9";
+    };
+    return digits(v / 10) + digits(v % 10);
+}
+fn show_list(xs: [Cell], acc: string): unit {
+    if (flint_rt_block_len(xs) == 0) { say(acc) } else {
+        let sep = if (acc == "") { "" } else { "," };
+        show_list((xs)[0].tail, acc + sep + digits((xs)[0].head));
+    }
+}
+fn show_all(xs: [Cell]): unit {
+    show_list(xs, "");
+}
+// A tree is a record with a value and two branches, each an option.
+
+type Tree = { value: int, left: Option(Tree), right: Option(Tree) };
+fn leaf(v: int): Tree {
+    return { value: v, left: None, right: None };
+}
+fn node(v: int, l: Option(Tree), r: Option(Tree)): Tree {
+    return { value: v, left: l, right: r };
+}
+fn tree_sum(t: Option(Tree)): int {
+    match t {
+        None => 0,
+        Some(n) => n.value + tree_sum(n.left) + tree_sum(n.right)
+    };
+}
+fn tree_count(t: Option(Tree)): int {
+    match t {
+        None => 0,
+        Some(n) => 1 + tree_count(n.left) + tree_count(n.right)
+    };
+}
+fn tree_depth(t: Option(Tree)): int {
+    match t {
+        None => 0,
+        Some(n) => {
+            let l = tree_depth(n.left);
+            let r = tree_depth(n.right);
+            if (l >= r) {
+                return 1 + l;
+            };
+            return 1 + r;
+        }
+    };
+}
+fn tree_leaves(t: Option(Tree)): int {
+    match t {
+        None => 0,
+        Some(n) => {
+            let left = tree_leaves(n.left);
+            let right = tree_leaves(n.right);
+            if (left + right == 0) {
+                return 1;
+            };
+            return left + right;
+        }
+    };
+}
+// A balanced tree of a given height, values numbered by a walk.
+
+fn build_tree(height: int, seed: int): Option(Tree) {
+    if (height == 0) {
+        return Some(leaf(seed));
+    };
+    let left = build_tree(height - 1, seed * 2);
+    let right = build_tree(height - 1, seed * 2 + 1);
+    return Some(node(seed, left, right));
+}
+fn main(): unit {
+    let three = cons(1, cons(2, cons(3, nil())));
+    say("=== the list ===");
+    show_all(three);
+    show("count", count(three));
+    show("sum", sum(three));
+    show("at_0", at(three, 0));
+    show("at_2", at(three, 2));
+    show("at_3", at(three, 3));
+    say("=== reversed ===");
+    show_all(reverse(three, nil()));
+    show("count_after", count(reverse(three, nil())));
+    show("sum_after", sum(reverse(three, nil())));
+    say("=== the original is untouched ===");
+    show_all(three);
+    say("=== a longer list ===");
+    let ten = build_list(10, 1, nil());
+    show_all(ten);
+    show("ten_count", count(ten));
+    show("ten_sum", sum(ten));
+    show("ten_at_9", at(ten, 9));
+    show("ten_at_10", at(ten, 10));
+    say("=== a single cell ===");
+    show_all(cons(42, nil()));
+    show("one_count", count(cons(42, nil())));
+    say("=== an empty list ===");
+    show_all(nil());
+    show("nil_count", count(nil()));
+    show("nil_sum", sum(nil()));
+    show("nil_at_0", at(nil(), 0));
+    say("=== the trees ===");
+    let t1: Option(Tree) = build_tree(4, 1);
+    show("t1_nodes", tree_count(t1));
+    show("t1_sum", tree_sum(t1));
+    show("t1_depth", tree_depth(t1));
+    show("t1_leaves", tree_leaves(t1));
+    let t0: Option(Tree) = build_tree(0, 7);
+    show("t0_nodes", tree_count(t0));
+    show("t0_leaves", tree_leaves(t0));
+    let t3: Option(Tree) = build_tree(3, 1);
+    show("t3_nodes", tree_count(t3));
+    show("t3_leaves", tree_leaves(t3));
+    show("t3_sum", tree_sum(t3));
+    say("=== nested loops over the lists ===");
+        for i in 0..3 {
+                for j in 0..3 {
+            show("pair", i * 10 + j);
+        }
+    }
+    say("=== a loop that binds inside a loop ===");
+        for i in 0..3 {
+        let made = cons(i * 2, nil());
+        show("made_head", (made)[0].head);
+    }
+}
+fn build_list(n: int, i: int, acc: [Cell]): [Cell] {
+    if (i > n) {
+        return acc;
+    };
+    return build_list(n, i + 1, cons(i, acc));
+}
+main();

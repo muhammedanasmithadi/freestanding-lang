@@ -1,0 +1,283 @@
+// A word frequency counter over a keyed block.
+//
+// A map is a sorted block of records with a string key, and the lookup is a
+// linear walk. Each word comes once, and its count is read back by key.
+
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_str_at(s: string, i: int): int {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_keyed_index(e: [never], k: string): int {
+}
+fn nl(): unit {
+    flint_rt_put_byte(10);
+}
+fn say(s: string): unit {
+    flint_rt_put_str(s);
+    nl();
+}
+fn show(label: string, v: int): unit {
+    flint_rt_put_str(label);
+    flint_rt_put_str("=");
+    flint_rt_put_i64(v);
+    nl();
+}
+type Word = { key: string, count: int };
+fn is_space(b: int): int {
+    if (b == 32) {
+        return 1;
+    };
+    if (b == 10) {
+        return 1;
+    };
+    if (b == 9) {
+        return 1;
+    };
+    return 0;
+}
+fn is_letter(b: int): int {
+    if (b >= 97) { if (b <= 122) {
+        return 1;
+    } };
+    if (b >= 65) { if (b <= 90) {
+        return 1;
+    } };
+    return 0;
+}
+// Lowercase a byte, which is what a word key uses.
+
+fn fold(b: int): int {
+    if (b >= 65) { if (b <= 90) {
+        return b + 32;
+    } };
+    return b;
+}
+// The word that begins at an index, and the index past it.
+
+fn read_word(s: string, i: int, acc: string): string {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (is_letter(b) == 0) {
+        return acc;
+    };
+    let ch = char_of(fold(b));
+    return read_word(s, i + 1, acc + ch);
+}
+fn char_of(b: int): string {
+    if (b >= 97) { if (b <= 122) {
+        return letter(b - 97);
+    } };
+    if (b >= 48) { if (b <= 57) {
+        return digit(b - 48);
+    } };
+    return "?";
+}
+fn letter(i: int): string {
+    if (i == 0) {
+        return "a";
+    };
+    if (i == 1) {
+        return "b";
+    };
+    if (i == 2) {
+        return "c";
+    };
+    if (i == 3) {
+        return "d";
+    };
+    if (i == 4) {
+        return "e";
+    };
+    if (i == 5) {
+        return "f";
+    };
+    if (i == 6) {
+        return "g";
+    };
+    if (i == 7) {
+        return "h";
+    };
+    if (i == 8) {
+        return "i";
+    };
+    if (i == 9) {
+        return "j";
+    };
+    if (i == 10) {
+        return "k";
+    };
+    if (i == 11) {
+        return "l";
+    };
+    if (i == 12) {
+        return "m";
+    };
+    if (i == 13) {
+        return "n";
+    };
+    if (i == 14) {
+        return "o";
+    };
+    if (i == 15) {
+        return "p";
+    };
+    if (i == 16) {
+        return "q";
+    };
+    if (i == 17) {
+        return "r";
+    };
+    if (i == 18) {
+        return "s";
+    };
+    if (i == 19) {
+        return "t";
+    };
+    if (i == 20) {
+        return "u";
+    };
+    if (i == 21) {
+        return "v";
+    };
+    if (i == 22) {
+        return "w";
+    };
+    if (i == 23) {
+        return "x";
+    };
+    if (i == 24) {
+        return "y";
+    };
+    return "z";
+}
+fn digit(i: int): string {
+    if (i == 0) {
+        return "0";
+    };
+    if (i == 1) {
+        return "1";
+    };
+    if (i == 2) {
+        return "2";
+    };
+    if (i == 3) {
+        return "3";
+    };
+    if (i == 4) {
+        return "4";
+    };
+    if (i == 5) {
+        return "5";
+    };
+    if (i == 6) {
+        return "6";
+    };
+    if (i == 7) {
+        return "7";
+    };
+    if (i == 8) {
+        return "8";
+    };
+    return "9";
+}
+fn skip(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return i;
+    };
+    if (is_letter(flint_rt_str_at(s, i)) == 1) {
+        return skip(s, i + 1);
+    };
+    return i;
+}
+fn past_space(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return i;
+    };
+    if (is_space(flint_rt_str_at(s, i)) == 1) {
+        return past_space(s, i + 1);
+    };
+    return i;
+}
+// Add one word to the table, raising its count or adding it.
+
+fn add_word(t: [Word], w: string): [Word] {
+    let at = flint_rt_keyed_index(t, w);
+    if (at >= 0) {
+        return set_count(t, w, (t)[at].count + 1, 0);
+    };
+    let entry = { key: w, count: 1 };
+    return flint_rt_block_append(t, entry);
+}
+// The table with one word's count, rebuilt.
+
+fn set_count(t: [Word], w: string, n: int, i: int): [Word] {
+    if (i >= flint_rt_block_len(t)) {
+        return t;
+    };
+    if ((t)[i].key == w) {
+        return rebuild_entry(t, w, n, 0, []);
+    };
+    return set_count(t, w, n, i + 1);
+}
+// The rebuild walks from the index it is given to the end, so it starts at
+// zero: the entries before the one being replaced are copied, not dropped.
+
+fn rebuild_entry(t: [Word], w: string, n: int, i: int, acc: [Word]): [Word] {
+    if (i >= flint_rt_block_len(t)) {
+        return acc;
+    };
+    if ((t)[i].key == w) {
+        let entry = { key: w, count: n };
+        return rebuild_entry(t, w, n, i + 1, flint_rt_block_append(acc, entry));
+    };
+    return rebuild_entry(t, w, n, i + 1, flint_rt_block_append(acc, (t)[i]));
+}
+fn count_words(s: string, i: int, t: [Word]): [Word] {
+    let next = past_space(s, i);
+    if (next >= flint_rt_str_len(s)) {
+        return t;
+    };
+    let w = read_word(s, next, "");
+    let added = add_word(t, w);
+    return count_words(s, skip(s, next), added);
+}
+fn count_of(t: [Word], w: string): int {
+    let at = flint_rt_keyed_index(t, w);
+    if (at < 0) {
+        return 0;
+    };
+    return (t)[at].count;
+}
+fn main(): unit {
+    let text = "the cat sat on the mat the cat ran";
+    let t = count_words(text, 0, []);
+    show("the", count_of(t, "the"));
+    show("cat", count_of(t, "cat"));
+    show("sat", count_of(t, "sat"));
+    show("mat", count_of(t, "mat"));
+    show("ran", count_of(t, "ran"));
+    let mixed = "The cat THE Cat";
+    let u = count_words(mixed, 0, []);
+    show("folded_the", count_of(u, "the"));
+    show("folded_cat", count_of(u, "cat"));
+    show("absent", count_of(t, "dog"));
+    let more = add_word(t, "cat");
+    show("cat_after", count_of(more, "cat"));
+    show("the_after", count_of(more, "the"));
+    show("the_unchanged", count_of(t, "the"));
+}
+// Case folds, so a word arrives once whatever case it wore.
+// A word nobody said is not in the table.
+// And adding one raises the count without touching the others.
+
+main();

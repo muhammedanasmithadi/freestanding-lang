@@ -913,31 +913,38 @@ pub unsafe extern "C" fn flint_rt_block_len(block: *const u8) -> i64 {
 
 /// The index of the entry a keyed block holds for a key, or minus one.
 ///
-/// A keyed block is a block whose every element is a record, and the record's
-/// first word is a string pair carrying its key. The walk is linear, because a
-/// block is a list of words and not a hash table, and a block this language
-/// builds is built in source order and is small.
+/// A keyed block is a block whose every element is a record holding its key in
+/// one string field. The walk is linear, because a block is a list of words and
+/// not a hash table, and a block this language builds is built in source order
+/// and is small.
+///
+/// `key_at` is the byte offset of the key inside an element, because a record's
+/// fields sit at fixed offsets and a program is free to declare its key
+/// wherever it likes. The compiler passes the offset of the one string field
+/// the element holds, so a record whose key is not its first field works exactly
+/// as one whose key is.
 ///
 /// # Safety
 ///
-/// `block` names a block pair whose every element names a record whose first
-/// word names a readable string pair, and `key` names `key_len` readable bytes,
-/// each for the duration of the call.
+/// `block` names a block pair whose every element names a record whose word at
+/// `key_at` names a readable string pair, and `key` names `key_len` readable
+/// bytes, each for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn flint_rt_keyed_index(
     block: *const u8,
     key: *const u8,
     key_len: usize,
+    key_at: usize,
 ) -> i64 {
     // SAFETY: the block names two readable words.
     let (base, count) = unsafe { pair_base_len(block) };
     for index in 0..count {
-        // SAFETY: every element names a record whose first word carries a key.
+        // SAFETY: every element names a record holding its key at `key_at`.
         let entry = unsafe { *(base.add(index * 8) as *const *const u8) };
-        // The record's first word names a string pair, and the pair's own two
-        // words are the bytes and the length. The pair is one level down from
-        // the record, so both reads go through it.
-        let entry_pair = unsafe { *(entry as *const *const u8) };
+        // The key field names a string pair, and the pair's own two words are
+        // the bytes and the length. The pair is one level down from the record,
+        // so both reads go through it.
+        let entry_pair = unsafe { *((entry.add(key_at)) as *const *const u8) };
         let entry_key = unsafe { *(entry_pair as *const *const u8) };
         let entry_len = unsafe { *(entry_pair.add(8) as *const usize) };
         // SAFETY: both keys name readable bytes for their lengths.
@@ -956,28 +963,35 @@ pub unsafe extern "C" fn flint_rt_keyed_index(
 /// block is a value and a value does not change. The original block is
 /// untouched, and a program that wants the old one keeps holding it.
 ///
+/// `key_at` is the byte offset of the key inside an element, for the reason the
+/// index gives it.
+///
 /// # Safety
 ///
-/// `block` names a block pair whose every element names a record whose first
-/// word names a readable string pair, and `entry` names a record whose first
-/// word names a readable string pair, each for the duration of the call.
+/// `block` names a block pair whose every element names a record whose word at
+/// `key_at` names a readable string pair, and `entry` names a record whose word
+/// at `key_at` names a readable string pair, each for the duration of the call.
 #[no_mangle]
-pub unsafe extern "C" fn flint_rt_keyed_put(block: *const u8, entry: *const u8) -> *mut u8 {
+pub unsafe extern "C" fn flint_rt_keyed_put(
+    block: *const u8,
+    entry: *const u8,
+    key_at: usize,
+) -> *mut u8 {
     // SAFETY: the block names two readable words.
     let (base, count) = unsafe { pair_base_len(block) };
-    // The entry's first word names a string pair, and the pair's own two words
+    // The entry's key field names a string pair, and the pair's own two words
     // are the bytes and the length, so both reads go through the pair.
-    // SAFETY: the entry's first word names a readable string pair.
-    let entry_pair = unsafe { *(entry as *const *const u8) };
+    // SAFETY: the entry names a record whose key field names a readable pair.
+    let entry_pair = unsafe { *((entry.add(key_at)) as *const *const u8) };
     let entry_key = unsafe { *(entry_pair as *const *const u8) };
     let entry_len = unsafe { *(entry_pair.add(8) as *const usize) };
 
     // The key decides whether the block grows, and the walk decides where.
     let mut replaced = false;
     for index in 0..count {
-        // SAFETY: every element names a record whose first word carries a key.
+        // SAFETY: every element names a record holding its key at `key_at`.
         let seen = unsafe { *(base.add(index * 8) as *const *const u8) };
-        let seen_pair = unsafe { *(seen as *const *const u8) };
+        let seen_pair = unsafe { *((seen.add(key_at)) as *const *const u8) };
         let seen_key = unsafe { *(seen_pair as *const *const u8) };
         let seen_len = unsafe { *(seen_pair.add(8) as *const usize) };
         // SAFETY: both keys name readable bytes for their lengths.
@@ -997,7 +1011,7 @@ pub unsafe extern "C" fn flint_rt_keyed_put(block: *const u8, entry: *const u8) 
         let mut at = 0usize;
         while at < count {
             let seen = *(base.add(at * 8) as *const *const u8);
-            let seen_pair = *(seen as *const *const u8);
+            let seen_pair = *((seen.add(key_at)) as *const *const u8);
             let seen_key = *(seen_pair as *const *const u8);
             let seen_len = *(seen_pair.add(8) as *const usize);
             if !replaced {
@@ -1717,16 +1731,16 @@ mod tests {
             str_pair(base.as_ptr(), 2)
         };
         // SAFETY: the block and the key name readable words and bytes.
-        let found = unsafe { flint_rt_keyed_index(block, fmt_text.as_ptr(), fmt_text.len()) };
+        let found = unsafe { flint_rt_keyed_index(block, fmt_text.as_ptr(), fmt_text.len(), 0) };
         assert_eq!(found, 1);
         // SAFETY: the block and the key name readable words and bytes.
-        let missing = unsafe { flint_rt_keyed_index(block, b"nope".as_ptr(), 4) };
+        let missing = unsafe { flint_rt_keyed_index(block, b"nope".as_ptr(), 4, 0) };
         assert_eq!(missing, -1);
 
         // A key the block holds is replaced, so the length stays.
         let replaced = entry_for(fmt_text, 7);
         // SAFETY: the block and the entry name readable words.
-        let after = unsafe { flint_rt_keyed_put(block, replaced) };
+        let after = unsafe { flint_rt_keyed_put(block, replaced, 0) };
         // SAFETY: the new block names two readable words.
         let count = unsafe { *(after.add(8) as *const usize) };
         assert_eq!(count, 2, "a replaced key must not grow the block");
@@ -1740,7 +1754,7 @@ mod tests {
         // A key the block lacks is appended, so the block grows.
         let margin = entry_for(b"margin", 9);
         // SAFETY: the block and the entry name readable words.
-        let grown = unsafe { flint_rt_keyed_put(block, margin) };
+        let grown = unsafe { flint_rt_keyed_put(block, margin, 0) };
         // SAFETY: the grown block names three readable words.
         let count = unsafe { *(grown.add(8) as *const usize) };
         assert_eq!(count, 3, "a new key must grow the block");
