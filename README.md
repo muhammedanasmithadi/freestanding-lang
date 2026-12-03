@@ -460,6 +460,18 @@ This is the construct that makes a function which returns a changed record
 cheap to write. Without it every handler writes out all seventeen fields of the
 record it rebuilds, and the language has no assignment to spare the typing.
 
+## The ports
+
+Four programs are gated against the TypeScript originals they port, and each
+oracle runs on the machine that owns the original rather than being stored here.
+
+| Port | Original | Cases | Gate |
+|---|---|---|---|
+| `examples/ported/gstin.fl` | the GSTIN validator | 18 | `scripts/port-check.sh` |
+| `examples/ported/args.fl` | `letterpress/src/args.ts`, the CLI parser | 61 | `scripts/port-args-check.sh` |
+| `examples/ported/normalize.fl` | `phonescout/src/core/normalize.ts` | 25 | `scripts/port-normalize-check.sh` |
+| `examples/ported/soc.fl` | `phonescout/src/knowledge/soc.ts` | 26 | `scripts/port-soc-check.sh` |
+
 ## The port
 
 `examples/ported/args.fl` is a port of `letterpress/src/args.ts`, the

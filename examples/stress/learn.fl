@@ -61,6 +61,21 @@ let absent: Maybe = None;
 
 let xs: [int] = [10, 20, 30];
 let names: [string] = ["ann", "bo", "cy"];
+// A block a program wants to change is rebuilt, and the runtime holds the index
+// for one element. A rebuild that walks the block needs a start index, and the
+// index that was searched for is not the index the walk starts at: passing the
+// wrong one drops every element before it and answers a plausible number. That
+// mistake was written three times before the runtime held the index.
+
+fn flint_rt_block_put(b: [int], at: int, v: int): [int] {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+let replaced = flint_rt_block_put(xs, 1, 99);
+let untouched = (xs)[1];
+// The block it was given is untouched, which is the whole promise.
+
+let put_len = flint_rt_block_len(replaced);
 // ---------------------------------------------------------------------------
 // Records that name themselves
 // ---------------------------------------------------------------------------
@@ -216,6 +231,29 @@ fn report(t: Option(Tree)): unit {
     report(n.r);
 }
 // ---------------------------------------------------------------------------
+// Reading what a program was given
+// ---------------------------------------------------------------------------
+// A byte is a number, and minus one when no byte ever arrived, which is how a
+// program tells an empty line from a zero byte and how a guest with nobody
+// typing finishes instead of hanging. A line is Some of its bytes with the
+// terminator consumed, or None at the end of the input.
+
+fn flint_rt_get_byte(): int {
+}
+fn flint_rt_read_line(): Option(string) {
+}
+// This program is run with nothing on its input, so the answer is None and the
+// path a program takes at the end of its input is the one that runs here.
+
+fn read_one(): int {
+    let Some(line) = flint_rt_read_line() else { return 0 - 1; };
+    return flint_rt_str_len(line);
+}
+let nothing_to_read = read_one();
+// minus one: no byte ever arrived
+// The guest and the host both answer None with nobody typing, which is what
+// makes the claim checkable on both machines rather than only this one.
+// ---------------------------------------------------------------------------
 // Functions
 // ---------------------------------------------------------------------------
 // Six parameters fit in six registers. A seventh is refused at compile time.
@@ -291,6 +329,11 @@ assert walk(three) == 3, "a three-cell list";
 assert ((three)[0].tail)[0].head == 2, "the second cell holds two";
 assert tree_depth(build(4), 0) == 4, "a four-deep chain";
 assert written == 3, "three calls, three words";
+assert (replaced)[1] == 99, "the element at the index is the new value";
+assert (replaced)[0] == 10, "the elements before it are kept";
+assert put_len == 3, "the rebuilt block holds as many as it was given";
+assert untouched == 20, "the block it was given is untouched";
+assert nothing_to_read == 0 - 1, "the end of the input is None, not an empty line";
 // ---------------------------------------------------------------------------
 // What is absent from the grammar
 // ---------------------------------------------------------------------------

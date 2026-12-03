@@ -137,14 +137,16 @@ page = """<!DOCTYPE html>
   <p>Flint looks like TypeScript and behaves like neither it nor Rust. It compiles to
   <b>freestanding x86-64 machine code</b>: no operating system, no libc, one megabyte
   of static memory, no garbage collector.</p>
-  <p>Six rules do most of the work. Values are immutable, so there is no assignment and
+  <p>Seven rules do most of the work. Values are immutable, so there is no assignment and
   a record that changes is a new record. Every condition is a bool, so there is no
   truthiness and no coercion. Failures are traps that report, not values that wrap.
   Absence is a value: <b>None</b> carries nothing, and its payload is reachable only
   through <b>Some</b>. A program runs in the order it is written, so a bridge call
   that prints prints where the expression is written. And a path that answers nothing
   leaves with a bare <b>return</b>, which is what lets the absent branch of a read
-  go somewhere.</p>
+  go somewhere. And a block a program wants to change is rebuilt by the runtime,
+  which holds the index for the one element, because a rebuild that walks the block
+  needs a start index and the one that was searched for is a different one.</p>
   <p>A record may name itself, which is how a list and a tree are written. The
   self-reference is cut at the declaration rather than unfolded, so a walk goes as deep
   as the program goes and no further.</p>

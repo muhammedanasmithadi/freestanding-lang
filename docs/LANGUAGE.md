@@ -199,9 +199,16 @@ side has no fields to read.
 | The negation of the minimum quiet integer | `flint: integer overflow` | 134 |
 
 One measured number a user needs: one frame is 40 bytes for a function that
-holds a parameter, so a 32 KiB stack carries about 680 frames. The number is
-measured, not derived, because `flint_main` and the program's own `main` take
-frames of their own before the recursion starts.
+holds a parameter, so the stack a program is given carries about 3,400 frames,
+and the host and the guest agree at the floor. The number is measured, not
+derived, because `flint_main` and the program's own `main` take frames of their
+own before the recursion starts.
+
+The guest stack is a static array in `.bss`, and a program's share of it is
+`FLINT_STACK_CAPACITY`. The two move together: a capacity larger than the array
+wraps the subtraction that places the floor, the floor lands above the stack, and
+the guard fires almost at once. What the array holds past the capacity is the room
+the trap path needs to report.
 | A string index outside the string | `flint: index out of range` | 134 |
 | An arena allocation that does not fit | `flint: the arena is exhausted` | 134 |
 
@@ -263,6 +270,9 @@ so a block is a list of words and not a list of bytes.
 | `[a, b, c]` | A block of three values, in the arena |
 | `xs[i]` | The value at index `i`, or a trap when `i` is out of range |
 | `xs == ys` | True when both hold the same number of values and every pair is equal |
+| `flint_rt_block_put(xs, i, v)` | A new block with element `i` replaced, and `xs` untouched |
+| `flint_rt_block_append(xs, v)` | A new block one longer, with `v` at the end |
+| `flint_rt_block_len(xs)` | How many values the block holds |
 
 Three consequences follow from the shape. One block holds one type, so
 `[1, "two"]` is refused at the literal rather than coerced. An index is checked
@@ -273,6 +283,14 @@ call the two unequal.
 
 An empty block needs its type from the annotation, as in `let empty: [int] = []`,
 because an empty literal has nothing to infer from.
+
+A block a program wants to change is rebuilt, and `flint_rt_block_put` answers
+with one element replaced and the block it was given untouched. The index is the
+runtime's to hold, because a rebuild that walks the block needs a start index and
+the index that was searched for is not the index the walk starts at: passing the
+wrong one drops every element before it and answers a plausible number. That
+mistake was written three times before the runtime held the index, and an index
+outside the block traps rather than answering with the block unchanged.
 
 ## The port
 
