@@ -542,7 +542,7 @@ impl Checker {
                 Some(Type::Never) | None => {
                     self.diag(
                         Code::UnknownTypeName,
-                        "None has no payload, so a type must name what it holds",
+                        "`None` carries nothing, and nothing here names what it can hold. Write the type: a `let` annotation such as `let x: Option(int) = None`, a parameter of that type, or the annotation on a block that holds it",
                         *pos,
                     );
                     Type::Never
@@ -905,7 +905,16 @@ impl Checker {
             Type::Array(inner) => Some(&**inner),
             _ => None,
         });
+        // A `None` is skipped until some other element names the type, so a
+        // block of options infers from whichever element carries one. The
+        // skipped ones are checked afterwards, against the type their block
+        // settled on.
+        let mut deferred: Vec<&Expr> = Vec::new();
         for item in elements {
+            if element.is_none() && wanted.is_none() && matches!(item, Expr::None { .. }) {
+                deferred.push(item);
+                continue;
+            }
             let found = match &element {
                 Some(want) => self.check_expr(item, ctx.expecting(want)),
                 None => match wanted {
@@ -925,6 +934,19 @@ impl Checker {
                     }
                 }
                 None => element = Some(found),
+            }
+        }
+        if let Some(found) = &element {
+            for item in &deferred {
+                let got = self.check_expr(item, ctx.expecting(found));
+                if !Type::assignable(&got, found) {
+                    self.diag(
+                        Code::ArrayElementTypeMismatch,
+                        format!("one block holds one type, found {found} and {got}"),
+                        pos,
+                    );
+                    return Type::Never;
+                }
             }
         }
         let inner = match element {

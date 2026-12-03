@@ -253,7 +253,8 @@ fn a_record_literal_names_every_field_once() {
 fn a_function_may_call_one_declared_later() {
     let (out, status) = run(
         "forward",
-        &format!("{PRELUDE}fn main(): unit {{ show(\"later\", other(1)); }}\nfn other(x: int): int {{ return x + 41; }}\nmain();\n"),
+        &format!("{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ show(\"later\", other(1)); }}\nfn other(x: int): int {{ return x + 41; }}\nmain();\n"),
     );
     assert_eq!(status, 0, "{out}");
     assert_eq!(out, "later=42\n");
@@ -744,7 +745,8 @@ fn the_assertion_suite_holds_every_invariant_it_states() {
 #[test]
 fn an_assertion_that_does_not_hold_names_what_it_expected() {
     let src = format!(
-        "{PRELUDE}fn main(): unit {{ assert 1 + 1 == 3, \"one plus one is two\"; }}\nmain();\n"
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ assert 1 + 1 == 3, \"one plus one is two\"; }}\nmain();\n"
     );
     let (out, status) = run("assertbad", &src);
     assert_eq!(status, 134, "{out}");
@@ -755,7 +757,10 @@ fn an_assertion_that_does_not_hold_names_what_it_expected() {
 fn an_assertion_whose_condition_is_not_a_bool_is_refused() {
     let (out, status) = check(
         "assertcond",
-        &format!("{PRELUDE}fn main(): unit {{ assert 1, \"not a bool\"; }}\nmain();\n"),
+        &format!(
+            "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ assert 1, \"not a bool\"; }}\nmain();\n"
+        ),
     );
     assert_ne!(status, 0, "{out}");
     assert!(out.contains("the condition of an assert"), "{out}");
@@ -765,7 +770,10 @@ fn an_assertion_whose_condition_is_not_a_bool_is_refused() {
 fn an_assertion_whose_message_is_not_a_string_is_refused() {
     let (out, status) = check(
         "assertmsg",
-        &format!("{PRELUDE}fn main(): unit {{ assert 1 == 1, 42; }}\nmain();\n"),
+        &format!(
+            "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ assert 1 == 1, 42; }}\nmain();\n"
+        ),
     );
     assert_ne!(status, 0, "{out}");
     assert!(
@@ -959,7 +967,10 @@ fn main(): unit {{ let z = -0.0; }}\nmain();\n"
 fn an_int_and_a_float_do_not_mix_without_a_conversion_written_down() {
     let (out, status) = check(
         "floatmix",
-        &format!("{PRELUDE}fn main(): unit {{ let x = 1 + 2.5; }}\nmain();\n"),
+        &format!(
+            "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let x = 1 + 2.5; }}\nmain();\n"
+        ),
     );
     assert_ne!(status, 0, "{out}");
     assert!(
@@ -972,7 +983,10 @@ fn an_int_and_a_float_do_not_mix_without_a_conversion_written_down() {
 fn a_float_literal_that_is_not_a_number_the_language_holds_is_refused() {
     let (out, status) = check(
         "floatbad",
-        &format!("{PRELUDE}fn main(): unit {{ let x = 1e400; }}\nmain();\n"),
+        &format!(
+            "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let x = 1e400; }}\nmain();\n"
+        ),
     );
     assert_ne!(status, 0, "{out}");
 }
@@ -1307,7 +1321,8 @@ fn an_if_holding_values_prints_on_one_line() {
     // An arm that holds one expression is a value, not a block. Expanding it
     // made the most common shape of the language unreadable, and the canonical
     // printer is what a formatter and a tutorial both read.
-    let src = format!("{PRELUDE}fn main(): unit {{ let s = if (1 < 0) {{ -1 }} else if (1 == 0) {{ 0 }} else {{ 1 }}; }}\nmain();\n");
+    let src = format!("{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let s = if (1 < 0) {{ -1 }} else if (1 == 0) {{ 0 }} else {{ 1 }}; }}\nmain();\n");
     let (out, status) = run("ifcompact", &src);
     assert_eq!(status, 0, "{out}");
     let path = workspace()
@@ -1447,7 +1462,8 @@ fn a_left_deep_expression_does_not_exhaust_the_compilers_stack() {
     // with no diagnostic, which is the one outcome the language promises never
     // to produce.
     let body = format!(
-        "{PRELUDE}fn main(): unit {{ let x = {}1; }}\nmain();\n",
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let x = {}1; }}\nmain();\n",
         "1 + ".repeat(1500)
     );
     let (out, status) = run("deepadd", &body);
@@ -1459,7 +1475,8 @@ fn a_left_deep_expression_prints_canonically() {
     // The printer walks the same tree, so the canonical form is where the crash
     // showed first for a program that ran.
     let body = format!(
-        "{PRELUDE}fn main(): unit {{ let x = {}1; }}\nmain();\n",
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let x = {}1; }}\nmain();\n",
         "1 + ".repeat(1500)
     );
     let path = workspace()
@@ -1949,4 +1966,61 @@ fn a_bare_return_from_a_function_that_answers_a_value_is_refused() {
     let (out, status) = check("bare_return_value", &src);
     assert_ne!(status, 0, "{out}");
     assert!(out.contains("must answer"), "{out}");
+}
+
+#[test]
+fn a_block_of_options_takes_its_element_type_from_the_element_that_names_one() {
+    // `[None, Some(1)]` holds one type, and one of its elements names it. A
+    // block literal's element type used to come from its first element alone,
+    // so a leading `None` left the whole block with nothing to be.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{\n\
+         \x20 let xs: [Option(int)] = [None, Some(1), None];\n\
+         \x20 show(\"len\", flint_rt_block_len(xs));\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("block_of_options", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["len=3"],
+        "{out}"
+    );
+    let inferred = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{\n\
+         \x20 let ys = [None, Some(2)];\n\
+         \x20 let n = flint_rt_block_len(ys);\n\
+         \x20 show(\"len\", n);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("block_of_options_inferred", &inferred);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["len=2"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_none_whose_payload_nothing_names_is_told_where_to_write_it() {
+    // A `None` is typed by what the surrounding program names. When nothing
+    // reachable names it, the message has to say so and say what to write,
+    // because "None has no payload" reads like a rule about None rather than a
+    // hole in this one place.
+    let src = format!(
+        "{PRELUDE}fn flint_rt_block_len(b: [never]): int {{}}
+fn main(): unit {{ let x = None; }}\nmain();\n"
+    );
+    let (out, status) = check("none_unnamed", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("Option("), "{out}");
 }
