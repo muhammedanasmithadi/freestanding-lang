@@ -326,8 +326,11 @@ impl Printer {
                 self.out.push('\n');
             }
             Stmt::Return { value, .. } => {
-                self.out.push_str("return ");
-                self.expr(value, 0);
+                self.out.push_str("return");
+                if let Some(value) = value {
+                    self.out.push(' ');
+                    self.expr(value, 0);
+                }
                 self.out.push_str(";\n");
             }
             Stmt::Expr(expr) => {

@@ -282,7 +282,7 @@ impl Checker {
                 let _ = self.check_expr(body, Ctx::new());
                 self.scopes.pop();
             }
-            Stmt::Return { value, pos } => self.check_return(value, *pos, ctx),
+            Stmt::Return { value, pos } => self.check_return(value.as_ref(), *pos, ctx),
             Stmt::Expr(expr) => {
                 self.check_expr(expr, ctx.untyped());
             }
@@ -303,7 +303,7 @@ impl Checker {
                     ty = self.check_expr(expr, inner);
                 }
                 Stmt::Return { value, pos } => {
-                    self.check_return(value, *pos, ctx);
+                    self.check_return(value.as_ref(), *pos, ctx);
                     if is_last {
                         ty = Type::Never;
                     }
@@ -470,7 +470,24 @@ impl Checker {
         );
     }
 
-    fn check_return(&mut self, value: &Expr, pos: Pos, ctx: Ctx<'_>) {
+    fn check_return(&mut self, value: Option<&Expr>, pos: Pos, ctx: Ctx<'_>) {
+        // A return with no value is the unit path. It is allowed only where the
+        // function answers unit, because a function that answers a value has
+        // nothing to leave with.
+        let Some(value) = value else {
+            match ctx.ret {
+                Some(Type::Unit) => {}
+                Some(want) => self.diag(
+                    Code::ReturnTypeMismatch,
+                    format!(
+                        "a bare return leaves a function that answers {want}, and it must answer one"
+                    ),
+                    pos,
+                ),
+                None => {}
+            }
+            return;
+        };
         let got = match ctx.ret {
             Some(want) => self.check_expr(value, ctx.expecting(want)),
             None => self.check_expr(value, ctx.untyped()),

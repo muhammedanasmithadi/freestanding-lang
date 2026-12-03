@@ -231,8 +231,12 @@ pub enum Stmt {
         body: Box<Expr>,
         pos: Pos,
     },
+    /// A return. The value is absent when the function answers unit, which is
+    /// the one path a program has for leaving a unit branch: there is no unit
+    /// literal, and returning the answer of a call that happens to be unit reads
+    /// as though it meant that call's value.
     Return {
-        value: Expr,
+        value: Option<Expr>,
         pos: Pos,
     },
     /// A counted loop. The counter is read-only inside the body and is not a

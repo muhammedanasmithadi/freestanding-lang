@@ -1913,3 +1913,40 @@ fn a_node_cannot_hold_itself_because_a_value_cannot_name_an_identity() {
     assert_ne!(status, 0, "{out}");
     assert!(out.contains("`a` is not declared"), "{out}");
 }
+
+#[test]
+fn a_function_that_answers_unit_may_leave_with_a_bare_return() {
+    // A unit path has to be able to leave. `return 0;` is a type error, and
+    // there is no unit literal, so the only escape has been to return the value
+    // of a call that answers unit, which reads as "return the newline".
+    let src = format!(
+        "{PRELUDE}fn pick(n: int): unit {{\n\
+         \x20 if n > 0 {{ return; }};\n\
+         \x20 say(\"none\");\n\
+         }}\n\
+         fn main(): unit {{\n\
+         \x20 pick(1);\n\
+         \x20 pick(0);\n\
+         }}\n\
+         main();\n"
+    );
+    let (out, status) = run("unit_return", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        vec!["none"],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_bare_return_from_a_function_that_answers_a_value_is_refused() {
+    // The bare return is the unit path only. A function that answers something
+    // has no value to leave with.
+    let src = format!("{PRELUDE}fn f(): int {{ return; }}\n");
+    let (out, status) = check("bare_return_value", &src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("must answer"), "{out}");
+}

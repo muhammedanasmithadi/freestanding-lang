@@ -759,7 +759,7 @@ fn need_block(stmts: &[Stmt]) -> usize {
         .iter()
         .map(|stmt| match stmt {
             Stmt::Let { init, .. } => need_expr(init),
-            Stmt::Return { value, .. } => need_expr(value),
+            Stmt::Return { value, .. } => value.as_ref().map_or(0, need_expr),
             Stmt::Expr(expr) => need_expr(expr),
             Stmt::Assert { cond, message, .. } => need_expr(cond).max(need_expr(message)),
             Stmt::Use { .. } => 0,
@@ -1035,7 +1035,14 @@ impl Emitter<'_> {
                     // return type, which is what tells a record spread which
                     // layout to lay its fields out in.
                     let want = self.writing_ret.clone();
-                    let _ = self.expr(value, want.as_ref(), depth);
+                    match value {
+                        Some(value) => {
+                            let _ = self.expr(value, want.as_ref(), depth);
+                        }
+                        // A unit answer is the word the language already uses
+                        // for it, and a caller of a unit function never reads it.
+                        None => self.line("xorl %eax, %eax"),
+                    }
                     let _ = pos;
                     self.line("leave");
                     self.line("ret");
@@ -2829,7 +2836,9 @@ impl Emitter<'_> {
                     last = Type::Unit;
                 }
                 Stmt::Return { value, .. } => {
-                    last = self.infer_in(value, &scopes);
+                    last = value
+                        .as_ref()
+                        .map_or(Type::Unit, |value| self.infer_in(value, &scopes));
                     if is_last {
                         return Type::Never;
                     }

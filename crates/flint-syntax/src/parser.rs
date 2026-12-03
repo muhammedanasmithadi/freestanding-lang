@@ -278,7 +278,13 @@ impl Parser {
 
     fn parse_return(&mut self) -> Result<Stmt, ParseError> {
         let pos = self.bump().pos;
-        let value = self.parse_expr()?;
+        // `return;` is the unit path, so a return with no expression is a
+        // statement rather than an error.
+        let value = if self.at(Tok::Semi) {
+            None
+        } else {
+            Some(self.parse_expr()?)
+        };
         self.expect(Tok::Semi, "';'")?;
         Ok(Stmt::Return { value, pos })
     }
