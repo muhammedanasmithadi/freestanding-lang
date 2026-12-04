@@ -560,6 +560,18 @@ The runtime bridge is in scope as well, so a program does not write
 answers with is the one the runtime table carries, and a program that writes
 the declaration down is checked against the same table.
 
+`examples/design/prelude.fl` is the shared file that refusal makes a contract.
+It holds eight output helpers -- `nl`, `sp`, `say`, `label`, `show`, `yes`,
+`show_b`, `show_f` -- and seventy-nine of the ninety-one programs in the corpus
+import them. It held five until the corpus measured what it still rewrote:
+thirty-one files spelled `nl` out, twenty-nine spelled `label`, twenty-seven
+spelled `show` and `yes`, and one name blocked most of them. The four files
+whose `show` meant something else now call their own helper `put_line` or
+`put_i`, and the two that wanted a labelled bool call it `show_b`, which the
+prelude already holds. `use` merges a whole file, so a shared file owns its
+names and an importer spell a helper of its own only under a name the shared
+file does not.
+
 ## Assertions
 
 A program checks itself, and a message travels with the check so a failure says
