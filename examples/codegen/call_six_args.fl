@@ -1,19 +1,4 @@
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn label(s: string): unit {
-    flint_rt_put_str(s);
-    flint_rt_put_str("=");
-}
-fn yes(b: bool): unit {
-    flint_rt_put_bool(b);
-    nl();
-}
-fn show(s: string, v: int): unit {
-    label(s);
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn words(s: string): unit {
     flint_rt_put_str(s);
     nl();

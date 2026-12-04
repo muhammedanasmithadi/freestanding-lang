@@ -528,6 +528,19 @@ The canonical print shows the file as it was written, with its uses, so a round
 trip through the printer reproduces the `use` a program started from. The
 expansion happens before anything checks or emits, so by the time a type is
 resolved a program is one flat tree.
+
+That refusal is what makes a shared file a naming contract. `use` lays the used
+file's declarations beside this file's own in one scope, so a program that wants
+a helper under a name the shared file holds cannot import it: the two are the
+same name in one scope, and the language refuses rather than picking. A shared
+file therefore owns its names, and the corpus agrees on what they mean.
+`examples/design/prelude.fl` holds eight output helpers -- `nl`, `sp`, `say`,
+`label`, `show`, `yes`, `show_b`, `show_f` -- and seventy-nine of ninety-one
+programs import them. A program that wants a labelled bool prints it with
+`show_b`; a program that wants `show` to mean a bare integer calls its own
+helper `put_line` and still imports the rest. Widening that file is not free: an
+entry added to it is a name every importer now shares, and five files that had
+spelled `show_f` out longhand became duplicate declarations the day it joined.
 ## Assertions
 
 A program checks itself, and a message travels with the check so a failure says

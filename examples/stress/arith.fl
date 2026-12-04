@@ -1,14 +1,8 @@
 // Arithmetic edge cases against the C oracle, so a rounding or a rounding
 // direction cannot drift without a test failing.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(v: int): unit {
+use "../design/prelude.fl";
+fn put_line(v: int): unit {
     flint_rt_put_i64(v);
     nl();
 }

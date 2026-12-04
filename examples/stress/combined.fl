@@ -4,6 +4,7 @@
 // alone and wrong beside another. Every value it answers is asserted, and the
 // same program runs on the host and boots on a guest with no operating system.
 
+use "../design/prelude.fl";
 type Leaf = { v: int, tag: string };
 type Mid = { leaf: Leaf, note: Option(int) };
 type Top = { mid: Mid, items: [int], flags: [string] };
@@ -46,12 +47,6 @@ fn string_build(n: int, s: string): string {
         return s;
     };
     return string_build(n - 1, s + "x");
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    flint_rt_put_byte(10);
 }
 fn main(): unit {
     let t = build_top(5);

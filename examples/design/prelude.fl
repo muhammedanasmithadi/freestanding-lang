@@ -1,29 +1,51 @@
-// The declarations every example and every port needs, written down once.
+// The output helpers every example and every port needs, written down once.
 //
 // A program that uses this file writes its own output helpers beside them. The
 // runtime symbols themselves need no declaration, because the runtime table is
 // in scope, so this file exists for the helpers a program writes in terms of
 // them rather than for the bridge.
+//
+// Eight helpers, because eight is what the corpus rewrites. The rest of the
+// duplication measured across ninety-one programs is a pair of names for one
+// helper or a shape two or three programs want, and neither of those is worth
+// a slot here. An entry with no second caller is a guess about the future.
+//
+// `use` merges the whole file, so a program that wants a helper of its own
+// under one of these eight names cannot import this one. That is the rule that
+// keeps the names unambiguous: the four files that wanted `show` to mean a bare
+// integer call it `put_line` instead, and the two that wanted it to mean a bool
+// call it `show_b`, which this file already holds.
 
 fn nl(): unit {
     flint_rt_put_byte(10);
+}
+fn sp(): unit {
+    flint_rt_put_byte(32);
 }
 fn say(s: string): unit {
     flint_rt_put_str(s);
     nl();
 }
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
+fn label(s: string): unit {
+    flint_rt_put_str(s);
     flint_rt_put_str("=");
+}
+fn show(s: string, v: int): unit {
+    label(s);
     flint_rt_put_i64(v);
     nl();
 }
-fn show_b(label: string, v: bool): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(if (v) { 1 } else { 0 });
+fn yes(b: bool): unit {
+    flint_rt_put_bool(b);
     nl();
 }
-fn sp(): unit {
-    flint_rt_put_byte(32);
+fn show_b(s: string, v: bool): unit {
+    label(s);
+    flint_rt_put_bool(v);
+    nl();
+}
+fn show_f(s: string, v: float): unit {
+    label(s);
+    flint_rt_put_str(flint_rt_text_of_f(v));
+    nl();
 }

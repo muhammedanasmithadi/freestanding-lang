@@ -1,15 +1,4 @@
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn label(s: string): unit {
-    flint_rt_put_str(s);
-    flint_rt_put_str("=");
-}
-fn show(s: string, v: bool): unit {
-    label(s);
-    flint_rt_put_bool(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Point = { x: int, y: int };
 type Person = { name: string, age: int };
 type Line = { from: Point, to: Point };
@@ -25,12 +14,12 @@ let bob: Person = { name: "Bob", age: 34 };
 let flat: Line = { from: origin, to: origin };
 let flat_again: Line = { from: other, to: other };
 let tilted: Line = { from: origin, to: moved };
-show("equal_points", origin == other);
-show("one_field_differs", origin == moved);
-show("nested_record_equal", flat == flat_again);
-show("nested_record_differs", flat == tilted);
-show("string_field_equal", ana == antoo);
-show("string_field_differs", ana == bob);
-show("through_a_call", same_line(flat, tilted));
-show("not_equal", origin != moved);
-show("not_equal_on_equal", origin != other);
+show_b("equal_points", origin == other);
+show_b("one_field_differs", origin == moved);
+show_b("nested_record_equal", flat == flat_again);
+show_b("nested_record_differs", flat == tilted);
+show_b("string_field_equal", ana == antoo);
+show_b("string_field_differs", ana == bob);
+show_b("through_a_call", same_line(flat, tilted));
+show_b("not_equal", origin != moved);
+show_b("not_equal_on_equal", origin != other);

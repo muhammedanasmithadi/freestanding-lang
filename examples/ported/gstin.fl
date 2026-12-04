@@ -10,13 +10,11 @@
 // The language has no loop and no string comparison, so both walks are
 // recursive and every character test works on the byte the string holds.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
+use "../design/prelude.fl";
 fn space(): unit {
     flint_rt_put_byte(32);
 }
-fn show(v: int): unit {
+fn put_i(v: int): unit {
     flint_rt_put_i64(v);
 }
 // normalize: skip the leading spaces, then read the fifteen characters that
@@ -201,19 +199,19 @@ fn verdict(s: string): Verdict {
 
 fn row(s: string): unit {
     let v = verdict(s);
-    show(v.valid);
+    put_i(v.valid);
     space();
-    show(v.code);
+    put_i(v.code);
     space();
-    show(v.checksum);
+    put_i(v.checksum);
     space();
-    show(v.len);
+    put_i(v.len);
     space();
-    show(v.state);
+    put_i(v.state);
     space();
-    show(v.entity);
+    put_i(v.entity);
     space();
-    show(v.last);
+    put_i(v.last);
     nl();
 }
 fn main(): unit {

@@ -1,12 +1,12 @@
 fn id(x: int): int {
     return x;
 }
-fn show(v: int): unit {
+fn put_line(v: int): unit {
     flint_rt_put_i64(v);
     flint_rt_put_byte(10);
 }
 fn main(): unit {
     let a = -9223372036854775807 - 1;
-    show(a / -1);
+    put_line(a / -1);
 }
 main();
