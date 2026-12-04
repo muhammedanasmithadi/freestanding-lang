@@ -1,15 +1,11 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-words("!true");
+say("!true");
 yes(!true);
-words("!false");
+say("!false");
 yes(!false);
-words("!!true");
+say("!!true");
 yes(!!true);
-words("!(1==2)");
+say("!(1==2)");
 yes(!(1 == 2));
-words("!(1<2)");
+say("!(1<2)");
 yes(!(1 < 2));

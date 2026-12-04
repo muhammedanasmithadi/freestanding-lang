@@ -1,8 +1,4 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 fn total(a: int, b: int, c: int, d: int, e: int, f: int): int {
     return a + b + c + d + e + f;
 }

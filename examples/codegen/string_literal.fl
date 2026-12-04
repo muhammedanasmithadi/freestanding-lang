@@ -1,7 +1,3 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-words("a string literal");
-words("with \"quotes\" and a \\ backslash");
+say("a string literal");
+say("with \"quotes\" and a \\ backslash");

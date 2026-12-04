@@ -1,7 +1,3 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 show("before", 1);
 show("sum", 9223372036854775807 + 1);

@@ -1,8 +1,4 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 type Point = { x: int, y: int };
 let p: Point = { x: 3, y: 4 };
 show("x", p.x);

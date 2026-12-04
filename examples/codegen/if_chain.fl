@@ -1,8 +1,4 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 fn classify(n: int): string {
     if (n < 0) {
         return "negative";
@@ -12,6 +8,6 @@ fn classify(n: int): string {
         return "positive";
     }
 }
-words(classify(-4));
-words(classify(0));
-words(classify(7));
+say(classify(-4));
+say(classify(0));
+say(classify(7));

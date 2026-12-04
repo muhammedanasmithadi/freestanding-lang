@@ -34,14 +34,19 @@ RENAME = [
 ]
 
 # files whose `words` is `say`, body for body
-WORDS = sorted(
-    p
-    for p in D.glob("examples/**/*.fl")
-    if p.name != "prelude.fl"
-    and "use \"" not in p.read_text()
-    and re.search(r"^fn words\(s: string\): unit", p.read_text(), re.M)
-    and "flint_rt_put_str(s);\n    nl();" in p.read_text()
-)
+# The filter is the body and the declaration, and nothing else. It used to also
+# require that the file not import anything, which was true when it was written
+# and stopped being true the moment the sweep gave those files the import, so a
+# tool run after the sweep folded nothing and reported that nothing needed it.
+def spells_words(path):
+    text = path.read_text()
+    return bool(
+        re.search(r"^fn words\(s: string\): unit", text, re.M)
+        and "flint_rt_put_str(s);\n    nl();" in text
+    )
+
+
+WORDS = sorted(p for p in D.glob("examples/**/*.fl") if p.name != "prelude.fl" and spells_words(p))
 
 
 def swap(text, old, new):
@@ -101,8 +106,41 @@ def main():
     print()
     for path in WORDS:
         text = path.read_text()
-        new_text = text.replace("words(", "say(")
-        print(f"  {'folded' if apply else 'would fold':<14} {path.relative_to(D)}: words -> say")
+        # The definition goes and the call sites take the prelude's name, which
+        # is one step rather than two: renaming the definition to `say` first
+        # makes a duplicate declaration in any file that already imports the
+        # prelude, which is all twenty-seven of them now.
+        lines = text.split("\n")
+        start = next(
+            i for i, l in enumerate(lines) if re.match(r"fn words\(s: string\): unit", l)
+        )
+        j, depth = start, 0
+        while j < len(lines):
+            depth += lines[j].count("{") - lines[j].count("}")
+            j += 1
+            if depth == 0:
+                break
+        del lines[start:j]
+        new_text = "\n".join(lines).replace("words(", "say(")
+        # the fold computes the new text and prints, and for a while that was all
+        # it did: the twenty-seven files kept their own `words` beside the
+        # prelude's `say` and a commit claimed otherwise. A tool that describes a
+        # change and does not make it is worse than one that is not there.
+        before = run(path)
+        if apply:
+            path.write_text(new_text)
+            after = run(path)
+        else:
+            after = before
+        if before != after:
+            print(f"  KEPT {path.relative_to(D)}: the fold changes the answer")
+            if apply:
+                path.write_text(text)
+            continue
+        print(
+            f"  {'folded' if apply else 'would fold':<14} {path.relative_to(D)}: "
+            f"words -> say"
+        )
     print(f"\n{len(RENAME)} renames, {len(WORDS)} words folds")
     if not apply:
         print("pass --apply to write")

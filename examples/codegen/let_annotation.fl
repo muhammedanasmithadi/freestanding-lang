@@ -1,9 +1,5 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 let x: int = 5;
 let name: string = "annotated";
 show("x", x);
-words(name);
+say(name);

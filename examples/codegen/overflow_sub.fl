@@ -1,8 +1,4 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 let m = 0 - 9223372036854775807 - 1;
 show("before", 1);
 show("difference", m - 1);

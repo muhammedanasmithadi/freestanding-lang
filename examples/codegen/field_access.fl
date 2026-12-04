@@ -1,8 +1,4 @@
 use "../design/prelude.fl";
-fn words(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 type Nested = { z: int };
 let p = { x: 1, y: { z: 9 } };
 show("x", p.x);
