@@ -541,6 +541,16 @@ programs import them. A program that wants a labelled bool prints it with
 helper `put_line` and still imports the rest. Widening that file is not free: an
 entry added to it is a name every importer now shares, and five files that had
 spelled `show_f` out longhand became duplicate declarations the day it joined.
+
+Two limits follow from the same rule, and both are measured rather than argued.
+The expansion is a walk and not a set, so two files that both use a third are
+refused with the duplicate that results, which means a program cannot import the
+prelude and any module that also imports it, and a shared file cannot itself
+import another. And a `use` is expanded before anything checks, so a `use`
+written inside a block is legal as a statement and inert as an import: the
+expander looks at the top level only, so such a program runs with no error and
+without the names it asked for. `scripts/modules-check.py` pins both, so a change
+to either is a decision with a diff.
 ## Assertions
 
 A program checks itself, and a message travels with the check so a failure says
