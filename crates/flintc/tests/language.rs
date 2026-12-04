@@ -663,6 +663,57 @@ fn a_cycle_of_files_reports_the_chain_rather_than_never_ending() {
 }
 
 #[test]
+fn a_use_failure_names_the_file_that_wrote_the_use() {
+    // A cycle through a library closes in the library, and a diagnostic that
+    // names the file the driver was given sends a reader to a line that holds
+    // neither the `use` nor the reason. This reported `root.fl: 5:1:` for a
+    // `use` written on line 3 of the library, which is a different file.
+    let dir = tempdir("usefile");
+    std::fs::write(
+        dir.join("root.fl"),
+        "let pad = 1;\nlet pad2 = 2;\nlet pad3 = 3;\nlet pad4 = 4;\nuse \"lib.fl\";\nfn main(): unit {}\nmain();\n",
+    )
+    .expect("root writes");
+    std::fs::write(
+        dir.join("lib.fl"),
+        "let one = 1;\nlet two = 2;\nuse \"root.fl\";\nfn x(): int { return 1; }\n",
+    )
+    .expect("lib writes");
+    let (out, status) = run_in(
+        &dir,
+        "root",
+        &fs::read_to_string(dir.join("root.fl")).expect("read"),
+    );
+    assert_ne!(status, 0, "{out}");
+    // The line is the library's, and the file is the library's.
+    assert!(out.contains("lib.fl:3,1"), "{out}");
+    assert!(!out.contains("root.fl:5"), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_use_that_cannot_be_read_names_the_file_that_wrote_it() {
+    // The unreadable file is named by the `use` that named it, and the position
+    // is where that `use` is written, which is in the used file and not in the
+    // root.
+    let dir = tempdir("usemissing");
+    std::fs::write(
+        dir.join("lib.fl"),
+        "use \"gone.fl\";\nfn x(): int { return 1; }\n",
+    )
+    .expect("lib writes");
+    let (out, status) = run_in(
+        &dir,
+        "root",
+        "use \"lib.fl\";\nfn main(): unit {}\nmain();\n",
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("lib.fl:1,1"), "{out}");
+    assert!(out.contains("cannot read gone.fl"), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn the_canonical_print_keeps_the_use_it_started_from() {
     // The printer shows the file as written, so a round trip through it
     // reproduces the use rather than the statements it expanded into.

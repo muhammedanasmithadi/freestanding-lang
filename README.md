@@ -894,9 +894,18 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
 | `scripts/corpus-check.py` | 84 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 40 | The expression parser's ceiling, and 21 adversarial inputs |
+| `scripts/modules-check.py` | 24 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
 
 Each exits nonzero when a probe fails, which was verified by breaking one
 expectation on purpose and watching the gate report `19/22 clean`.
+
+`modules-check.py` was verified by breaking two things, because one break only
+proves the message format. A `use` failure that named the file the driver was
+given instead of the file that wrote the `use` failed one probe, and a `use`
+that resolved against the working directory instead of the using file's
+directory failed two more. Two answers in it are recorded rather than endorsed:
+a diamond is refused as a duplicate declaration, and a `use` written inside a
+block is silently inert.
 
 These four suites found the match-subject slot collision, the loop frame
 reservation two words short, the evaluation-order break, and the 52-term ceiling

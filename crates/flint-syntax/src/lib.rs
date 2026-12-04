@@ -38,6 +38,11 @@ impl std::error::Error for FlintError {}
 /// A file a `use` cannot name, or a chain of them that includes this one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseError {
+    /// The file that wrote the `use` that failed, which is not always the file
+    /// the driver was given: a cycle through a third file closes in the third
+    /// one, and a diagnostic naming the root sends a reader to a line that holds
+    /// neither the `use` nor the reason.
+    pub path: String,
     /// Where the `use` that failed is written.
     pub pos: Pos,
     /// What is wrong with the file or the chain.
@@ -46,7 +51,11 @@ pub struct UseError {
 
 impl fmt::Display for UseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}: {}", self.pos.line, self.pos.col, self.message)
+        write!(
+            f,
+            "{}:{},{}: {}",
+            self.path, self.pos.line, self.pos.col, self.message
+        )
     }
 }
 
@@ -111,8 +120,13 @@ fn expand(
             None => std::path::PathBuf::from(path),
         };
         let canonical = std::fs::canonicalize(&used).unwrap_or_else(|_| used.clone());
+        // Both failures name the file that wrote the `use`, which is `from`: the
+        // cycle closes here and the unreadable file is named here, and a reader
+        // must be sent to this file's line rather than the root's.
+        let written_in = from.display().to_string();
         if open.contains(&canonical) {
             return Err(UseError {
+                path: written_in,
                 pos: *pos,
                 message: format!(
                     "`use \"{path}\"` is a cycle, and the chain through it never ends"
@@ -121,6 +135,7 @@ fn expand(
             .into());
         }
         let source = std::fs::read_to_string(&used).map_err(|err| UseError {
+            path: written_in,
             pos: *pos,
             message: format!("cannot read {path}: {err}"),
         })?;

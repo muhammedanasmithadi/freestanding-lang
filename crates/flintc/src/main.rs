@@ -65,7 +65,10 @@ struct Options {
 fn read_program(path: &Path) -> Result<flint_syntax::Program, String> {
     let source =
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    let program = parse_source(&source).map_err(|err| err.to_string())?;
+    // The string this returns is a whole line, because a diagnostic from a `use`
+    // names the file that wrote the `use` and not the file the driver was given,
+    // and a caller that prefixes the root again would name a path twice.
+    let program = parse_source(&source).map_err(|err| format!("{}: {err}", path.display()))?;
     flint_syntax::resolve_uses(&program, path).map_err(|err| err.to_string())
 }
 
@@ -669,7 +672,10 @@ fn run() -> ExitCode {
                 }
             }
             Err(message) => {
-                eprintln!("{}: {message}", path.display());
+                // read_program returns a whole line: it carries its own path,
+                // because a diagnostic from a `use` is about the file that wrote
+                // it and not about the file the driver was given.
+                eprintln!("{message}");
                 ExitCode::FAILURE
             }
         },
@@ -685,7 +691,8 @@ fn run() -> ExitCode {
             match assembly_of(&path) {
                 Err(message) if message.is_empty() => ExitCode::FAILURE,
                 Err(message) => {
-                    eprintln!("{}: {message}", path.display());
+                    // A whole line from read_program, which carries its own path.
+                    eprintln!("{message}");
                     ExitCode::FAILURE
                 }
                 Ok(text) => {
