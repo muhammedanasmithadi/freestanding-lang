@@ -48,7 +48,7 @@ else
 fi
 
 step "check 2: the combined program runs on the host"
-./target/debug/flintc "$PROGRAM" --run >"$WORK/host" 2>"$WORK/host.err"
+./target/debug/flintc "$PROGRAM" --run >"$WORK/host" 2>"$WORK/host.err" </dev/null
 host_status=$?
 if [ "$host_status" != 0 ]; then
     report bad "the program exits $host_status on the host"
@@ -71,7 +71,7 @@ if [ ! -f "$WORK/combined.elf" ]; then
     sed 's/^/     /' "$WORK/emit.err" "$WORK/as.err" "$WORK/ld.err" | head -8
     exit 1
 fi
-./target/debug/flint-kvm "$WORK/combined.elf" >"$WORK/guest" 2>"$WORK/guest.err"
+./target/debug/flint-kvm "$WORK/combined.elf" >"$WORK/guest" 2>"$WORK/guest.err" </dev/null
 guest_status=$?
 if [ "$guest_status" != 0 ]; then
     report bad "the guest exits $guest_status"

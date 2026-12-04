@@ -29,7 +29,8 @@ def probe(name, body, want_status):
     try:
         r = subprocess.run(
             [str(D / "target" / "debug" / "flintc"), str(path), "--run"],
-            capture_output=True, timeout=60, cwd=str(D), text=True,
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+            cwd=str(D), text=True,
         )
     except subprocess.TimeoutExpired:
         results.append((name, "HANG", ""))

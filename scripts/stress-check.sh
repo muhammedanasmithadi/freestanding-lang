@@ -81,7 +81,7 @@ for source in examples/stress/*.fl; do
     name=$(basename "$source" .fl)
     want=$(want_status "$name")
 
-    "./target/debug/flintc" "$source" --run >"$WORK/$name.host" 2>&1
+    "./target/debug/flintc" "$source" --run >"$WORK/$name.host" 2>&1 </dev/null
     host_status=$?
 
     if [ "$host_status" != "$want" ]; then
@@ -109,7 +109,7 @@ for source in examples/stress/*.fl; do
         target/x86_64-unknown-none/release/libflint_rt.a 2>"$WORK/$name.ld.err" \
         || { report bad "$name does not link"; continue; }
 
-    "./target/debug/flint-kvm" "$image" >"$WORK/$name.guest" 2>"$WORK/$name.guesterr"
+    "./target/debug/flint-kvm" "$image" >"$WORK/$name.guest" 2>"$WORK/$name.guesterr" </dev/null
     guest_status=$?
 
     # A refused program never lowers to an image, so its guest run is the host

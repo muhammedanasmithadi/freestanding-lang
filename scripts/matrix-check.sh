@@ -25,11 +25,18 @@ cargo build -q -p flintc 2>"$WORK/build.err" || {
     sed 's/^/     /' "$WORK/build.err"
     exit 1
 }
-cargo build -q -p flint-rt --target x86_64-unknown-none --no-default-features 2>"$WORK/rt.err" || {
+# The guest archive is built by the script that owns it, because a bare
+# `cargo build -p flint-rt --target x86_64-unknown-none` writes the *debug*
+# archive and leaves the release one this gate links against untouched. This
+# gate wrote the debug archive for months and passed only while some other
+# gate had refreshed the release one, and the first run after anything rebuilt
+# it failed on a link step the gate then blamed on the guest. The failure
+# reads as "the guest disagreed" until the gate checks the step that failed.
+if ! bash scripts/build-guest-archive.sh >/dev/null 2>"$WORK/rt.err"; then
     echo "the guest runtime archive did not build"
     sed 's/^/     /' "$WORK/rt.err"
     exit 1
-}
+fi
 
 DRIVER=./target/debug/flintc
 GUEST=./target/debug/flint-kvm

@@ -53,8 +53,8 @@ for source in $(find examples -name '*.fl' | sort); do
     # The printed copy must answer what the original answered. A diagnostic
     # names the file it came from, and the two files have different names, so
     # the path is normalized out of the comparison.
-    "$DRIVER" "$source" --run >"$WORK/a" 2>&1
-    "$DRIVER" "$copy" --run >"$WORK/b" 2>&1
+    "$DRIVER" "$source" --run >"$WORK/a" 2>&1 </dev/null
+    "$DRIVER" "$copy" --run >"$WORK/b" 2>&1 </dev/null
     rm -f "$copy"
     if ! cmp -s <(sed "s|$source|X|g" "$WORK/a") <(sed "s|$copy|X|g" "$WORK/b"); then
         printf 'FAIL %s answers differently when printed\n' "$name"

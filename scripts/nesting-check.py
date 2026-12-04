@@ -23,7 +23,8 @@ def run(name, body, expect):
     try:
         r = subprocess.run(
             [str(D / "target" / "debug" / "flintc"), str(path), "--run"],
-            capture_output=True, timeout=180, cwd=str(D), text=True,
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=180,
+            cwd=str(D), text=True,
         )
     except subprocess.TimeoutExpired:
         results.append((name, "HANG", ""))

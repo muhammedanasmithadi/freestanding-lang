@@ -54,7 +54,8 @@ def main():
             path.write_text(PRELUDE + "\n" + body + "\n")
             try:
                 r = subprocess.run([str(DRIVER), str(path), "--run"], capture_output=True,
-                                   timeout=300, cwd=str(D), text=True)
+                                   stdin=subprocess.DEVNULL, timeout=300,
+                                   cwd=str(D), text=True)
             except subprocess.TimeoutExpired:
                 print(f"HANG {name}")
                 bad += 1

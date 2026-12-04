@@ -64,7 +64,7 @@ else
 fi
 
 step "check 3: the port matches the module on the host"
-"./target/debug/flintc" examples/ported/gstin.fl --run >"$WORK/host.out" 2>"$WORK/host.err"
+"./target/debug/flintc" examples/ported/gstin.fl --run >"$WORK/host.out" 2>"$WORK/host.err" </dev/null
 host_status=$?
 if [ "$host_status" != "0" ]; then
     report bad "the port refused to build or run"
@@ -85,7 +85,7 @@ ld -e _start --static -o "$WORK/gstin.elf" "$WORK/gstin.o" \
     target/x86_64-unknown-none/release/libflint_rt.a 2>"$WORK/gstin.ld.err" \
     || { report bad "the port does not link"; sed 's/^/     /' "$WORK/gstin.ld.err"; }
 if [ -f "$WORK/gstin.elf" ]; then
-    "./target/debug/flint-kvm" "$WORK/gstin.elf" >"$WORK/guest.out" 2>"$WORK/guest.err"
+    "./target/debug/flint-kvm" "$WORK/gstin.elf" >"$WORK/guest.out" 2>"$WORK/guest.err" </dev/null
     guest_status=$?
     if [ "$guest_status" != "0" ]; then
         report bad "the port did not run on the machine"

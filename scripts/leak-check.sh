@@ -36,7 +36,7 @@ probe() {
     local file="$WORK/$name.fl"
     printf '%s\nmain();\n' "$body" > "$file"
     # The status comes from the driver, never from a pipe.
-    "$DRIVER" "$file" --run >"$WORK/$name.out" 2>&1
+    "$DRIVER" "$file" --run >"$WORK/$name.out" 2>&1 </dev/null
     local status=$?
     probed=$((probed + 1))
     case "$status" in

@@ -85,7 +85,7 @@ for source in examples/codegen/*.fl; do
     if [ -f "$input" ]; then
         ./target/debug/flintc "$source" --run <"$input" >"$WORK/$name.host" 2>&1
     else
-        ./target/debug/flintc "$source" --run >"$WORK/$name.host" 2>&1
+        ./target/debug/flintc "$source" --run >"$WORK/$name.host" 2>&1 </dev/null
     fi
     if ! cmp -s "$expected" "$WORK/$name.host"; then
         report bad "$name prints different bytes on the host than it prints in .expected"
@@ -93,7 +93,7 @@ for source in examples/codegen/*.fl; do
         continue
     fi
 
-    "./target/debug/flint-kvm" $feeds "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr"
+    "./target/debug/flint-kvm" $feeds "$image" >"$WORK/$name.run" 2>"$WORK/$name.runerr" </dev/null
     status=$?
     want=0
     case " division_by_zero remainder_by_zero overflow_add overflow_mul overflow_sub stack_overflow " in
@@ -138,12 +138,12 @@ cat >"$WORK/spin.fl" <<'EOF'
 fn spin(n: int): int { if n == 0 { return 0; } else { return spin(n + 1); } }
 spin(1);
 EOF
-./target/debug/flintc --emit "$WORK/spin.fl" -o "$WORK/spin.s" 2>"$WORK/spin.emit.err"
+./target/debug/flintc --emit "$WORK/spin.fl" -o "$WORK/spin.s" 2>"$WORK/spin.emit.err" </dev/null
 if [ -f "$WORK/spin.s" ]; then
     as --64 "$WORK/spin.s" -o "$WORK/spin.o" 2>/dev/null
     ld -e _start --static -o "$WORK/spin.elf" "$WORK/spin.o" \
         target/x86_64-unknown-none/release/libflint_rt.a 2>/dev/null
-    "./target/debug/flint-kvm" "$WORK/spin.elf" >"$WORK/spin.run" 2>"$WORK/spin.err"
+    "./target/debug/flint-kvm" "$WORK/spin.elf" >"$WORK/spin.run" 2>"$WORK/spin.err" </dev/null
     status=$?
     if [ "$status" = "134" ] && grep -q "stack is exhausted" "$WORK/spin.run"; then
         report ok "a never returning recursion is stopped by the stack guard at 134"

@@ -169,7 +169,8 @@ def classify(source):
     path.write_text(PRELUDE + "\nfn main(): unit {\n" + body + "\n}\nmain();\n")
     try:
         r = subprocess.run([str(DRIVER), str(path), "--run"], capture_output=True,
-                           timeout=300, cwd=str(D), text=True)
+                           stdin=subprocess.DEVNULL, timeout=300,
+                           cwd=str(D), text=True)
     except subprocess.TimeoutExpired:
         return "HANG", ""
     out = (r.stdout + r.stderr).strip()

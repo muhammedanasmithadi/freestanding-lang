@@ -29,14 +29,16 @@ for src in CORPUS:
     rel = src.relative_to(D)
     # claim 1: print, reparse, print again
     r1 = subprocess.run([str(DRIVER), str(src), "--print"], capture_output=True,
-                        timeout=120, cwd=str(D), text=True)
+                        stdin=subprocess.DEVNULL, timeout=120, cwd=str(D),
+                        text=True)
     if r1.returncode != 0:
         drift.append((name, "first print failed", r1.stderr.strip()[:70]))
         continue
     p1 = src.with_name(".roundtrip.fl")
     p1.write_text(r1.stdout)
     r2 = subprocess.run([str(DRIVER), str(p1), "--print"], capture_output=True,
-                        timeout=120, cwd=str(D), text=True)
+                        stdin=subprocess.DEVNULL, timeout=120, cwd=str(D),
+                        text=True)
     if r2.returncode != 0 or r2.stdout != r1.stdout:
         round_trip_fail.append((name, "second print differs",
                                 (r2.stderr or r2.stdout).strip()[:70]))
@@ -44,9 +46,11 @@ for src in CORPUS:
 
     # claim 2: the printed program answers what the original answered
     h1 = subprocess.run([str(DRIVER), str(src), "--run"], capture_output=True,
-                        timeout=300, cwd=str(D), text=True)
+                        stdin=subprocess.DEVNULL, timeout=300, cwd=str(D),
+                        text=True)
     h2 = subprocess.run([str(DRIVER), str(p1), "--run"], capture_output=True,
-                        timeout=300, cwd=str(D), text=True)
+                        stdin=subprocess.DEVNULL, timeout=300, cwd=str(D),
+                        text=True)
     # A diagnostic names the file it came from, and the printed copy has a
     # different name, so the paths are normalized away before the comparison.
     def norm(text, path):
@@ -59,7 +63,7 @@ for src in CORPUS:
 
     # claim 3: the source is already canonical, so a format is a no-op
     f = subprocess.run([str(DRIVER), "--fmt-check", str(src)], capture_output=True,
-                       timeout=120, cwd=str(D), text=True)
+                       stdin=subprocess.DEVNULL, timeout=120, cwd=str(D), text=True)
     if f.returncode != 0:
         drift.append((name, "not canonical", f.stderr.strip()[:70]))
 
@@ -143,7 +147,7 @@ main();
 pp = B / "purity.fl"
 pp.write_text(PURITY)
 r = subprocess.run([str(DRIVER), str(pp), "--run"], capture_output=True,
-                   timeout=300, cwd=str(D), text=True)
+                   stdin=subprocess.DEVNULL, timeout=300, cwd=str(D), text=True)
 out = r.stdout.strip().split("\n")
 want = [str((3 * 3 + 7) * 200), str((3 * 3 + 7) * 50)]
 if r.returncode != 0 or out != want:

@@ -64,7 +64,7 @@ lines=$(wc -l <"$WORK/oracle")
 report ok "the original answers $lines cases"
 
 step "check 3: the port answers on the host"
-"./target/debug/flintc" examples/ported/soc.fl --run >"$WORK/host" 2>&1
+"./target/debug/flintc" examples/ported/soc.fl --run >"$WORK/host" 2>&1 </dev/null
 host_status=$?
 if [ "$host_status" != 0 ]; then
     report bad "the port exits $host_status on the host"
@@ -96,7 +96,7 @@ ld -e _start --static -o "$IMAGE" "$WORK/soc.o" \
     sed 's/^/     /' "$WORK/ld.err" | head -6
     exit 1
 }
-"./target/debug/flint-kvm" "$IMAGE" >"$WORK/guest" 2>"$WORK/guest.err"
+"./target/debug/flint-kvm" "$IMAGE" >"$WORK/guest" 2>"$WORK/guest.err" </dev/null
 guest_status=$?
 if [ "$guest_status" != 0 ]; then
     report bad "the guest exits $guest_status"

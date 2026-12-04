@@ -87,7 +87,7 @@ else
 fi
 
 step "check 4: the port answers on the host"
-./target/debug/flintc examples/ported/args.fl --run >"$WORK/flint.out" 2>"$WORK/flint.err"
+./target/debug/flintc examples/ported/args.fl --run >"$WORK/flint.out" 2>"$WORK/flint.err" </dev/null
 status=$?
 if [ "$status" != 0 ]; then
     report bad "the port exits $status on the host"
@@ -112,7 +112,7 @@ if [ -e /dev/kvm ] && command -v as >/dev/null 2>&1 && command -v ld >/dev/null 
         report bad "the port did not lower to a guest image"
         sed 's/^/     /' "$WORK/args.emit.err" "$WORK/args.as.err" "$WORK/args.ld.err" | head -8
     else
-        "./target/debug/flint-kvm" "$image" >"$WORK/guest.out" 2>"$WORK/guest.err"
+        "./target/debug/flint-kvm" "$image" >"$WORK/guest.out" 2>"$WORK/guest.err" </dev/null
         status=$?
         if [ "$status" != 0 ]; then
             report bad "the guest exits $status"

@@ -114,7 +114,7 @@ else
 fi
 
 step "check 3: the driver runs one example end to end"
-out=$(FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/if_chain.fl --run)
+out=$(FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/if_chain.fl --run </dev/null)
 if [ "$out" = "$(cat examples/codegen/if_chain.expected)" ]; then
     report ok "flintc examples/codegen/if_chain.fl --run prints the expected bytes"
 else
@@ -172,7 +172,7 @@ let three: Card = { name: "Bob" };
 show("equal", if one == two { 1; } else { 0; });
 show("differ", if one == three { 1; } else { 0; });
 EOF
-FLINT_ROOT="$PWD" "$FLINTC" "$records" --run >"$WORK/records.stdout" 2>"$WORK/records.stderr"
+FLINT_ROOT="$PWD" "$FLINTC" "$records" --run >"$WORK/records.stdout" 2>"$WORK/records.stderr" </dev/null
 status=$?
 if [ "$status" = "0" ]; then
     report ok "the driver compares two records with status 0"
@@ -190,8 +190,8 @@ else
 fi
 
 step "check 6: the emitted text is deterministic"
-FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$WORK/first.s" >/dev/null 2>&1
-FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$WORK/second.s" >/dev/null 2>&1
+FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$WORK/first.s" >/dev/null 2>&1 </dev/null
+FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$WORK/second.s" >/dev/null 2>&1 </dev/null
 if cmp -s "$WORK/first.s" "$WORK/second.s"; then
     report ok "two runs write identical bytes"
 else
@@ -214,7 +214,7 @@ if [ ! -f "$GUEST_LIB" ]; then
     exit 1
 fi
 GUEST_S="$WORK/guest.s"
-FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$GUEST_S" >/dev/null 2>&1
+FLINT_ROOT="$PWD" "$FLINTC" examples/codegen/records.fl --emit -o "$GUEST_S" >/dev/null 2>&1 </dev/null
 if as "$GUEST_S" -o "$WORK/guest.o" 2>"$WORK/as.err" \
     && ld -e _start --static -o "$WORK/guest.elf" "$WORK/guest.o" "$GUEST_LIB" 2>"$WORK/ld.err"; then
     report ok "the example links against the no-default guest archive"

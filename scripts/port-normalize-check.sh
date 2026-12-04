@@ -91,7 +91,7 @@ else
 fi
 
 step "check 4: the port answers on the host"
-./target/debug/flintc examples/ported/normalize.fl --run >"$WORK/flint.out" 2>"$WORK/flint.err"
+./target/debug/flintc examples/ported/normalize.fl --run >"$WORK/flint.out" 2>"$WORK/flint.err" </dev/null
 status=$?
 if [ "$status" != 0 ]; then
     report bad "the port exits $status on the host"

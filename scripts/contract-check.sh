@@ -36,7 +36,7 @@ probe() {
     local name="$1" written="$2" src="$3"
     printf '%s\nmain();\n' "$src" >"$WORK/$name.fl"
     local out
-    out=$(timeout 120 "$DRIVER" "$WORK/$name.fl" --run 2>&1 | head -1)
+    out=$(timeout 120 "$DRIVER" "$WORK/$name.fl" --run 2>&1 | head -1) </dev/null
     if [ "$out" != "$written" ]; then
         printf 'FAIL %s observes %s, and %s was written\n' "$name" "${out:-nothing}" "$written"
         bad=$((bad + 1))
@@ -158,8 +158,8 @@ fn main(): unit {
 # "what you write is what you get" means.
 for f in examples/codegen/arithmetic.fl examples/codegen/list.fl examples/codegen/chain.fl; do
     [ -f "$f" ] || continue
-    timeout 300 "$DRIVER" "$f" --run >"$WORK/first" 2>&1
-    timeout 300 "$DRIVER" "$f" --run >"$WORK/second" 2>&1
+    timeout 300 "$DRIVER" "$f" --run >"$WORK/first" 2>&1 </dev/null
+    timeout 300 "$DRIVER" "$f" --run >"$WORK/second" 2>&1 </dev/null
     if ! cmp -s "$WORK/first" "$WORK/second"; then
         printf 'FAIL %s answered differently on the second run\n' "$(basename "$f")"
         bad=$((bad + 1))
