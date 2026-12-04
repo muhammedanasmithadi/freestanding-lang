@@ -1,18 +1,6 @@
 // A spread with no annotation, so the layout follows the base's order.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn main(): unit {
     let base = { a: 1, b: "two", c: 3 };
     let wider = { b: "TWO", d: 4, ..base };

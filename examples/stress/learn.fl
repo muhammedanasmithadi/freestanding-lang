@@ -14,19 +14,7 @@
 // it, and they are not in scope: a program writes them, or uses a file that
 // has them, which is what examples/design/prelude.fl is for.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn list_len(b: [Cell]): int {
     return flint_rt_block_len(b);
 }

@@ -10,20 +10,13 @@
 // The limit that remains is the language's, not this parser's: an expression of
 // depth N opens N frames, and the guest gives a program 32 KiB of a 64 KiB
 // stack so a runaway recursion still has room to report.
-
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 // A parse answer. `i` is the byte the parse stopped at, and `at` is minus one
 // when it parsed and a byte when it did not. Every position in a refusal is a
 // byte, because a parser that answers in token numbers would name position 4 for
 // an input whose byte 4 is a space, and a refusal that names the wrong place is
 // the same class of bug as one that names nothing.
 
+use "../design/prelude.fl";
 type Step = { v: int, i: int, at: int };
 fn ok(v: int, i: int): Step {
     return { v: v, i: i, at: 0 - 1 };

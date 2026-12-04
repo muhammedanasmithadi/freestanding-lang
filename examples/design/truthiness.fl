@@ -1,18 +1,11 @@
 // Two: a condition must be a bool. In JavaScript `if (n)`, `if (s)`, and
 // `if (arr)` each mean a different thing, and each is a bug waiting. Here the
 // compiler refuses the whole class, so the comparison is written out once.
-
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 // The JavaScript this replaces:
 //   for (const word of words) { if (word) print(word); }
 // A word is present when its length is not zero, and that test is a bool.
 
+use "../design/prelude.fl";
 type Words = { one: string, two: string, three: string };
 fn describe(words: Words): unit {
     let first_present = words.one != "";

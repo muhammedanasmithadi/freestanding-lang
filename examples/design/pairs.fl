@@ -4,6 +4,7 @@
 // A recursive type has no base case here, because there is no option to stop
 // at, so the depth is spelled out. Three rows means three levels.
 
+use "../design/prelude.fl";
 type Maybe = { tag: int, value: int };
 fn none(): Maybe {
     return { tag: 0, value: 0 };
@@ -34,13 +35,6 @@ fn find3(rows: Three, key: int): Maybe {
     return find2(rows.tail, key);
 }
 let rows: Three = { head: { key: 1, value: 111 }, tail: { head: { key: 2, value: 222 }, tail: { head: { key: 3, value: 333 } } } };
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 fn main(): unit {
     let found = find3(rows, 2);
     let missing = find3(rows, 9);

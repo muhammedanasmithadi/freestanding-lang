@@ -9,19 +9,7 @@
 // spread whose base holds an option and a block, and a spread at the end of a
 // chain of four, where an earlier field must survive two later spreads.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Point = { x: int, y: int, name: string };
 type Box = { at: Point, w: int, h: int, tag: string };
 fn point_eq(p: Point, q: Point): int {

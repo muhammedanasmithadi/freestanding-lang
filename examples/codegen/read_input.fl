@@ -9,19 +9,7 @@
 // finishes instead of waiting for a keystroke no loader can deliver. A line is
 // read up to its terminator, and the terminator is consumed rather than kept.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn count_lines(i: int): int {
     let Some(line) = flint_rt_read_line() else { return i; };
     return count_lines(i + 1);

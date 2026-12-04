@@ -8,22 +8,9 @@
 // A walk follows `.tail` rather than indexing, because a cons cell holds one
 // value and the block that holds the rest. That is the shape the type gives,
 // and the walk that reads it is a recursion whose counter is the list itself.
-
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
 // A cell holds one value and the block that holds the next cell.
 
+use "../design/prelude.fl";
 type Cell = { head: int, tail: [Cell] };
 fn nil(): [Cell] {
     return [];

@@ -1,19 +1,7 @@
 // A block whose entries are records with a string key.
 
+use "../design/prelude.fl";
 type Entry = { key: string, value: int };
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
 fn value_of(entries: [Entry], key: string): int {
     let at = flint_rt_keyed_index(entries, key);
     if (at < 0) {

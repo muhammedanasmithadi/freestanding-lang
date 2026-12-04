@@ -24,14 +24,8 @@
 // which clamps its bounds rather than trapping. That is the one primitive that
 // refuses to trap, and this port is why.
 
+use "../design/prelude.fl";
 use "socs.fl";
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 // The bytes of the two vendor-word lists, as the original spells them. A word in
 // the first list makes an alias a vendor word, which is what lets it match
 // without chipset context nearby.

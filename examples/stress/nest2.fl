@@ -1,12 +1,4 @@
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn val(ch: int): int {
     if (ch >= 48) { if (ch <= 57) {
         return ch - 48;

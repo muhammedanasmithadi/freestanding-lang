@@ -1,22 +1,9 @@
 // The loop at a depth the stack floor used to trap. One frame, one cursor, no
 // recursion, so the count is not bounded by the stack.
-
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
 // The counter is read-only inside the body, so every pass sees a different
 // value while the loop holds one mutable cursor.
 
+use "../design/prelude.fl";
 fn even_odd(i: int): int {
     if (i % 2 == 0) {
         return 1;

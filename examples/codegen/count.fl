@@ -3,19 +3,7 @@
 // A map is a sorted block of records with a string key, and the lookup is a
 // linear walk. Each word comes once, and its count is read back by key.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Word = { key: string, count: int };
 fn is_space(b: int): int {
     if (b == 32) {

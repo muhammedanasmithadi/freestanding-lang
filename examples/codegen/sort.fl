@@ -5,19 +5,7 @@
 // block built so far. That block is rebuilt at each step, which is the whole cost
 // of immutability and it is paid in one place.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 fn single(v: int): string {
     if (v == 0) {
         return "0";

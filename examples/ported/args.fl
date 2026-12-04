@@ -22,6 +22,7 @@
 //                                 `--flag=value` is passed to the handler as a
 //                                 value rather than written into the array
 
+use "../design/prelude.fl";
 type Opts = { input: string, out: string, format: string, landscape: int, margin: string, allowNetwork: int, root: string, auth: string, background: int, noScript: int, settleMs: int, timeoutMs: int, maxImagePpi: int, author: string, subject: string, keywords: string, beforePrint: string, pageRanges: string, probe: string, json: int, quiet: int, help: int, error: string, thrown: int, restCount: int, restFirst: string, restAll: string };
 // The answer one flag handler gives. `kind` is one for a flag that was
 // consumed, two for a value that belongs to the rest, and three for a failure.
@@ -34,19 +35,6 @@ type Handler = (Opts, [string], int, string, string) => Step;
 // One entry of the flag table.
 
 type Flag = { name: string, run: Handler, wants: int };
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
 fn text(s: string): string {
     if (flint_rt_str_len(s) == 0) {
         return "-";
@@ -667,9 +655,6 @@ fn inline_value(rest: [string], i: int, a: string): string {
 
 fn cases(): [[string]] {
     return [["page.html"], [], ["a.html", "b.html"], ["--out", "x.pdf", "p.html"], ["--out=x.pdf", "p.html"], ["-o", "y.pdf", "p.html"], ["--format", "a4", "p.html"], ["--format", "A4", "p.html"], ["--format", "a4", "--out", "z.pdf", "p.html"], ["--format", "a9", "p.html"], ["--landscape", "p.html"], ["--allow-network", "p.html"], ["--no-background", "p.html"], ["--no-script", "p.html"], ["--json", "p.html"], ["-q", "p.html"], ["--quiet", "--json", "p.html"], ["--root", "https://x.test", "p.html"], ["--auth", "u:p", "p.html"], ["--auth", "nopassword", "p.html"], ["--author", "Ada", "p.html"], ["--author", "  ", "p.html"], ["--subject", "A subject", "p.html"], ["--subject", " ", "p.html"], ["--keywords", "a, b", "p.html"], ["--keywords", "", "p.html"], ["--before-print", "document.body.classList.add(\"x\")", "p.html"], ["--settle", "250", "p.html"], ["--settle", "soon", "p.html"], ["--timeout", "5000", "p.html"], ["--timeout", "999", "p.html"], ["--timeout", "abc", "p.html"], ["--max-image-ppi", "150", "p.html"], ["--max-image-ppi", "lots", "p.html"], ["--probe", "gaps", "p.html"], ["--probe", "fonts", "p.html"], ["--probe", "nope", "p.html"], ["--margin", "15mm", "p.html"], ["--margin", "15mm", "--format", "a4", "p.html"], ["--margin", "--json", "p.html"], ["--margin"], ["--page-ranges", "1-3,4-6", "p.html"], ["--page-ranges", " 1-3 , 4-6 ", "p.html"], ["--page-ranges", "1-0", "p.html"], ["--page-ranges", "0", "p.html"], ["--help", "p.html"], ["--help"], ["-h"], ["--frobnicate", "f.html"], ["-x", "p.html"], ["https://example.com"], ["http://x.test/a.html"], ["-", "p.html"], ["--out", "-", "p.html"], ["--out", "-weird.pdf", "p.html"], ["--settle=0", "p.html"], ["--timeout=1000", "p.html"], ["--settle", "0", "-q", "p.html"], ["p.html", "--json"], ["--json", "--json", "p.html"]];
-}
-fn sp(): unit {
-    flint_rt_put_byte(32);
 }
 fn print_text(s: string): unit {
     flint_rt_put_str(text(s));

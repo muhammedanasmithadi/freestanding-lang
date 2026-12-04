@@ -11,19 +11,7 @@
 // branch, and a None arm that answers a sentinel. Here each branch is one line,
 // and the absent path is written where it happens.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
 // A five-level walk down the left spine. One line per branch.
 

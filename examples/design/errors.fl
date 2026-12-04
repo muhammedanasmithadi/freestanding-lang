@@ -1,6 +1,7 @@
 // Four: an error is a value. There is no exception, so a failure travels in the
 // return type and the caller decides, at compile time, that it looked.
 
+use "../design/prelude.fl";
 type Parse = { ok: int, value: int, why: int };
 fn ok(v: int): Parse {
     return { ok: 1, value: v, why: 0 };
@@ -15,13 +16,6 @@ fn bad(why: int): Parse {
 let EMPTY = 0;
 let NOT_A_DIGIT = 1;
 let OVERFLOW = 2;
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 fn is_digit(ch: int): bool {
     if (ch >= 48) { if (ch <= 57) {
         return true;

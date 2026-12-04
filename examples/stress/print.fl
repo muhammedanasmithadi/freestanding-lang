@@ -1,19 +1,7 @@
 // The canonical printer, round-tripped: print, parse, print again must give the
 // same bytes. A printer that changes a shape changes a program.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Point = { x: int, y: int };
 type Name = { first: string, last: string };
 type Either = (int) => int;

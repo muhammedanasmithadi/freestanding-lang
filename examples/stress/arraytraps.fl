@@ -1,12 +1,6 @@
 // What a block refuses: a read past its end, and a read before its start.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
+use "../design/prelude.fl";
 fn main(): unit {
     let xs: [int] = [1, 2, 3];
     let i: int = 3;

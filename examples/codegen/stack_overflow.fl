@@ -1,6 +1,4 @@
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
+use "../design/prelude.fl";
 fn down(n: int): int {
     if (n == 0) {
         return 0;

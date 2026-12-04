@@ -2,14 +2,8 @@
 // value is immutable and no reference cycle can exist, so allocation is a
 // pointer bump and freeing is dropping the arena.
 
+use "../design/prelude.fl";
 type Point = { x: int, y: int };
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
 fn main(): unit {
     let a: Point = { x: 1, y: 2 };
     let b: Point = { x: 3, y: 4 };

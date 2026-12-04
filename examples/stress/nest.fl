@@ -1,23 +1,11 @@
 // Nesting: records inside records, comparisons at each depth, a global read
 // from a function called while another record is being built.
 
+use "../design/prelude.fl";
 type Inner = { n: int };
 type Middle = { label: string, inner: Inner };
 type Outer = { id: int, middle: Middle };
 let shared: Middle = { label: "same", inner: { n: 5 } };
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show_b(label: string, v: bool): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(if (v) { 1 } else { 0 });
-    nl();
-}
 fn show_i(label: string, v: int): unit {
     flint_rt_put_str(label);
     flint_rt_put_str("=");

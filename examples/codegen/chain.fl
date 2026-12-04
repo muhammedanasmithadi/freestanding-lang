@@ -6,19 +6,7 @@
 // and where the chain sits: as a let's initialiser, as a call argument, as a
 // match arm's body, and inside a loop body.
 
-fn nl(): unit {
-    flint_rt_put_byte(10);
-}
-fn say(s: string): unit {
-    flint_rt_put_str(s);
-    nl();
-}
-fn show(label: string, v: int): unit {
-    flint_rt_put_str(label);
-    flint_rt_put_str("=");
-    flint_rt_put_i64(v);
-    nl();
-}
+use "../design/prelude.fl";
 type Tag = { name: string, rank: int };
 // A chain over a word, thirty branches deep, answering the square of the index.
 
