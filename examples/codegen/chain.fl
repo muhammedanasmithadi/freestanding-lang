@@ -6,14 +6,6 @@
 // and where the chain sits: as a let's initialiser, as a call argument, as a
 // match arm's body, and inside a loop body.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

@@ -1,5 +1,3 @@
-fn flint_rt_put_byte(b: int): unit {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

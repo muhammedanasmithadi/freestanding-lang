@@ -67,10 +67,6 @@ let names: [string] = ["ann", "bo", "cy"];
 // wrong one drops every element before it and answers a plausible number. That
 // mistake was written three times before the runtime held the index.
 
-fn flint_rt_block_put(b: [int], at: int, v: int): [int] {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
 let replaced = flint_rt_block_put(xs, 1, 99);
 let untouched = (xs)[1];
 // The block it was given is untouched, which is the whole promise.
@@ -237,11 +233,6 @@ fn report(t: Option(Tree)): unit {
 // program tells an empty line from a zero byte and how a guest with nobody
 // typing finishes instead of hanging. A line is Some of its bytes with the
 // terminator consumed, or None at the end of the input.
-
-fn flint_rt_get_byte(): int {
-}
-fn flint_rt_read_line(): Option(string) {
-}
 // This program is run with nothing on its input, so the answer is None and the
 // path a program takes at the end of its input is the one that runs here.
 

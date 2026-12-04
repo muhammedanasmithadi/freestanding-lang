@@ -11,12 +11,6 @@
 // branch, and a None arm that answers a sentinel. Here each branch is one line,
 // and the absent path is written where it happens.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

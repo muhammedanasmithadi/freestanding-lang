@@ -34,12 +34,6 @@ fn find3(rows: Three, key: int): Maybe {
     return find2(rows.tail, key);
 }
 let rows: Three = { head: { key: 1, value: 111 }, tail: { head: { key: 2, value: 222 }, tail: { head: { key: 3, value: 333 } } } };
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

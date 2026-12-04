@@ -11,10 +11,6 @@
 // whatever memory sits there: a value cannot name another value's identity, so
 // a node can only hold copies of the nodes below it.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }
@@ -27,8 +23,6 @@ fn show(label: string, v: int): unit {
     flint_rt_put_str("=");
     flint_rt_put_i64(v);
     nl();
-}
-fn flint_rt_put_str(s: string): unit {
 }
 type Tree = { v: int, l: Option(Tree), r: Option(Tree) };
 fn sum(t: Option(Tree)): int {

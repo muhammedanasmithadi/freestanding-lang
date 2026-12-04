@@ -1,31 +1,5 @@
 // The string surface the port needs.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_str_at(s: string, i: int): int {
-}
-fn flint_rt_str_starts_with(s: string, prefix: string): bool {
-}
-fn flint_rt_str_index_of(s: string, needle: string): int {
-}
-fn flint_rt_str_includes(s: string, needle: string): bool {
-}
-fn flint_rt_str_trim(s: string): string {
-}
-fn flint_rt_str_to_lower(s: string): string {
-}
-fn flint_rt_str_slice(s: string, from: int, to: int): string {
-}
-fn flint_rt_str_split(s: string, sep: string): [string] {
-}
-fn flint_rt_str_join(parts: [string], sep: string): string {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

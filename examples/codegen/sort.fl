@@ -5,16 +5,6 @@
 // block built so far. That block is rebuilt at each step, which is the whole cost
 // of immutability and it is paid in one place.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_block_append(b: [never], v: never): [never] {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

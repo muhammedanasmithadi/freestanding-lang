@@ -3,20 +3,6 @@
 // A map is a sorted block of records with a string key, and the lookup is a
 // linear walk. Each word comes once, and its count is read back by key.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_str_at(s: string, i: int): int {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_keyed_index(e: [never], k: string): int {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

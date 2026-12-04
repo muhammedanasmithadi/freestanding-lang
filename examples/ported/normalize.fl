@@ -32,36 +32,6 @@ use "../design/prelude.fl";
 // means.
 
 type Field = { key: string, value: string };
-fn flint_rt_str_starts_with(s: string, p: string): bool {
-}
-fn flint_rt_str_index_of(s: string, n: string): int {
-}
-fn flint_rt_str_includes(s: string, n: string): bool {
-}
-fn flint_rt_str_trim(s: string): string {
-}
-fn flint_rt_str_to_lower(s: string): string {
-}
-fn flint_rt_str_slice(s: string, a: int, b: int): string {
-}
-fn flint_rt_str_split(s: string, sep: string): [string] {
-}
-fn flint_rt_str_join(parts: [string], sep: string): string {
-}
-fn flint_rt_char_text(b: int): string {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_block_append(b: [never], v: never): [never] {
-}
-fn flint_rt_keyed_index(entries: [never], key: string): int {
-}
-fn flint_rt_keyed_put(entries: [never], entry: never): [never] {
-}
-fn flint_rt_int_to_base(v: int, base: int): string {
-}
-fn flint_rt_wrap_mul(a: int, b: int): int {
-}
 // A field the card names, or the empty value every parser reads as absent.
 
 fn field_value(fields: [Field], key: string): string {

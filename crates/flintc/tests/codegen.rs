@@ -177,7 +177,16 @@ fn the_default_flag_still_prints_the_program_unchanged() {
         stderr_of(&output)
     );
     let text = String::from_utf8(stdout_of(&output)).expect("utf8");
-    assert!(text.starts_with("fn flint_rt_put_byte"), "{text}");
+    // The default flag prints the program, so the print starts the way the
+    // source starts. The source used to start with a declaration of a runtime
+    // symbol, which the runtime table makes unnecessary, and an assertion that
+    // named it broke when those declarations were stripped.
+    let source = fs::read_to_string(&program).expect("read the source");
+    let first = source
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .expect("the source holds a line");
+    assert!(text.starts_with(first.trim_start()), "{text}");
     assert!(text.contains("type Point = { x: int, y: int };"), "{text}");
 }
 

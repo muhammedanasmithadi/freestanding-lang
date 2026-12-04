@@ -1,22 +1,6 @@
 // A block whose entries are records with a string key.
 
 type Entry = { key: string, value: int };
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_keyed_index(entries: [never], key: string): int {
-}
-fn flint_rt_keyed_put(entries: [never], entry: never): [never] {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_int_to_text(v: int): string {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

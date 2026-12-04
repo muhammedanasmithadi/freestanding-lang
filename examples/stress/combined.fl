@@ -4,20 +4,6 @@
 // alone and wrong beside another. Every value it answers is asserted, and the
 // same program runs on the host and boots on a guest with no operating system.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_keyed_put(e: [never], entry: never): [never] {
-}
-fn flint_rt_keyed_index(e: [never], k: string): int {
-}
 type Leaf = { v: int, tag: string };
 type Mid = { leaf: Leaf, note: Option(int) };
 type Top = { mid: Mid, items: [int], flags: [string] };

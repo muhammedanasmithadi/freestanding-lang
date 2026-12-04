@@ -1,14 +1,6 @@
 // The stack floor and the arena exhaustion, both measured against the sizes
 // they were built from.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

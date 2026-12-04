@@ -25,26 +25,6 @@
 // refuses to trap, and this port is why.
 
 use "socs.fl";
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_str_at(s: string, i: int): int {
-}
-fn flint_rt_str_slice(s: string, a: int, b: int): string {
-}
-fn flint_rt_str_index_of(s: string, t: string): int {
-}
-fn flint_rt_str_to_lower(s: string): string {
-}
-fn flint_rt_block_len(b: [never]): int {
-}
-fn flint_rt_block_append(b: [never], v: never): [never] {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

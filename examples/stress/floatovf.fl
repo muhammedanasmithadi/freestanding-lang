@@ -5,8 +5,6 @@ fn show_f(label: string, v: float): unit {
     flint_rt_put_str(flint_rt_text_of_f(v));
     nl();
 }
-fn flint_rt_text_of_f(v: float): string {
-}
 fn main(): unit {
     let big = 1e300;
     show_f("square", big * big);

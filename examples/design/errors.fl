@@ -15,16 +15,6 @@ fn bad(why: int): Parse {
 let EMPTY = 0;
 let NOT_A_DIGIT = 1;
 let OVERFLOW = 2;
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_str_at(s: string, i: int): int {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

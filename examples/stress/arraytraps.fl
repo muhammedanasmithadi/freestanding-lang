@@ -1,13 +1,5 @@
 // What a block refuses: a read past its end, and a read before its start.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_exit_with(code: int): unit {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }

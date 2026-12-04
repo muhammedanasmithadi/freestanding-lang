@@ -9,18 +9,6 @@
 // finishes instead of waiting for a keystroke no loader can deliver. A line is
 // read up to its terminator, and the terminator is consumed rather than kept.
 
-fn flint_rt_put_byte(b: int): unit {
-}
-fn flint_rt_put_i64(v: int): unit {
-}
-fn flint_rt_put_str(s: string): unit {
-}
-fn flint_rt_str_len(s: string): int {
-}
-fn flint_rt_get_byte(): int {
-}
-fn flint_rt_read_line(): Option(string) {
-}
 fn nl(): unit {
     flint_rt_put_byte(10);
 }
