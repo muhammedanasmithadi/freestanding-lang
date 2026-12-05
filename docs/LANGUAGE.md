@@ -140,9 +140,14 @@ fn val(ch: int): int {
 }
 ```
 
-There is no loop of any kind. Recursion replaces one, and every function
-prologue checks a stack floor, so a recursion that never bottoms out reports
-`flint: the stack is exhausted` and exits 134 instead of running off the stack.
+The language holds two loops, and neither gives the program a way to write the
+word it reads. A `for` is the counted one: both bounds are read once, before
+the first pass, so an empty range runs zero passes and a descending range runs
+none. A `while` is the polled one: its condition is read once per pass, so a
+device that answers when it answers holds one. What neither loop fits is
+recursion, and every function prologue checks a stack floor, so a recursion
+that never bottoms out reports `flint: the stack is exhausted` and exits 134
+instead of running off the stack.
 
 ## Functions
 

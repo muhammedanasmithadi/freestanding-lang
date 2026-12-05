@@ -903,7 +903,7 @@ Four more suites hunt the two bug classes this language actually has.
 | Suite | Probes | What it hunts |
 |---|---|---|
 | `scripts/nesting-check.py` | 22 | Depth: loops, parens, calls, evaluates at every level |
-| `scripts/frames-check.py` | 26 | The frame allocator against deep right-operand chains |
+| `scripts/frames-check.py` | 46 | The frame allocator against deep right-operand chains, and a while nested in each of them |
 | `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
 | `scripts/corpus-check.py` | 84 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 40 | The expression parser's ceiling, and 21 adversarial inputs |

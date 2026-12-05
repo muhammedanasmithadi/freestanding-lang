@@ -143,6 +143,99 @@ def record_field_chain(depth):
     return "\n".join(out)
 
 
+# A while under the same shapes the probes above use. A while has no counter,
+# so its condition has to be driven by a value the body can change, and there
+# is no assignment in the language: a `return` in the body leaves the function,
+# which is the only way a body changes what the next pass reads. Every level
+# below therefore spends one pass and answers, and the recursion stacks the
+# frames the expression shapes stack.
+
+
+def right_chain(depth, seed):
+    """add(100, add(100, ... seed)) with each inner call the right operand."""
+    expr = seed
+    for _ in range(depth):
+        expr = f"add(100, {expr})"
+    return expr
+
+
+def left_chain(depth, seed):
+    """add(add(seed, 10), 10) with the accumulator the left operand."""
+    expr = seed
+    for _ in range(depth):
+        expr = f"add({expr}, 10)"
+    return expr
+
+
+def while_in_call(depth):
+    """A while inside a call the right operand of a chain reaches."""
+    inner = right_chain(depth, "spin(k - 1)")
+    return L(
+        "fn main(): unit {",
+        "  let v = spin(3);",
+        '  show("deep", v);',
+        "}",
+        "fn spin(k: int): int {",
+        "  while k > 0 {",
+        f"    return {inner};",
+        "  }",
+        "  return 7;",
+        "}",
+    )
+
+
+def while_in_left_nest(depth):
+    """A while inside a call a left-nested expression reaches."""
+    inner = left_chain(depth, "spin(k - 1)")
+    return L(
+        "fn main(): unit {",
+        "  let v = spin(3);",
+        '  show("deep", v);',
+        "}",
+        "fn spin(k: int): int {",
+        "  while k > 0 {",
+        f"    return {inner};",
+        "  }",
+        "  return 7;",
+        "}",
+    )
+
+
+def while_in_for(depth):
+    """A while as the body of a for, answering on the last pass of the for."""
+    inner = right_chain(depth, "7")
+    return L(
+        "fn main(): unit {",
+        f"  for i in 0..{depth + 1} {{",
+        f"    while i > {depth - 1} {{",
+        f'      return show("deep", {inner});',
+        "    }",
+        "  }",
+        '  show("deep", 0 - 1);',
+        "}",
+    )
+
+
+def while_in_while(depth):
+    """A while as the body of another while, each holding a chain of its own."""
+    inner = right_chain(depth, "paired(k - 1)")
+    return L(
+        "fn main(): unit {",
+        "  let v = paired(9);",
+        '  show("deep", v);',
+        "}",
+        "fn paired(k: int): int {",
+        "  while k > 4 {",
+        "    while k > 0 {",
+        f"      return {inner};",
+        "    }",
+        "    return 0 - 1;",
+        "  }",
+        "  return 7;",
+        "}",
+    )
+
+
 print("=== battle 3: the frame allocator ===")
 for d in (2, 5, 20, 120):
     run(f"rightcall_{d}", right_operand_chain(d), "deep=" + str(100 * d + 1))
@@ -162,6 +255,17 @@ for d in (1, 4, 20):
     run(f"strinbin_{d}", string_in_binary(d), "deep=" + str(7 * d))
 for d in (1, 4, 20):
     run(f"fieldchain_{d}", record_field_chain(d), "deep=" + str(10 * d))
+for d in (1, 2, 5, 20, 120):
+    # three passes, and the chain in the body runs once per pass
+    run(f"whilecall_{d}", while_in_call(d), "deep=" + str(300 * d + 7))
+for d in (1, 2, 5, 20, 120):
+    run(f"whileleft_{d}", while_in_left_nest(d), "deep=" + str(30 * d + 7))
+for d in (1, 2, 5, 20, 120):
+    # the for runs d+1 passes, and the while answers on the last one
+    run(f"whilefor_{d}", while_in_for(d), "deep=" + str(100 * d + 7))
+for d in (1, 2, 5, 20, 120):
+    # five levels of the outer while, each with an inner while of its own
+    run(f"whilewhile_{d}", while_in_while(d), "deep=" + str(500 * d + 7))
 
 for name, verdict, out in results:
     mark = "ok  " if verdict == "ok" else "FAIL"
