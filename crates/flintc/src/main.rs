@@ -732,13 +732,17 @@ fn run() -> ExitCode {
                     // failed to write one more, which reads as a disk fault and
                     // is a compiler that does not sweep up after itself.
                     //
-                    // The sweep is for the temporary directory and nothing
-                    // else: a `--run` with an output path put its image beside
-                    // the source, and a directory a program named is not the
-                    // driver's to remove.
+                    // The sweep names the three files and not the directory
+                    // holding them. The parent of a temporary image is the
+                    // temporary directory itself, so a `remove_dir_all` of it
+                    // empties /tmp, which is a far larger thing than a compiler
+                    // was ever asked to do. A run with an output path beside the
+                    // source is not swept either, because a directory a program
+                    // named is not the driver's to remove.
                     if options.run && output.starts_with(std::env::temp_dir()) {
-                        if let Some(dir) = assembly.parent() {
-                            let _ = fs::remove_dir_all(dir);
+                        for suffix in ["s", "o", "elf"] {
+                            let stale = output.with_extension(suffix);
+                            let _ = fs::remove_file(stale);
                         }
                     }
                     match status {
