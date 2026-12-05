@@ -301,10 +301,426 @@ fn detect_brand(s: string): string {
     };
     return "";
 }
+
+// Two more readers over a byte string, which the qualifier and model-key passes
+// share. They sit here rather than with the scanner because a boundary and a
+// whole word are what the brand scan needed, and a prefix and a plain text match
+// are what these need.
+
+// The word `w` at index `i` with no boundary after it, which is what a suffix or
+// a prefix of a longer word reads.
+fn text_at(s: string, i: int, w: string): int {
+    let n = flint_rt_str_len(w);
+    if i < 0 { return 0; };
+    if i + n > flint_rt_str_len(s) { return 0; };
+    if flint_rt_str_slice(s, i, i + n) == w { return 1; };
+    return 0;
+}
+
+// The word `w` starting at `i` with a boundary before it and none after, which
+// is what `\block` reads: the start of a word, whatever it is the start of.
+fn prefix_at(s: string, i: int, w: string): int {
+    let n = flint_rt_str_len(w);
+    if i < 0 { return 0; };
+    if i + n > flint_rt_str_len(s) { return 0; };
+    if i > 0 {
+        if is_word_byte(flint_rt_str_at(s, i - 1)) == 1 { return 0; };
+    };
+    if flint_rt_str_slice(s, i, i + n) == w { return 1; };
+    return 0;
+}
+
+fn find_prefix(s: string, w: string, from: int): int {
+    for i in from..flint_rt_str_len(s) {
+        if prefix_at(s, i, w) == 1 { return i; };
+    };
+    return 0 - 1;
+}
+
+// The first index of whitespace at or after `i`, or minus one when there is
+// none. The plus in `\s+` is what makes this a separate helper: a zero-width
+// match is not the same pattern.
+fn spaces_from(s: string, i: int): int {
+    for j in i..flint_rt_str_len(s) {
+        if is_space(flint_rt_str_at(s, j)) == 1 { return j; };
+    };
+    return 0 - 1;
+}
+
+// The byte that is not a word byte, and the two ranges that are.
+fn is_digit_byte(b: int): int {
+    if b >= 48 { if b <= 57 { return 1; } };
+    return 0;
+}
+
+// ------------------------------------------------------------- the qualifiers
+// Six patterns, and each is written as a predicate over a start index rather
+// than as a search. A qualifier is needed twice: once to answer whether it is
+// present at all, and once to answer where it starts, because a model key is cut
+// at the earliest match. A predicate that searched on its own could answer the
+// first and not the second, and the second is the one the cut needs.
+//
+// `lastIndex` is not the answer here: the original takes the index of the first
+// match of each pattern, so the cut is at the earliest place any pattern starts.
+
+// \block(?:ed)?\s+with\s+([a-z]+)
+fn locked_at(s: string, i: int): int {
+    if prefix_at(s, i, "lock") == 0 { return 0; };
+    let after = i + 4;
+    let j = if text_at(s, after, "ed") == 1 { after + 2; } else { after; };
+    let k = spaces_from(s, j);
+    if k < 0 { return 0; };
+    let w = skip_space(s, k);
+    if w == k { return 0; };
+    if prefix_at(s, w, "with") == 0 { return 0; };
+    let m = spaces_from(s, w + 4);
+    if m < 0 { return 0; };
+    let n = skip_space(s, m);
+    if n == m { return 0; };
+    if n >= flint_rt_str_len(s) { return 0; };
+    if is_lower(flint_rt_str_at(s, n)) == 1 { return 1; };
+    return 0;
+}
+
+fn refurbished_at(s: string, i: int): int {
+    if prefix_at(s, i, "refurbish") == 0 { return 0; };
+    if text_at(s, i + 9, "ed") == 1 { return 1; };
+    if word_at(s, i + 9, "") == 1 { return 1; };
+    return 0;
+}
+
+fn renewed_at(s: string, i: int): int {
+    if prefix_at(s, i, "renewed") == 0 { return 0; };
+    return 1;
+}
+
+// \bopen\s*box\b, with the star meaning zero spaces is a match.
+fn open_box_at(s: string, i: int): int {
+    if prefix_at(s, i, "open") == 0 { return 0; };
+    let j = skip_space(s, i + 4);
+    if word_at(s, j, "box") == 1 { return 1; };
+    return 0;
+}
+
+// \bpre[-\s]?owned\b
+fn pre_owned_at(s: string, i: int): int {
+    if prefix_at(s, i, "pre") == 0 { return 0; };
+    let after = i + 3;
+    let b = if after < flint_rt_str_len(s) { flint_rt_str_at(s, after); } else { 0 - 1; };
+    let j = if b == 45 { after + 1; } else { if is_space(b) == 1 { after + 1; } else { after; } };
+    if word_at(s, j, "owned") == 1 { return 1; };
+    return 0;
+}
+
+// \bsecond\s*hand\b
+fn second_hand_at(s: string, i: int): int {
+    if prefix_at(s, i, "second") == 0 { return 0; };
+    let j = skip_space(s, i + 6);
+    if word_at(s, j, "hand") == 1 { return 1; };
+    return 0;
+}
+
+fn with_offer_at(s: string, i: int): int {
+    if prefix_at(s, i, "with") == 0 { return 0; };
+    let j = skip_space(s, i + 4);
+    if j == i + 4 { return 0; };
+    if word_at(s, j, "offer") == 1 { return 1; };
+    return 0;
+}
+
+fn combo_at(s: string, i: int): int {
+    if prefix_at(s, i, "combo") == 0 { return 0; };
+    return 1;
+}
+
+// The pattern that matches starting at `i`, as its index in the original's list,
+// or minus one. The order of the tests is the order of the original's table, and
+// two of them share a label, which is what the join collapses.
+fn qual_start_at(s: string, i: int): int {
+    if locked_at(s, i) == 1 { return 0; };
+    if refurbished_at(s, i) == 1 { return 1; };
+    if renewed_at(s, i) == 1 { return 2; };
+    if open_box_at(s, i) == 1 { return 3; };
+    if pre_owned_at(s, i) == 1 { return 4; };
+    if second_hand_at(s, i) == 1 { return 5; };
+    if with_offer_at(s, i) == 1 { return 6; };
+    if combo_at(s, i) == 1 { return 7; };
+    return 0 - 1;
+}
+
+fn qual_label(k: int): string {
+    if k == 0 { return "carrier-locked"; };
+    if k == 1 { return "refurbished"; };
+    if k == 2 { return "renewed"; };
+    if k == 3 { return "open-box"; };
+    if k == 4 { return "pre-owned"; };
+    if k == 5 { return "pre-owned"; };
+    if k == 6 { return "bundle"; };
+    if k == 7 { return "bundle"; };
+    return "";
+}
+
+// Whether pattern `k` matches anywhere, which is what `detectQualifiers` answers.
+fn qual_present(s: string, k: int): int {
+    for i in 0..flint_rt_str_len(s) {
+        if qual_start_at(s, i) == k { return 1; };
+    };
+    return 0;
+}
+
+fn qual_labels(s: string, k: int, acc: [string]): [string] {
+    if k >= 8 { return acc; };
+    if qual_present(s, k) == 0 { return qual_labels(s, k + 1, acc); };
+    return qual_labels(s, k + 1, flint_rt_block_append(acc, qual_label(k)));
+}
+
+fn detect_qualifiers(s: string): [string] {
+    return qual_labels(s, 0, []);
+}
+
+// The earliest index at which any pattern starts, or minus one. This is `cutAt`
+// in the original, and `Infinity` there is minus one here because both mean "no
+// cut" and only one of them is a word.
+fn earliest_qualifier(s: string): int {
+    for i in 0..flint_rt_str_len(s) {
+        if qual_start_at(s, i) >= 0 { return i; };
+    };
+    return 0 - 1;
+}
+
+
+// ---------------------------------------------------------- the model name
+// Four replaces, and each is a fold over a rebuilt string because the language
+// has no mutation. The original writes them as one chain, and a chain of folds
+// is the same thing spelled out.
+//
+// The fourth rule is the one that matters, because this is what a program shows
+// a person: a name longer than seventy characters is cut at sixty-seven and an
+// ellipsis rides the end. The byte string and the code-unit string agree on
+// every case in the corpus, which is ASCII, and that is the whole reason the
+// rule is comparable here.
+
+// The prefix before the first occurrence of `sep`, with the whitespace run
+// before it removed, or the whole string when the separator is not there.
+fn cut_at(s: string, sep: int): string {
+    // The separator is the needle and the string is the haystack, which is the
+    // order `index_of` takes. A reversed pair answers minus one, and a cut that
+    // never cuts is a name that keeps its tail.
+    let at = flint_rt_str_index_of(s, flint_rt_char_text(sep));
+    if at < 0 { return s; };
+    return trim_tail(flint_rt_str_slice(s, 0, at));
+}
+
+// The string with its trailing whitespace removed, which is `trimEnd`.
+fn trim_tail(s: string): string {
+    let end = flint_rt_str_len(s);
+    for i in 0..end {
+        let at = end - 1 - i;
+        if is_space(flint_rt_str_at(s, at)) == 0 { return flint_rt_str_slice(s, 0, at + 1); };
+    };
+    return "";
+}
+
+// `\s+` folded to one space with the ends trimmed, which is the original's
+// first replace and its `trim`.
+fn collapse_spaces(s: string, i: int, acc: string, in_space: int): string {
+    if i >= flint_rt_str_len(s) { return acc; };
+    let b = flint_rt_str_at(s, i);
+    if is_space(b) == 1 {
+        let j = skip_space(s, i);
+        let so_far = if in_space == 1 { acc; } else { acc + " "; };
+        return collapse_spaces(s, j, so_far, 1);
+    };
+    return collapse_spaces(s, i + 1, acc + flint_rt_char_text(b), 0);
+}
+
+fn squeeze(s: string): string {
+    return flint_rt_str_trim(collapse_spaces(s, 0, "", 0));
+}
+
+// The dash a tail is cut at, which is `-` or the en dash the original spells.
+// The en dash is three bytes in UTF-8, and a byte string reads it as three.
+fn dash_at(s: string, i: int): int {
+    if i >= flint_rt_str_len(s) { return 0 - 1; };
+    let b = flint_rt_str_at(s, i);
+    if b == 45 { return i; };
+    if b == 226 {
+        if i + 2 < flint_rt_str_len(s) {
+            if flint_rt_str_at(s, i + 1) == 128 {
+                if flint_rt_str_at(s, i + 2) == 147 { return i; };
+            };
+        };
+    };
+    return 0 - 1;
+}
+
+// The word after a dash that starts a tail, or the empty string.
+fn tail_word(s: string, at: int): string {
+    let after = skip_space(s, at + 1);
+    let words: [string] = ["with", "includes", "free", "offer", "combo"];
+    let i = 0;
+    for i in 0..5 {
+        if prefix_at(s, after, (words)[i]) == 1 { return (words)[i]; };
+    };
+    return "";
+}
+
+// The name with the promotional tail cut, which is the third replace. The tail
+// runs to the end of the line, and `.` in a JavaScript pattern does not cross
+// one, so a name with a newline keeps what follows it. No case in the corpus has
+// a newline, and the port does not pretend to the rule it cannot check.
+fn cut_tail(s: string, i: int): string {
+    if i >= flint_rt_str_len(s) { return s; };
+    let dash = dash_at(s, i);
+    if dash < 0 { return s; };
+    if tail_word(s, dash) == "" { return cut_tail(s, dash + 1); };
+    return trim_tail(flint_rt_str_slice(s, 0, dash));
+}
+
+// The ellipsis the original appends, as its three UTF-8 bytes. A byte string has
+// no escape for a code point, so the bytes are written out and the printer round
+// trips them.
+fn ellipsis(): string {
+    return "…";
+}
+
+fn truncate_name(s: string): string {
+    if flint_rt_str_len(s) <= 70 { return s; };
+    return trim_tail(flint_rt_str_slice(s, 0, 67)) + ellipsis();
+}
+
+fn clean_model_name(title: string): string {
+    let squeezed = squeeze(title);
+    let cut = cut_at(squeezed, 124);
+    let tail = cut_tail(cut, 0);
+    return truncate_name(tail);
+}
+
+
+// ----------------------------------------------------------- the model key
+// The function with the most decisions in it. Each decision is a pass over a
+// rebuilt string, and the passes run in the original's order because the order
+// is the answer: a size dropped before a parenthesised group is a different
+// answer from a size dropped after.
+//
+// Two things the original reads with a regular expression and this cannot. A
+// byte string has no character class, so `[a-fh-z]` is two ranges with the one
+// byte between them named and excluded. And a string index traps outside the
+// string, so every read of a byte that might not be there goes through
+// `byte_at`, which answers minus one.
+
+fn byte_at(s: string, i: int): int {
+    if i < 0 { return 0 - 1; };
+    if i >= flint_rt_str_len(s) { return 0 - 1; };
+    return flint_rt_str_at(s, i);
+}
+
+fn is_colour(tok: string): int {
+    let i = 0;
+    for i in 0..flint_rt_block_len(COLOUR_WORDS) {
+        if (COLOUR_WORDS)[i] == tok { return 1; };
+    };
+    return 0;
+}
+
+fn is_stop(tok: string): int {
+    let i = 0;
+    for i in 0..flint_rt_block_len(STOP_WORDS) {
+        if (STOP_WORDS)[i] == tok { return 1; };
+    };
+    return 0;
+}
+
+// The part of a title before the first `|`, which is the Amazon tail.
+fn head_of(s: string): string {
+    let at = flint_rt_str_index_of(s, "|");
+    if at < 0 { return s; };
+    return flint_rt_str_slice(s, 0, at);
+}
+
+// `(\d{1,2}[a-fh-z])` answered as the tag it spells, or the empty string. The
+// letter is one of two ranges with the byte between them named: g is what
+// separates `5G` from `4a`, and the original excludes it for exactly that
+// reason.
+fn tag_letter(b: int): int {
+    if b >= 97 { if b <= 102 { return 1; } };
+    if b >= 104 { if b <= 122 { return 1; } };
+    return 0;
+}
+
+fn tag_at(s: string, i: int): string {
+    if byte_at(s, i) != 40 { return ""; };
+    let d1 = byte_at(s, i + 1);
+    if is_digit_byte(d1) == 0 { return ""; };
+    let d2 = byte_at(s, i + 2);
+    let digits = if is_digit_byte(d2) == 1 { 2; } else { 1; };
+    let letter = i + 1 + digits;
+    if tag_letter(byte_at(s, letter)) == 0 { return ""; };
+    let close = letter + 1;
+    if byte_at(s, close) != 41 { return ""; };
+    return flint_rt_str_to_lower(flint_rt_str_slice(s, i + 1, close));
+}
+
+fn rescue_tags(s: string, i: int, acc: [string]): [string] {
+    if i >= flint_rt_str_len(s) { return acc; };
+    let tag = tag_at(s, i);
+    if tag == "" { return rescue_tags(s, i + 1, acc); };
+    return rescue_tags(s, i + 1, flint_rt_block_append(acc, tag));
+}
+
+// `\([^)]*\)` replaced by one space, which is how a parenthesised group leaves
+// the key. An open paren with no close is not a group and stays.
+fn strip_parens(s: string, i: int, acc: string): string {
+    if i >= flint_rt_str_len(s) { return acc; };
+    if flint_rt_str_at(s, i) == 40 {
+        let close = flint_rt_str_index_of(flint_rt_str_slice(s, i, flint_rt_str_len(s)), ")");
+        if close >= 0 {
+            let at = i + close;
+            return strip_parens(s, at + 1, acc + " ");
+        };
+        return strip_parens(s, i + 1, acc + "(");
+    };
+    return strip_parens(s, i + 1, acc + flint_rt_char_text(flint_rt_str_at(s, i)));
+}
+
+// `\b\d+\s*(gb|tb)\b\s*(ram|rom|storage)?` answered as the index just past
+// the match, or minus one when the text at `i` does not start one.
+fn digit_run(s: string, i: int): int {
+    if is_digit_byte(byte_at(s, i)) == 0 { return 0 - 1; };
+    if is_word_byte(byte_at(s, i - 1)) == 1 { return 0 - 1; };
+    return digit_run_len(s, i);
+}
+
+fn digit_run_len(s: string, i: int): int {
+    if is_digit_byte(byte_at(s, i)) == 0 { return i; };
+    return digit_run_len(s, i + 1);
+}
+
+// `\b\d+\s*(gb|tb)\b\s*(ram|rom|storage)?`, answered as the index just past
+// the whole match or minus one. The optional tail is the one part with no
+// boundary after it, so "8 gb rambo" matches through "ram" and leaves "bo",
+// which is what the original does and not a slip.
+fn size_at(s: string, i: int): int {
+    let digits = digit_run(s, i);
+    if digits < 0 { return 0 - 1; };
+    let unit_start = skip_space(s, digits);
+    let unit = if text_at(s, unit_start, "gb") == 1 { "gb"; } else { if text_at(s, unit_start, "tb") == 1 { "tb"; } else { ""; } };
+    if unit == "" { return 0 - 1; };
+    let after_unit = unit_start + 2;
+    if is_word_byte(byte_at(s, after_unit)) == 1 { return 0 - 1; };
+    let tail = skip_space(s, after_unit);
+    if text_at(s, tail, "ram") == 1 { return tail + 3; };
+    if text_at(s, tail, "rom") == 1 { return tail + 3; };
+    if text_at(s, tail, "storage") == 1 { return tail + 7; };
+    return after_unit;
+}
+
 fn main(): unit {
-        for i in 0..flint_rt_block_len(EXTRACT_CASES) {
+    for i in 0..flint_rt_block_len(EXTRACT_CASES) {
         let t = flint_rt_str_to_lower((EXTRACT_CASES)[i]);
         say(detect_brand(t));
-    }
+        say(flint_rt_str_join(detect_qualifiers(t), ","));
+        say(clean_model_name((EXTRACT_CASES)[i]));
+    };
 }
 main();

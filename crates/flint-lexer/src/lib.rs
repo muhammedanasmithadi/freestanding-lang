@@ -143,12 +143,23 @@ impl<'a> Cursor<'a> {
     }
 
     fn pos(&self) -> Pos {
-        let offset = self
-            .chars
+        Pos::new(self.byte_idx(), self.line, self.col)
+    }
+
+    /// The byte offset of the character the cursor is on.
+    ///
+    /// `idx` counts characters and `char_indices` gives the byte offset of each
+    /// one, so the two units are one lookup apart. Every slice of the source
+    /// uses this, and using `idx` for a byte range works only until a program
+    /// carries a character that is more than one byte long: after a three-byte
+    /// ellipsis the character index sits two behind the byte offset, and a range
+    /// built from the two starts after it ends, which is a panic rather than a
+    /// diagnostic.
+    fn byte_idx(&self) -> usize {
+        self.chars
             .get(self.idx)
             .map(|(o, _)| *o)
-            .unwrap_or(self.src.len());
-        Pos::new(offset, self.line, self.col)
+            .unwrap_or(self.src.len())
     }
 
     fn peek(&self) -> Option<char> {
@@ -222,7 +233,7 @@ pub fn tokenize_stream(src: &str) -> Result<TokenStream, LexError> {
                     // A comment is prose a program carries, so the lexer records
                     // it instead of dropping it, and the printer puts it back
                     // where the program wrote it.
-                    let text: String = src[start.offset + 2..cur.idx].to_string();
+                    let text: String = src[start.offset + 2..cur.byte_idx()].to_string();
                     comments.push(Comment { pos: start, text });
                 }
                 Some('/') if cur.peek_at(1) == Some('*') => {
@@ -243,7 +254,11 @@ pub fn tokenize_stream(src: &str) -> Result<TokenStream, LexError> {
                             message: "unterminated block comment".to_string(),
                         });
                     }
-                    let text: String = src[start.offset + 2..cur.idx - 2].to_string();
+                    // The two bytes the closing `*/` occupies are removed from
+                    // the end, and the end is the byte index rather than the
+                    // character one for the reason `byte_idx` gives.
+                    let end = cur.byte_idx().saturating_sub(2);
+                    let text: String = src[start.offset + 2..end].to_string();
                     comments.push(Comment { pos: start, text });
                 }
                 _ => break,
