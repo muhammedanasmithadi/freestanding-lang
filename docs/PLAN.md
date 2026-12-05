@@ -157,10 +157,18 @@ that forbids a construct and one that lints it.
 
 These are named so nobody has to find them by reading the code.
 
-- **A counted-loop accumulator.** Every no-mutation language added one, for one
-  reason: building a value across iterations. The shape is Clojure's
+- **A counted-loop accumulator**, and the case for it is measured rather than
+  argued. `scripts/arena-check.py` shows a block built one element at a time holds
+  500 and cannot hold 600, because `block_append` answers a new block and building
+  `n` elements allocates `1 + 2 + ... + n` words. Every no-mutation language added
+  one, for one reason: building a value across iterations. The shape is Clojure's
   `transient`/`conj!`/`persistent!` — O(1) in and out, same code shape, un-leakable
-  by construction. An O(1) same-shaped hatch, not a break.
+  by construction.
+
+  It is not a patch, and the reason is representation: a block's values are
+  bump-allocated with exactly `count` words, so a push has no spare to write
+  into. The hatch needs a capacity-carrying block, which is a 1.0 by the promise
+  in `docs/COMPATIBILITY.md`, and the gate above is what it lands against.
 - **A typed volatile word at a fixed address**, plus an unconstrained loop.
   This is the door into freestanding machine programming: Rust for Linux, Zephyr,
   FreeRTOS, and 554 Zig OS repos all need it before line ten.

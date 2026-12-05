@@ -138,6 +138,18 @@ Allocation is a bump over one static arena. There is no allocator call, no
 one rule: **values are immutable, so no reference cycle can exist.** Freeing is
 dropping the arena, and nothing drops it while the program runs.
 
+**The consequence, measured.** `block_append` answers a new block, so building a
+block of `n` elements one at a time allocates `1 + 2 + ... + n` words. The sum
+crosses the arena's ceiling between 500 and 600, and `scripts/arena-check.py`
+gates both halves of that: 500 answers and 600 traps. A program cannot build a
+list of 600 items. That is not a performance note; it is the largest list the
+language holds.
+
+The reason a mutating push does not fix it is also measured: a block's values are
+bump-allocated with exactly `count` words, so there is no spare word to write
+into. Removing the wall takes a capacity-carrying block, which is a
+representation change.
+
 Records' fields are laid out in **name order**, sorted by field name, not in
 declaration order. Two record types that name the same fields in different
 declaration orders are the same type and hold the same layout, which is what
