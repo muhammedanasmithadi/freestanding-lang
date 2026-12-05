@@ -720,6 +720,19 @@ fn a_cycle_through_a_shared_file_is_still_refused() {
 }
 
 #[test]
+fn a_comment_after_a_multi_byte_character_does_not_panic_the_lexer() {
+    // `Pos::offset` is a byte offset and the cursor's index counts characters,
+    // and the comment handler sliced the source with one of each. The two agree
+    // until a program carries a character longer than one byte, and a comment
+    // after one panicked with a reversed byte range instead of lexing.
+    let (out, status) = run(
+        "multibyte_comment",
+        "fn flint_rt_put_byte(b: int): unit {}\nfn flint_rt_put_str(s: string): unit {}\nfn f(): string { return \"…\"; }\n// a comment below a three-byte character\nfn main(): unit { flint_rt_put_str(f()); flint_rt_put_byte(10); }\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+}
+
+#[test]
 fn a_loop_counter_shadows_a_binding_of_the_same_name() {
     // The counter is bound in the scope the loop pushes, and the binding before
     // the loop lives in an inner one, so the body reads the counter. The
