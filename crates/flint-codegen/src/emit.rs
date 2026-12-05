@@ -1153,9 +1153,16 @@ impl Emitter<'_> {
 
                     // The counter is read-only inside the body, so it is bound
                     // to the cursor slot rather than to a slot of its own.
+                    //
+                    // It is bound in the scope the loop just pushed, and not in
+                    // the outermost one: a `let i` before the loop lives in an
+                    // inner scope, and a binding in an outer one loses every
+                    // lookup to it, so the body read the `let` and the counter
+                    // was a word nothing could name. `let i = 5; for i in 0..3
+                    // { print(i) }` printed 5,5,5 and the program believed it.
                     self.scopes.push(HashMap::new());
                     let cursor_offset = self.temp_offset(depth + 1);
-                    self.scopes[0].insert(
+                    self.scopes.last_mut().expect("a scope is open").insert(
                         name.clone(),
                         Binding::Local {
                             frames: 0,

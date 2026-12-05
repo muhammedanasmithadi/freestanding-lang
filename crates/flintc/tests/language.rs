@@ -720,6 +720,37 @@ fn a_cycle_through_a_shared_file_is_still_refused() {
 }
 
 #[test]
+fn a_loop_counter_shadows_a_binding_of_the_same_name() {
+    // The counter is bound in the scope the loop pushes, and the binding before
+    // the loop lives in an inner one, so the body reads the counter. The
+    // emitter bound it in the outermost scope instead, which loses every lookup
+    // to the `let`: `let i = 5; for i in 0..3 { print(i) }` printed 5,5,5 and
+    // the loop's own counter was a word nothing could name. A loop that reads
+    // its own counter as the value it was given before it is a program that
+    // answers with a number nothing computed.
+    let (out, status) = run(
+        "loop_shadow",
+        "fn main(): unit {\n  let i = 5;\n  for i in 0..3 { flint_rt_put_i64(i); flint_rt_put_byte(44); };\n  flint_rt_put_byte(10);\n}\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out.trim(), "0,1,2,", "{out}");
+}
+
+#[test]
+fn a_loop_counter_leaves_the_binding_it_shadowed_alone() {
+    // The other half: the loop writes its own counter and the outer binding
+    // holds what it held before, because the two are different words and the
+    // counter is read-only inside the body.
+    let (out, status) = run(
+        "loop_shadow_after",
+        "fn main(): unit {\n  let i = 9;\n  for i in 0..3 { flint_rt_put_i64(i); flint_rt_put_byte(44); };\n  flint_rt_put_byte(10);\n  flint_rt_put_i64(i);\n  flint_rt_put_byte(10);\n}\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+    let lines: Vec<&str> = out.trim().split('\n').collect();
+    assert_eq!(lines, vec!["0,1,2,", "9"], "{out}");
+}
+
+#[test]
 fn a_use_inside_a_block_is_refused_rather_than_inert() {
     // The expansion reads the top level only, so a `use` inside a block used to
     // survive into the checked tree as a statement the checker ignored: the

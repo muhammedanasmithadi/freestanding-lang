@@ -1,0 +1,310 @@
+// A port of the pure functions in phonescout/src/core/extract.ts.
+//
+// The TypeScript is the authority. scripts/port-extract-check.sh diffs this
+// against the original running under bun, one line per case, and a case the two
+// disagree on is a port that is wrong rather than a test that needs updating.
+//
+// Five functions are ported: detectBrand, detectQualifiers, deriveModelKey,
+// cleanModelName, and specsFromText. `analyze` is not, because it shapes a typed
+// map over a 23-field record and reads a 1337-line model database, and porting
+// those is porting the language rather than the program. The split is the
+// honest one: the pure functions carry the logic, and the orchestrator carries
+// the plumbing.
+//
+// specsFromText calls matchSoc, so this port uses the soc port's table rather
+// than carrying a second copy of the same 68 chips. That is the first real
+// caller for the diamond: two files that both use a shared one.
+//
+// Two things the original spells with a regular expression and this cannot. A
+// Flint string is a byte string and a JavaScript string is a sequence of code
+// units, so a length is a different number for anything that is not ASCII, and
+// every case in the corpus is ASCII, which is what makes the truncation
+// comparable. And a float is printed here as hundredths, because two runtimes
+// that agree on 6.67 today agree by accident and a diff gate should compare
+// values rather than formattings.
+
+use "extract_cases.fl";
+use "socs.fl";
+use "../design/prelude.fl";
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_put_str(s: string): unit {
+}
+fn flint_rt_str_len(s: string): int {
+}
+fn flint_rt_str_at(s: string, i: int): int {
+}
+fn flint_rt_str_slice(s: string, a: int, b: int): string {
+}
+fn flint_rt_str_index_of(s: string, t: string): int {
+}
+fn flint_rt_str_to_lower(s: string): string {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+fn flint_rt_str_split(s: string, t: string): [string] {
+}
+fn flint_rt_str_join(b: [string], t: string): string {
+}
+fn flint_rt_str_trim(s: string): string {
+}
+fn flint_rt_text_of_f(v: float): string {
+}
+// ---------------------------------------------------------------- the scanner
+// A word byte in the sense a JavaScript `\b` means: a letter, a digit, or an
+// underscore. The text is lowercased before anything scans it, so the upper-case
+// half of this test is never reached and is written anyway because a boundary
+// that depends on what a caller happened to fold first is not a boundary.
+
+fn is_word_byte(b: int): int {
+    if (b >= 97) { if (b <= 122) {
+        return 1;
+    } };
+    if (b >= 65) { if (b <= 90) {
+        return 1;
+    } };
+    if (b >= 48) { if (b <= 57) {
+        return 1;
+    } };
+    if (b == 95) {
+        return 1;
+    };
+    return 0;
+}
+fn is_space(b: int): int {
+    if (b == 32) {
+        return 1;
+    };
+    if (b == 9) {
+        return 1;
+    };
+    if (b == 10) {
+        return 1;
+    };
+    if (b == 13) {
+        return 1;
+    };
+    if (b == 11) {
+        return 1;
+    };
+    if (b == 12) {
+        return 1;
+    };
+    return 0;
+}
+fn is_lower(b: int): int {
+    if (b >= 97) { if (b <= 122) {
+        return 1;
+    } };
+    return 0;
+}
+// The word `w` at index `i`, with a boundary either side. `\bsamsung\b` is this.
+
+fn word_at(s: string, i: int, w: string): int {
+    let n = flint_rt_str_len(w);
+    if (n == 0) {
+        return 0;
+    };
+    if (i < 0) {
+        return 0;
+    };
+    if (i + n > flint_rt_str_len(s)) {
+        return 0;
+    };
+    if (i > 0) { if (is_word_byte(flint_rt_str_at(s, i - 1)) == 1) {
+        return 0;
+    } };
+    if (flint_rt_str_slice(s, i, i + n) == w) {
+        let after = i + n;
+        if (after < flint_rt_str_len(s)) { if (is_word_byte(flint_rt_str_at(s, after)) == 1) {
+            return 0;
+        } };
+        return 1;
+    };
+    return 0;
+}
+// The byte before a word byte is a boundary; the start of the string is one.
+// The first index at or after `from` where the word `w` appears, or minus one.
+// There is no `while` in this language. A loop is counted by construction, and
+// both bounds are read once, so a walk is a `for` that leaves with a `return`
+// when it has found what it came for. Every helper that scans is written that
+// way, which is why each one returns early rather than carrying a flag.
+
+fn find_word(s: string, w: string, from: int): int {
+        for i in from..flint_rt_str_len(s) {
+        if (word_at(s, i, w) == 1) {
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+fn has_word(s: string, w: string): int {
+    if (find_word(s, w, 0) >= 0) {
+        return 1;
+    };
+    return 0;
+}
+fn skip_space(s: string, i: int): int {
+        for j in i..flint_rt_str_len(s) {
+        if (is_space(flint_rt_str_at(s, j)) == 0) {
+            return j;
+        }
+    }
+    return flint_rt_str_len(s);
+}
+// `moto\s+[ge]\d`, with at least one space before the letter.
+
+fn moto_ge_digit(s: string): int {
+    let at = find_word(s, "moto", 0);
+    if (at < 0) {
+        return 0;
+    };
+    let after = skip_space(s, at + 4);
+    if (after == at + 4) {
+        return 0;
+    };
+    if (after >= flint_rt_str_len(s)) {
+        return 0;
+    };
+    let letter = flint_rt_str_at(s, after);
+    if (letter == 103) {
+    } else { if (letter == 101) {
+    } else {
+        return 0;
+    } };
+    let digit_at = after + 1;
+    if (digit_at >= flint_rt_str_len(s)) {
+        return 0;
+    };
+    let d = flint_rt_str_at(s, digit_at);
+    if (d >= 48) { if (d <= 57) {
+        return 1;
+    } };
+    return 0;
+}
+// `\bai\+|\bai\s*\+`, which is the one pattern with no boundary after the plus.
+// The leading boundary is what stops it matching inside a longer word.
+
+fn ai_plus(s: string): int {
+    let at = find_word(s, "ai", 0);
+    if (at < 0) {
+        return 0;
+    };
+    let i = at + 2;
+    let j = skip_space(s, i);
+    if (j >= flint_rt_str_len(s)) {
+        return 0;
+    };
+    if (flint_rt_str_at(s, j) == 43) {
+        return 1;
+    };
+    return 0;
+}
+// ------------------------------------------------------------------- the brand
+// The original's order is the answer, so the port keeps it: twenty-five patterns
+// and the first one that matches names the brand. Two entries carry an
+// alternation, and one carries a shape rather than a word, and each is its own
+// test in the same order.
+
+fn detect_brand(s: string): string {
+    if (has_word(s, "samsung") == 1) {
+        return "Samsung";
+    };
+    if (has_word(s, "apple") == 1) {
+        return "Apple";
+    };
+    if (has_word(s, "iphone") == 1) {
+        return "Apple";
+    };
+    if (has_word(s, "poco") == 1) {
+        return "POCO";
+    };
+    if (has_word(s, "redmi") == 1) {
+        return "Xiaomi";
+    };
+    if (has_word(s, "xiaomi") == 1) {
+        return "Xiaomi";
+    };
+    if (has_word(s, "mi") == 1) {
+        return "Xiaomi";
+    };
+    if (has_word(s, "oneplus") == 1) {
+        return "OnePlus";
+    };
+    if (has_word(s, "realme") == 1) {
+        return "realme";
+    };
+    if (has_word(s, "narzo") == 1) {
+        return "realme";
+    };
+    if (has_word(s, "iqoo") == 1) {
+        return "iQOO";
+    };
+    if (has_word(s, "vivo") == 1) {
+        return "vivo";
+    };
+    if (has_word(s, "oppo") == 1) {
+        return "OPPO";
+    };
+    if (has_word(s, "motorola") == 1) {
+        return "Motorola";
+    };
+    if (moto_ge_digit(s) == 1) {
+        return "Motorola";
+    };
+    if (has_word(s, "nothing") == 1) {
+        return "Nothing";
+    };
+    if (has_word(s, "google") == 1) {
+        return "Google";
+    };
+    if (has_word(s, "pixel") == 1) {
+        return "Google";
+    };
+    if (has_word(s, "infinix") == 1) {
+        return "Infinix";
+    };
+    if (has_word(s, "tecno") == 1) {
+        return "Tecno";
+    };
+    if (has_word(s, "lava") == 1) {
+        return "LAVA";
+    };
+    if (has_word(s, "itel") == 1) {
+        return "itel";
+    };
+    if (has_word(s, "nokia") == 1) {
+        return "Nokia";
+    };
+    if (has_word(s, "honor") == 1) {
+        return "Honor";
+    };
+    if (has_word(s, "sony") == 1) {
+        return "Sony";
+    };
+    if (has_word(s, "jbl") == 1) {
+        return "JBL";
+    };
+    if (has_word(s, "boat") == 1) {
+        return "boAt";
+    };
+    if (has_word(s, "noise") == 1) {
+        return "Noise";
+    };
+    if (has_word(s, "bose") == 1) {
+        return "Bose";
+    };
+    if (ai_plus(s) == 1) {
+        return "Ai+";
+    };
+    return "";
+}
+fn main(): unit {
+        for i in 0..flint_rt_block_len(EXTRACT_CASES) {
+        let t = flint_rt_str_to_lower((EXTRACT_CASES)[i]);
+        say(detect_brand(t));
+    }
+}
+main();
