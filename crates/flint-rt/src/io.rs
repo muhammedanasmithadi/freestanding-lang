@@ -81,7 +81,7 @@ const THRE: u8 = 0x20;
 static UART_READY: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "none")]
-fn port_in(port: u16) -> u8 {
+pub fn port_in(port: u16) -> u8 {
     let value: u8;
     // SAFETY: reading an I/O port has no memory side effect and cannot fault,
     // and the guest owns every port this runtime names.
@@ -92,7 +92,7 @@ fn port_in(port: u16) -> u8 {
 }
 
 #[cfg(target_os = "none")]
-fn port_out(port: u16, value: u8) {
+pub fn port_out(port: u16, value: u8) {
     // SAFETY: writing an I/O port has no memory side effect and cannot fault,
     // and the guest owns every port this runtime names.
     unsafe {

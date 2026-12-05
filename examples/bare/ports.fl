@@ -1,0 +1,100 @@
+// A program that drives a device itself, with no operating system under it.
+//
+// Every other program here prints through the runtime, which owns the console.
+// This one names the port and writes the byte, which is the whole machine
+// interface the research said was missing: a guest with no OS has no syscall, no
+// driver, and no file, so a program that wants to reach hardware names the port
+// and the value.
+//
+// This is the 8250 the console already uses, and the program initialises it the
+// way the runtime does -- divisor 1 for 115200 baud, 8 data bits, no parity, one
+// stop bit, FIFO on -- then writes two bytes through port 1016, which is 0x3f8. The output is
+// the same bytes the runtime would have written, produced by the program rather
+// than by the runtime, which is the difference that matters.
+//
+// Two things the runtime still owns, stated rather than hidden. The port writes
+// are volatile in the machine's sense -- the compiler must not cache them -- and
+// the runtime's `port_out` is an `out` instruction that is already ordered, so
+// two writes to one port arrive in the order they are written. And a poll needs
+// an unbounded loop, which the language does not have; a bounded poll of a
+// million attempts is written below and a guest would exhaust it rather than
+// spin, which is a limit and not a claim.
+// The 8250's registers, as the original spells them.
+
+fn data_port(): int {
+    return 1016;
+}
+fn line_status(): int {
+    return 1021;
+}
+// Bit 0 of the line status: a byte waited for in the receive holding register,
+// which is the one bit that says a read is honest.
+
+fn data_ready(): int {
+    return 1;
+}
+// Whether the bit  names is set. The language has no bitwise operator, and
+// a status register is read one bit at a time, so the bit is the remainder of a
+// division by twice its place: a byte holds bit 5 when the byte mod 64 is at
+// least 32, which is the same test without a shift.
+
+fn bit_set(b: int, mask: int): int {
+    if (b % (mask * 2) >= mask) {
+        return 1;
+    };
+    return 0;
+}
+// The byte a program writes, or minus one when the port has none.
+
+fn read_byte(): int {
+    let status = flint_rt_port_in(line_status());
+    if (bit_set(status, data_ready()) == 0) {
+        return 0 - 1;
+    };
+    return flint_rt_port_in(data_port());
+}
+// Wait for the transmit holding register to be empty, which is bit 5. A bounded
+// poll, because the language has no unbounded loop, and the bound is large
+// enough that a real 8250 answers long before it runs out.
+
+fn wait_writable(attempts: int): int {
+    if (attempts >= 1000000) {
+        return 0 - 1;
+    };
+    let status = flint_rt_port_in(line_status());
+    if (bit_set(status, 32) == 1) {
+        return 1;
+    };
+    return wait_writable(attempts + 1);
+}
+// Write one byte, having waited for the register to be empty. The wait is the
+// part a bounded loop expresses and an unbounded one expresses better.
+
+fn write_byte(b: int): unit {
+    if (wait_writable(0) == 1) { flint_rt_port_out(data_port(), b) }
+}
+// The port programmed the way the runtime's own console does it: port + 3 is the
+// line control register, port + 2 the FIFO control register, and bit 7 of the
+// line control register is DLAB, which hands the divisor registers to port and
+// port + 1.
+// DLAB on, so the divisor is writable.
+// Divisor 1, which is 115200 baud.
+// DLAB off, 8 data bits, no parity, one stop bit.
+// FIFO on, both halves cleared, 14 byte trigger.
+
+fn init_port(): unit {
+    flint_rt_port_out(data_port() + 3, 128);
+    flint_rt_port_out(data_port(), 1);
+    flint_rt_port_out(data_port() + 1, 0);
+    flint_rt_port_out(data_port() + 3, 3);
+    flint_rt_port_out(data_port() + 2, 199);
+}
+// The two bytes, written by the program rather than by the runtime.
+
+fn main(): unit {
+    init_port();
+    write_byte(72);
+    write_byte(105);
+    write_byte(10);
+}
+main();

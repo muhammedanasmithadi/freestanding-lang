@@ -206,6 +206,57 @@ pub extern "C" fn flint_rt_exit_with(code: i32) -> ! {
     SelectedIo::new().exit(code)
 }
 
+/// Write `value` to the I/O port `port`, and answer nothing.
+///
+/// The two symbols in the runtime that name a device rather than a value. A guest
+/// with no operating system has no other way to reach hardware: there is no
+/// syscall, no driver, and no file. A program that wants to drive something
+/// names the port and the byte, and the port is the guest's to hold.
+///
+/// The host build answers with nothing, because a hosted process has no port to
+/// write; a program that drives a device is a guest, and the guest is where the
+/// write happens. A hosted run of such a program is a silent no-op rather than a
+/// trap, which is stated rather than left to be discovered.
+///
+/// `port` names a 16-bit I/O port and `value` is the byte written to it. Both are
+/// the runtime's to mask: a port above 65535 and a value above 255 name no
+/// register and no byte, and masking them answers a defined write instead of a
+/// machine-dependent one.
+#[no_mangle]
+pub extern "C" fn flint_rt_port_out(port: i64, value: i64) {
+    #[cfg(target_os = "none")]
+    {
+        // Writing an I/O port has no memory side effect and cannot fault, and the
+        // guest owns every port this runtime is asked to name.
+        crate::io::port_out(port as u16, value as u8)
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (port, value);
+    }
+}
+
+/// Read the I/O port `port`, and answer the byte it holds.
+///
+/// The host build answers zero, because a hosted process has no port to read, and
+/// a guest answers the byte the register holds. A program that polls a status
+/// register reads zero on the host forever, which is why a guest is the machine
+/// such a program is written for.
+#[no_mangle]
+pub extern "C" fn flint_rt_port_in(port: i64) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        // Reading an I/O port has no memory side effect and cannot fault, and the
+        // guest owns every port this runtime is asked to name.
+        crate::io::port_in(port as u16) as i64
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = port;
+        0
+    }
+}
+
 /// A trap reports the reason and stops. A guest with no operating system has no
 /// signal to deliver, so the message is the whole report a person gets.
 fn trap(reason: &str, code: i32) -> ! {

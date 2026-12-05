@@ -93,6 +93,20 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_port_out",
+        Bridge {
+            params: &["int", "int"],
+            ret: "unit",
+        },
+    ),
+    (
+        "flint_rt_port_in",
+        Bridge {
+            params: &["int"],
+            ret: "int",
+        },
+    ),
+    (
         "flint_rt_str_len",
         Bridge {
             params: &["string"],

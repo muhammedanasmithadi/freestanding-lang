@@ -71,6 +71,20 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["int"],
         ret: "unit",
     },
+    // The two that name an I/O port. A guest with no operating system has no
+    // other way to reach a device, and a program that wants to drive one names
+    // the port and the byte. The port is 16 bits wide and the value is 8, which
+    // is what the 8250 the console already uses takes.
+    Runtime {
+        symbol: "flint_rt_port_out",
+        params: &["int", "int"],
+        ret: "unit",
+    },
+    Runtime {
+        symbol: "flint_rt_port_in",
+        params: &["int"],
+        ret: "int",
+    },
     // The scalar string primitives. Each answers with a fresh pair in the
     // arena, so a program that builds a string from parts frees each part by
     // dropping the arena.
