@@ -903,9 +903,7 @@ expectation on purpose and watching the gate report `19/22 clean`.
 proves the message format. A `use` failure that named the file the driver was
 given instead of the file that wrote the `use` failed one probe, and a `use`
 that resolved against the working directory instead of the using file's
-directory failed two more. Two answers in it are recorded rather than endorsed:
-a diamond is refused as a duplicate declaration, and a `use` written inside a
-block is silently inert.
+directory failed two more.
 
 These four suites found the match-subject slot collision, the loop frame
 reservation two words short, the evaluation-order break, and the 52-term ceiling

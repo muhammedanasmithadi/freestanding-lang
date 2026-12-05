@@ -720,6 +720,52 @@ fn a_cycle_through_a_shared_file_is_still_refused() {
 }
 
 #[test]
+fn a_use_inside_a_block_is_refused_rather_than_inert() {
+    // The expansion reads the top level only, so a `use` inside a block used to
+    // survive into the checked tree as a statement the checker ignored: the
+    // program ran with no error and without the names it asked for. It is
+    // refused now, in a function body, in a branch, and in a loop body.
+    let dir = tempdir("nesteduse");
+    std::fs::write(dir.join("lib.fl"), "fn seven(): int { return 7; }\n").expect("lib writes");
+    for (name, body) in [
+        ("body", "fn main(): unit { use \"lib.fl\"; flint_rt_put_i64(seven()); }\nmain();\n"),
+        (
+            "branch",
+            "fn main(): unit { if (1 == 1) { use \"lib.fl\"; flint_rt_put_i64(seven()); }; }\nmain();\n",
+        ),
+        (
+            "loop",
+            "fn main(): unit { for i in 0..2 { use \"lib.fl\"; flint_rt_put_i64(seven()); }; }\nmain();\n",
+        ),
+    ] {
+        let (out, status) = run_in(&dir, name, body);
+        assert_ne!(status, 0, "{name}: {out}");
+        assert!(
+            out.contains("E_USE_NOT_AT_TOP_LEVEL"),
+            "{name} is not refused with its own code: {out}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_use_at_the_top_level_still_expands() {
+    // The refusal must not reach the top level, where a `use` is the whole point
+    // and the expansion has already replaced it before the checker runs.
+    let dir = tempdir("topleveluse");
+    std::fs::write(
+        dir.join("lib.fl"),
+        "fn nl(): unit { flint_rt_put_byte(10); }\nfn seven(): int { return 7; }\n",
+    )
+    .expect("lib writes");
+    let src = "use \"lib.fl\";\nfn main(): unit { flint_rt_put_i64(seven()); nl(); }\nmain();\n";
+    let (out, status) = run_in(&dir, "top", src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out.trim(), "7", "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_use_failure_names_the_file_that_wrote_the_use() {
     // A cycle through a library closes in the library, and a diagnostic that
     // names the file the driver was given sends a reader to a line that holds

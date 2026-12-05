@@ -21,6 +21,11 @@ pub enum Code {
     /// a block of `never`, which is the shape a runtime table uses for a
     /// parameter it moves without reading.
     WildcardInUserSignature,
+    /// A `use` written somewhere other than the top level. The expansion runs
+    /// before anything checks and reads the top level only, so such a use is
+    /// legal as a statement and inert as an import: the program runs with no
+    /// error and without the names it asked for.
+    UseNotAtTopLevel,
     /// A condition that is not a bool.
     ConditionNotBool,
     /// The operand of `!` is not a bool.
@@ -74,6 +79,7 @@ impl Code {
             Code::DuplicateLet => "E_DUPLICATE_LET",
             Code::UnknownTypeName => "E_UNKNOWN_TYPE_NAME",
             Code::WildcardInUserSignature => "E_WILDCARD_IN_USER_SIGNATURE",
+            Code::UseNotAtTopLevel => "E_USE_NOT_AT_TOP_LEVEL",
             Code::ConditionNotBool => "E_CONDITION_NOT_BOOL",
             Code::NotOperandNotBool => "E_NOT_OPERAND_NOT_BOOL",
             Code::ArithmeticOperandNotInt => "E_ARITHMETIC_OPERAND_NOT_INT",
@@ -128,6 +134,7 @@ mod tests {
         Code::DuplicateLet,
         Code::UnknownTypeName,
         Code::WildcardInUserSignature,
+        Code::UseNotAtTopLevel,
         Code::ConditionNotBool,
         Code::NotOperandNotBool,
         Code::ArithmeticOperandNotInt,

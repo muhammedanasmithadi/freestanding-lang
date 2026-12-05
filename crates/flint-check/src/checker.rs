@@ -236,7 +236,19 @@ impl Checker {
                     );
                 }
             }
-            Stmt::Use { .. } => {}
+            // A `use` that reaches the checker is one the expander did not
+            // lay out, which is a `use` written somewhere other than the top
+            // level: the expansion walks the top level only, so such a program
+            // used to run with no error and without the names it asked for.
+            Stmt::Use { path, pos } => {
+                self.diag(
+                    Code::UseNotAtTopLevel,
+                    format!(
+                        "a `use` belongs at the top level, and `use \"{path}\"` here adds nothing"
+                    ),
+                    *pos,
+                );
+            }
             Stmt::Let {
                 name,
                 ty,

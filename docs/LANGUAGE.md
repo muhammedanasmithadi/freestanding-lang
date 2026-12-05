@@ -550,11 +550,13 @@ itself import another. The two uses of one file are one layout. A cycle is not a
 diamond and is refused in the same breath: a file that uses one of the libraries
 that uses it closes the chain while it is being walked.
 
-And a `use` is expanded before anything checks, so a `use` written inside a block
-is legal as a statement and inert as an import: the expander looks at the top
-level only, so such a program runs with no error and without the names it asked
-for. `scripts/modules-check.py` pins that one, so a change to it is a decision
-with a diff.
+And a `use` belongs at the top level. The expansion runs before anything checks
+and reads the top level only, so a `use` written inside a block used to be legal
+as a statement and inert as an import: the program ran with no error and without
+the names it asked for, which is a program believing something untrue about
+itself. It is refused now with `E_USE_NOT_AT_TOP_LEVEL`, in a function body and
+in every block, because an import that adds nothing is a lie worth telling the
+writer about.
 ## Assertions
 
 A program checks itself, and a message travels with the check so a failure says

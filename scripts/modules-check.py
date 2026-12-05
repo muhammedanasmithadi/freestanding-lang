@@ -272,25 +272,35 @@ probe(
 )
 
 # --------------------------------------------------------------------- scope
-# A `use` written where a statement is legal but where the expander does not
-# look. The grammar accepts it, the expansion ignores it, and the checker has
-# nothing to refuse, so a program that writes one gets no error and no
-# declarations. Recorded as the defect it is, so the day it is refused this probe
-# changes its answer rather than silently agreeing with either behaviour.
+# A `use` written where a statement is legal but where the expansion does not
+# look used to be silently inert. The grammar accepted it, the expansion walked
+# the top level only, and the checker had nothing to refuse, so a program that
+# wrote one ran with no error and without the names it asked for -- a program
+# that believed something untrue about itself. It is refused now, in a function
+# body and in every block, because an import that adds nothing is a lie the
+# compiler was willing to keep.
 probe(
-    "use_inside_a_function_is_inert",
+    "use_inside_a_function_is_refused",
     {"lib.fl": f"{BRIDGE}\nfn seven(): int {{ return 7; }}\n",
      "main.fl": 'fn main(): unit { use "lib.fl"; flint_rt_put_i64(seven()); nl(); }\nmain();'},
     "main.fl",
-    ("say", "is not declared"),
+    ("say", "E_USE_NOT_AT_TOP_LEVEL"),
 )
 
 probe(
-    "use_inside_a_block_is_inert",
+    "use_inside_a_block_is_refused",
     {"lib.fl": f"{BRIDGE}\nfn seven(): int {{ return 7; }}\n",
      "main.fl": 'fn main(): unit { if (1 == 1) { use "lib.fl"; flint_rt_put_i64(seven()); }; }\nmain();'},
     "main.fl",
-    ("say", "is not declared"),
+    ("say", "E_USE_NOT_AT_TOP_LEVEL"),
+)
+
+probe(
+    "use_inside_a_loop_is_refused",
+    {"lib.fl": f"{BRIDGE}\nfn seven(): int {{ return 7; }}\n",
+     "main.fl": 'fn main(): unit { for i in 0..2 { use "lib.fl"; flint_rt_put_i64(seven()); }; }\nmain();'},
+    "main.fl",
+    ("say", "E_USE_NOT_AT_TOP_LEVEL"),
 )
 
 # ---------------------------------------------------------------------- print
@@ -311,6 +321,6 @@ for name, verdict, answer in results:
 bad = [r for r in results if r[1] != "ok"]
 print(f"\n{len(results) - len(bad)}/{len(results)} clean")
 if not bad:
-    print("one answer here is recorded rather than endorsed: a use written "
-          "inside a block is silently inert")
+    print("no answer here is recorded rather than endorsed: the diamond answers, "
+          "and a use inside a block is refused")
 raise SystemExit(1 if bad else 0)
