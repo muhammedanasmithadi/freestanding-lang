@@ -101,7 +101,35 @@ fn is_lower(b: int): int {
     return 0;
 }
 // The word `w` at index `i`, with a boundary either side. `\bsamsung\b` is this.
+// The word `w` at index `i`, compared a byte at a time.
+//
+// A slice per comparison is a fresh pair in the arena for every byte position a
+// scan tries, and a corpus of that shape exhausted the arena on the fifteenth
+// case. Comparing in place costs no allocation, and the arena is the one
+// resource a program cannot grow.
 
+fn text_is(s: string, i: int, w: string): int {
+    let n = flint_rt_str_len(w);
+    if (n == 0) {
+        return 0;
+    };
+    if (i < 0) {
+        return 0;
+    };
+    if (i + n > flint_rt_str_len(s)) {
+        return 0;
+    };
+    return text_is_at(s, i, w, n, 0);
+}
+fn text_is_at(s: string, i: int, w: string, n: int, k: int): int {
+    if (k >= n) {
+        return 1;
+    };
+    if (flint_rt_str_at(s, i + k) != flint_rt_str_at(w, k)) {
+        return 0;
+    };
+    return text_is_at(s, i, w, n, k + 1);
+}
 fn word_at(s: string, i: int, w: string): int {
     let n = flint_rt_str_len(w);
     if (n == 0) {
@@ -116,7 +144,7 @@ fn word_at(s: string, i: int, w: string): int {
     if (i > 0) { if (is_word_byte(flint_rt_str_at(s, i - 1)) == 1) {
         return 0;
     } };
-    if (flint_rt_str_slice(s, i, i + n) == w) {
+    if (text_is(s, i, w) == 1) {
         let after = i + n;
         if (after < flint_rt_str_len(s)) { if (is_word_byte(flint_rt_str_at(s, after)) == 1) {
             return 0;
@@ -316,7 +344,7 @@ fn text_at(s: string, i: int, w: string): int {
     if (i + n > flint_rt_str_len(s)) {
         return 0;
     };
-    if (flint_rt_str_slice(s, i, i + n) == w) {
+    if (text_is(s, i, w) == 1) {
         return 1;
     };
     return 0;
@@ -335,7 +363,7 @@ fn prefix_at(s: string, i: int, w: string): int {
     if (i > 0) { if (is_word_byte(flint_rt_str_at(s, i - 1)) == 1) {
         return 0;
     } };
-    if (flint_rt_str_slice(s, i, i + n) == w) {
+    if (text_is(s, i, w) == 1) {
         return 1;
     };
     return 0;
@@ -856,12 +884,140 @@ fn size_at(s: string, i: int): int {
     };
     return after_unit;
 }
+// The three remaining passes, each a fold over a rebuilt string.
+// `\b\d+\s*(gb|tb)\b\s*(ram|rom|storage)?` dropped everywhere, replaced by
+// one space. The pattern is answered as an index, so a fold can walk past it.
+
+fn drop_sizes(s: string, i: int, acc: string): string {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let past = size_at(s, i);
+    if (past > i) {
+        return drop_sizes(s, past, acc + " ");
+    };
+    return drop_sizes(s, i + 1, acc + flint_rt_char_text(flint_rt_str_at(s, i)));
+}
+// `[^a-z0-9+\s]` replaced by a space, which is where a punctuation run goes.
+
+fn keep_byte(b: int): int {
+    if (is_lower(b) == 1) {
+        return 1;
+    };
+    if (is_digit_byte(b) == 1) {
+        return 1;
+    };
+    if (b == 43) {
+        return 1;
+    };
+    if (is_space(b) == 1) {
+        return 1;
+    };
+    return 0;
+}
+fn clean_chars(s: string, i: int, acc: string): string {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (keep_byte(b) == 1) {
+        return clean_chars(s, i + 1, acc + flint_rt_char_text(b));
+    };
+    return clean_chars(s, i + 1, acc + " ");
+}
+// The token loop. Three rules decide a token, and the order is the answer: a
+// colour or a stop word after two tokens ends the walk, a stop word before two
+// is skipped, and six tokens is the ceiling. An empty token is skipped first,
+// which is what a split of an empty string produces.
+
+fn keep_tokens(toks: [string], i: int, out: [string]): [string] {
+    if (i >= flint_rt_block_len(toks)) {
+        return out;
+    };
+    let tok = (toks)[i];
+    if (tok == "") {
+        return keep_tokens(toks, i + 1, out);
+    };
+    let have = flint_rt_block_len(out);
+    if (have >= 2) {
+        if (is_colour(tok) == 1) {
+            return out;
+        };
+        if (is_stop(tok) == 1) {
+            return out;
+        }
+    };
+    if (have < 2) { if (is_stop(tok) == 1) {
+        return keep_tokens(toks, i + 1, out);
+    } };
+    if (have >= 6) {
+        return out;
+    };
+    return keep_tokens(toks, i + 1, flint_rt_block_append(out, tok));
+}
+// A block with `values` laid in at `at`, which is the original's `splice`. It is
+// a rebuild rather than a shift, because a block is immutable and the language
+// has no mutation to shift one.
+
+fn insert_at(b: [string], at: int, values: [string], i: int, acc: [string]): [string] {
+    if (i >= flint_rt_block_len(b) + flint_rt_block_len(values)) {
+        return acc;
+    };
+    let take = if (i < at) { (b)[i] } else { if (i < at + flint_rt_block_len(values)) { (values)[i - at] } else { (b)[i - flint_rt_block_len(values)] } };
+    return insert_at(b, at, values, i + 1, flint_rt_block_append(acc, take));
+}
+// The tags ride after the last token that is neither a colour nor a stop word,
+// which is how "Nothing Phone (4a) (Blue)" keys as "nothing phone 4a" instead of
+// "nothing phone". The walk is from the end and stops at the first such token.
+
+fn splice_from(out: [string], tags: [string], i: int): [string] {
+    if (i < 0) {
+        return out;
+    };
+    let tok = (out)[i];
+    if (is_colour(tok) == 0) { if (is_stop(tok) == 0) {
+        return insert_at(out, i + 1, tags, 0, []);
+    } };
+    return splice_from(out, tags, i - 1);
+}
+// The key. Six passes, in the order the original runs them, and the reason the
+// order matters is that a size dropped before a parenthesised group is a
+// different answer from a size dropped after.
+
+fn derive_model_key(title: string): string {
+    let labels = detect_qualifiers(flint_rt_str_to_lower(title));
+    let head = flint_rt_str_to_lower(head_of(title));
+    let cut = earliest_qualifier(head);
+    let kept = if (cut >= 0) { flint_rt_str_slice(head, 0, cut) } else { head };
+    let t = flint_rt_str_to_lower(kept);
+    let tags = rescue_tags(t, 0, []);
+    let no_parens = strip_parens(t, 0, "");
+    let no_sizes = drop_sizes(no_parens, 0, "");
+    let clean = flint_rt_str_trim(squeeze(clean_chars(no_sizes, 0, "")));
+    let toks = flint_rt_str_split(clean, " ");
+    let kept_toks = keep_tokens(toks, 0, []);
+    let spliced = splice_from(kept_toks, tags, flint_rt_block_len(kept_toks) - 1);
+    let base = flint_rt_str_trim(flint_rt_str_join(spliced, " "));
+    if (flint_rt_block_len(labels) == 0) {
+        return base;
+    };
+    return base + " #" + flint_rt_str_join(labels, "+");
+}
+// The head is lowercased before the cut, because every qualifier pattern is
+// case-insensitive and a byte comparison of "Locked" against "lock" is a
+// refusal. Everything downstream is lowercased anyway, so lowering it here
+// changes nothing else: the rescued tags are already lower case and the key
+// is built from them.
+// The tags are rescued from the cut head before the parens are stripped,
+// because the strip is what removes them.
+
 fn main(): unit {
         for i in 0..flint_rt_block_len(EXTRACT_CASES) {
         let t = flint_rt_str_to_lower((EXTRACT_CASES)[i]);
         say(detect_brand(t));
         say(flint_rt_str_join(detect_qualifiers(t), ","));
         say(clean_model_name((EXTRACT_CASES)[i]));
+        say(derive_model_key((EXTRACT_CASES)[i]));
     }
 }
 main();
