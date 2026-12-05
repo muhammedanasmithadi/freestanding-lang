@@ -663,6 +663,63 @@ fn a_cycle_of_files_reports_the_chain_rather_than_never_ending() {
 }
 
 #[test]
+fn two_libraries_sharing_a_file_both_see_it() {
+    // The diamond. The expansion tells a file it is walking now (`open`) from a
+    // file it has already read (`laid`), so a shared file is laid out once and
+    // both paths reach it. Refusing this was what stopped a shared file from
+    // importing another shared file, and a program that imports the prelude plus
+    // any module that also imports it.
+    let dir = tempdir("diamond");
+    std::fs::write(dir.join("d.fl"), "fn shared(): int { return 1; }\n").expect("d writes");
+    std::fs::write(
+        dir.join("b.fl"),
+        "use \"d.fl\";\nfn b(): int { return shared() + 1; }\n",
+    )
+    .expect("b writes");
+    std::fs::write(
+        dir.join("c.fl"),
+        "use \"d.fl\";\nfn c(): int { return shared() + 2; }\n",
+    )
+    .expect("c writes");
+    let src =
+        "use \"b.fl\";\nuse \"c.fl\";\nfn main(): unit { flint_rt_put_i64(b() + c()); }\nmain();\n";
+    let (out, status) = run_in(&dir, "diamond", src);
+    assert_eq!(status, 0, "{out}");
+    // b reaches shared and adds one, c reaches shared and adds two.
+    assert_eq!(out.trim(), "5", "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_cycle_through_a_shared_file_is_still_refused() {
+    // A diamond and a cycle must not collapse into each other. The shared file
+    // uses one of the libraries that uses it, so the chain closes while it is
+    // being walked, and `open` is what catches it rather than `laid`.
+    let dir = tempdir("diamondcycle");
+    std::fs::write(
+        dir.join("d.fl"),
+        "use \"b.fl\";\nfn shared(): int { return 1; }\n",
+    )
+    .expect("d writes");
+    std::fs::write(
+        dir.join("b.fl"),
+        "use \"d.fl\";\nfn b(): int { return shared() + 1; }\n",
+    )
+    .expect("b writes");
+    std::fs::write(
+        dir.join("c.fl"),
+        "use \"d.fl\";\nfn c(): int { return shared() + 2; }\n",
+    )
+    .expect("c writes");
+    let src =
+        "use \"b.fl\";\nuse \"c.fl\";\nfn main(): unit { flint_rt_put_i64(b() + c()); }\nmain();\n";
+    let (out, status) = run_in(&dir, "diamondcycle", src);
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("is a cycle"), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_use_failure_names_the_file_that_wrote_the_use() {
     // A cycle through a library closes in the library, and a diagnostic that
     // names the file the driver was given sends a reader to a line that holds

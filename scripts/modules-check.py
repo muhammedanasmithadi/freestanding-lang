@@ -201,14 +201,6 @@ probe(
 )
 
 probe(
-    "one_lib_used_twice",
-    {"a.fl": "fn nl(): unit { flint_rt_put_byte(10); }\n",
-     "main.fl": f'use "a.fl";\nuse "a.fl";\n{BRIDGE}\nfn main(): unit {{ nl(); }}\nmain();'},
-    "main.fl",
-    ("say", "`nl` is already declared"),
-)
-
-probe(
     "root_shadows_a_lib_name",
     {"a.fl": "fn nl(): unit { flint_rt_put_byte(10); }\n",
      "main.fl": f'use "a.fl";\nfn nl(): unit {{ flint_rt_put_byte(10); flint_rt_put_byte(10); }}\n{BRIDGE}\nfn main(): unit {{ nl(); }}\nmain();'},
@@ -216,19 +208,56 @@ probe(
     ("say", "`nl` is already declared"),
 )
 
-# The diamond. Two libraries that both use a third are refused, because the
-# expansion is a walk and not a set: the third file is laid out twice and its
-# declarations collide. Recorded, not endorsed. A program that imports the
-# prelude and any module that also imports the prelude hits this, and it is the
-# reason a shared file cannot itself import another.
+# The diamond. Two libraries that share a third see its declarations once, so a
+# shared file can import another shared file and a program can import both. This
+# was refused as a duplicate until the expansion learned to tell a file it is
+# walking now from a file it has already laid out: `open` is the chain, `laid` is
+# every file read so far, and a second path to a laid-out one contributes
+# nothing. Two programs print through `shared`, so a diamond that laid it out
+# twice would refuse rather than answer 5.
 probe(
-    "diamond_is_refused",
+    "diamond_answers",
     {"d.fl": "fn shared(): int { return 1; }\n",
      "b.fl": 'use "d.fl";\nfn b(): int { return shared() + 1; }',
      "c.fl": 'use "d.fl";\nfn c(): int { return shared() + 2; }',
      "main.fl": f'use "b.fl";\nuse "c.fl";\n{BRIDGE}\nfn main(): unit {{ flint_rt_put_i64(b() + c()); }}\nmain();'},
     "main.fl",
-    ("say", "`shared` is already declared"),
+    ("out", "5"),
+)
+
+# A cycle is not a diamond, and the two answers must not collapse into each
+# other. Here the shared file uses one of the libraries that uses it, so the
+# chain closes while it is being walked.
+probe(
+    "cycle_through_the_shared_file",
+    {"d.fl": 'use "b.fl";\nfn shared(): int { return 1; }',
+     "b.fl": 'use "d.fl";\nfn b(): int { return shared() + 1; }',
+     "c.fl": 'use "d.fl";\nfn c(): int { return shared() + 2; }',
+     "main.fl": f'use "b.fl";\nuse "c.fl";\n{BRIDGE}\nfn main(): unit {{ flint_rt_put_i64(b() + c()); }}\nmain();'},
+    "main.fl",
+    ("say", "is a cycle"),
+)
+
+# The same file used twice is the diamond's smallest case, and it answers
+# because the second layout is skipped rather than duplicated.
+probe(
+    "one_file_used_twice",
+    {"d.fl": "fn shared(): int { return 1; }\n",
+     "main.fl": f'use "d.fl";\nuse "d.fl";\n{BRIDGE}\nfn main(): unit {{ flint_rt_put_i64(shared()); }}\nmain();'},
+    "main.fl",
+    ("out", "1"),
+)
+
+# Three deep, so the shared file's own declarations are already laid out when
+# the second branch reaches it.
+probe(
+    "diamond_three_deep",
+    {"leaf.fl": "fn leaf(): int { return 5; }\n",
+     "m1.fl": 'use "leaf.fl";\nfn mid(): int { return leaf() + 1; }',
+     "m2.fl": 'use "leaf.fl";\nfn mid2(): int { return leaf() + 2; }',
+     "main.fl": f'use "m1.fl";\nuse "m2.fl";\n{BRIDGE}\nfn main(): unit {{ flint_rt_put_i64(mid() + mid2()); }}\nmain();'},
+    "main.fl",
+    ("out", "13"),
 )
 
 # A diagnostic from a `use` names the file that wrote the `use`, because a cycle
@@ -282,6 +311,6 @@ for name, verdict, answer in results:
 bad = [r for r in results if r[1] != "ok"]
 print(f"\n{len(results) - len(bad)}/{len(results)} clean")
 if not bad:
-    print("two answers here are recorded rather than endorsed: a diamond is "
-          "refused, and a use inside a block is inert")
+    print("one answer here is recorded rather than endorsed: a use written "
+          "inside a block is silently inert")
 raise SystemExit(1 if bad else 0)

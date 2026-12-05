@@ -94,7 +94,14 @@ pub fn resolve_uses(program: &Program, from: &std::path::Path) -> Result<Program
     let mut merged: Vec<Stmt> = Vec::new();
     let mut open: Vec<std::path::PathBuf> =
         vec![std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf())];
-    expand(program, from, &mut merged, &mut open)?;
+    // A file reached by two paths is laid out once. `open` is the chain being
+    // walked right now and is what catches a cycle; `laid` is every file this
+    // expansion has already read, and a second path to one of them contributes
+    // nothing. The two are separate because a diamond is not a cycle: a file two
+    // libraries share is the ordinary case, and refusing it was what stopped a
+    // shared file from importing another shared file.
+    let mut laid: Vec<std::path::PathBuf> = Vec::new();
+    expand(program, from, &mut merged, &mut open, &mut laid)?;
     Ok(Program {
         stmts: merged,
         comments: program.comments.clone(),
@@ -108,6 +115,7 @@ fn expand(
     from: &std::path::Path,
     merged: &mut Vec<Stmt>,
     open: &mut Vec<std::path::PathBuf>,
+    laid: &mut Vec<std::path::PathBuf>,
 ) -> Result<(), FlintError> {
     for stmt in &program.stmts {
         let Stmt::Use { path, pos } = stmt else {
@@ -134,14 +142,20 @@ fn expand(
             }
             .into());
         }
+        // Already laid out by an earlier path, so this path adds nothing. The
+        // file is not read again and its statements are not duplicated.
+        if laid.contains(&canonical) {
+            continue;
+        }
         let source = std::fs::read_to_string(&used).map_err(|err| UseError {
             path: written_in,
             pos: *pos,
             message: format!("cannot read {path}: {err}"),
         })?;
         let used_program = parse_source(&source)?;
+        laid.push(canonical.clone());
         open.push(canonical);
-        expand(&used_program, &used, merged, open)?;
+        expand(&used_program, &used, merged, open, laid)?;
         open.pop();
     }
     Ok(())

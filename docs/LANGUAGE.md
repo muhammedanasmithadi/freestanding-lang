@@ -542,15 +542,19 @@ helper `put_line` and still imports the rest. Widening that file is not free: an
 entry added to it is a name every importer now shares, and five files that had
 spelled `show_f` out longhand became duplicate declarations the day it joined.
 
-Two limits follow from the same rule, and both are measured rather than argued.
-The expansion is a walk and not a set, so two files that both use a third are
-refused with the duplicate that results, which means a program cannot import the
-prelude and any module that also imports it, and a shared file cannot itself
-import another. And a `use` is expanded before anything checks, so a `use`
-written inside a block is legal as a statement and inert as an import: the
-expander looks at the top level only, so such a program runs with no error and
-without the names it asked for. `scripts/modules-check.py` pins both, so a change
-to either is a decision with a diff.
+Two limits follow from the same rule. A file reached by two paths is laid out
+once: the expansion tells a file it is walking now from a file it has already
+read, so two libraries that share a third both see its declarations, a program
+can import the prelude and a module that also imports it, and a shared file can
+itself import another. The two uses of one file are one layout. A cycle is not a
+diamond and is refused in the same breath: a file that uses one of the libraries
+that uses it closes the chain while it is being walked.
+
+And a `use` is expanded before anything checks, so a `use` written inside a block
+is legal as a statement and inert as an import: the expander looks at the top
+level only, so such a program runs with no error and without the names it asked
+for. `scripts/modules-check.py` pins that one, so a change to it is a decision
+with a diff.
 ## Assertions
 
 A program checks itself, and a message travels with the check so a failure says
