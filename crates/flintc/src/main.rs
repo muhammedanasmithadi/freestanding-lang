@@ -723,7 +723,25 @@ fn run() -> ExitCode {
                     // the driver's descriptors. The child inherits stdin too,
                     // because a program reads what it was given, and a session
                     // that nulls it is a different path below.
-                    match Command::new(&output).status() {
+                    let status = Command::new(&output).status();
+                    // A plain `--run` wrote its image into the temporary
+                    // directory, and nothing ever took it out again: one image,
+                    // its assembly, and its object file per invocation, forever.
+                    // A gate that runs a hundred programs a minute filled
+                    // /tmp with nearly two hundred thousand files and then
+                    // failed to write one more, which reads as a disk fault and
+                    // is a compiler that does not sweep up after itself.
+                    //
+                    // The sweep is for the temporary directory and nothing
+                    // else: a `--run` with an output path put its image beside
+                    // the source, and a directory a program named is not the
+                    // driver's to remove.
+                    if options.run && output.starts_with(std::env::temp_dir()) {
+                        if let Some(dir) = assembly.parent() {
+                            let _ = fs::remove_dir_all(dir);
+                        }
+                    }
+                    match status {
                         Ok(status) => match status.code() {
                             Some(code) => ExitCode::from(code as u8),
                             None => ExitCode::FAILURE,

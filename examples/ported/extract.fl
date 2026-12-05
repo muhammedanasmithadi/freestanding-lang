@@ -2009,7 +2009,7 @@ fn num_text(v: int): string {
     };
     return flint_rt_int_to_base(v, 10);
 }
-fn specs_row(t: string, p: [Pair], longest: int, table: [Chip]): string {
+fn specs_row(title: string, t: string, p: [Pair], longest: int, table: [Chip]): string {
     let ram0 = first_ram(t, 0);
     let pair = first_pair(t, 0);
     let ram = if (ram0 >= 0) { ram0 } else { if (pair >= 0) { pair / 100000 } else { 0 - 1 } };
@@ -2042,7 +2042,10 @@ fn specs_row(t: string, p: [Pair], longest: int, table: [Chip]): string {
     let soc_name = if (chip >= 0) { (table)[chip].name } else { "" };
     let soc_antutu = if (chip >= 0) { (table)[chip].antutu } else { 0 - 1 };
     let antutu = if (antutu0 >= 0) { antutu0 } else { soc_antutu };
-    let colour = first_colour(t, 0);
+    // The colour is read from the title as written, because the original's
+    // pattern spells its unit `[GT]B` in upper case and a lowercased title would
+    // not match it. Every other field reads the folded text.
+    let colour = first_colour(title, 0);
     let parts: [string] = [num_text(ram_final), num_text(storage_final), num_text(mah), num_text(watt), num_text(inch), num_text(hz_final), num_text(mp), "0", "0", num_text(aperture), num_text(five_g), if (ip >= 0) { "IP" + num_text(ip) } else { "-" }, num_text(has_nfc(t)), num_text(ois), if (panel == "") { "-" } else { panel }, if (resolution == "") { "-" } else { resolution }, if (colour == "") { "-" } else { colour }, num_text(antutu)];
     return flint_rt_str_join(parts, "\t");
 }
@@ -2065,7 +2068,7 @@ fn main(): unit {
         say(flint_rt_str_join(detect_qualifiers(t), ","));
         say(derive_model_key(title));
         say(clean_model_name(title));
-        say(specs_row(t, p, longest, table));
+        say(specs_row(title, t, p, longest, table));
     }
 }
 main();
