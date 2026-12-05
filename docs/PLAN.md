@@ -21,7 +21,7 @@ claim, so the KVM loader is a stage and not an optional extra.
 
 The syntax layer comes first because every later stage reads the tree it
 produces. A wrong tree propagates into the checker, then into the code generator,
-then into a binary that segfaults. Slice 1 removed that risk for one crate.
+then into a binary that segfaults.
 
 The type checker comes second because it is the only place where the quirk list
 becomes enforcement. A banned construct that still parses has to fail with a
@@ -29,22 +29,25 @@ named error code, and a banned construct that never parses is better still. The
 checker is also the last stage that runs on the host, so its tests are quick.
 
 The runtime comes third because the code generator has to emit calls into it.
-The generator is fifth because a hand-written x86-64 emitter is the slowest part
-to debug, and by then the tree, the types, and the ABI are all fixed.
+The generator comes after because a hand-written x86-64 emitter is the slowest
+part to debug, and by then the tree, the types, and the ABI are all fixed.
 
 Real program porting is last, because it is the only test that a user would
-recognise.
+recognise. Five ports exist, and the sixth stage is still open.
 
 ## The stages and their gates
 
 | # | Stage | Gate | State |
 |---|---|---|---|
-| 1 | Lexer, parser, AST, canonical printer | 31 tests green, clippy clean, `hello.fl` round-trips | done |
-| 2 | Type checker, `--check` flag, negative table | Every banned construct fails with a named code, `hello.fl` checks clean | done |
+| 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
+| 2 | Type checker, negative table | 251 workspace tests, 25 gate scripts | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
-| 6 | Port one TypeScript module | Outputs match the original on identical inputs | done |
+| 6 | Port TypeScript modules | Five ports, each gated byte-for-byte against its original | done |
+| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 22 examples | done |
+| 8 | A bare-metal program a stranger wants to run | `examples/bare/scheduler.fl`, gated host and guest | done |
+| 9 | The adoption documents | Promise, continuity, spec, all counted and gated | done |
 
 A stage that cannot pass its gate does not advance. That rule exists because a
 compiler fails in ways a green build hides.
@@ -67,9 +70,15 @@ TypeScript or JavaScript accepts and that Flint makes impossible to write.
   booleans. Integers are checked for overflow.
 - There are no prototypes, no `this`, no getters, and no setters.
 - There are no sparse arrays, no `for..in`, no `delete`, and no `eval`.
-- There are no exceptions. Errors are values in a `Result`.
+- There are no exceptions and no `Result` either: a failure is a trap with a
+  message and a status, because there is no operating system to unwind to.
 - There are no ambient globals and no library declaration file, because the
   standard library is written in Flint.
+- There is no `while`. The only loop is counted, and both bounds are read once.
+- There is no raw memory. A value is one word, a string is bytes, a record is an
+  arena block, and a physical address cannot be named.
+- There are no generics: measured out, because they would collapse 7 of 552
+  definitions in the corpus.
 
 Two of those items are structural rather than checked. `any` and `as` fail to
 parse, so no rule has to catch them. That is the difference between a language
@@ -86,7 +95,9 @@ that forbids a construct and one that lints it.
 | `crates/flint-codegen` | x86-64 emitter, from stage 4 |
 | `crates/flintc` | Driver, with the assemble and link steps |
 | `crates/flint-kvm` | KVM loader, booted by `scripts/boot-check.sh` |
-| `examples/memdemo.c` | Memory model measurements behind `memory-models.md` |
+| `docs/SPEC.md` | The normative rules, each executed by `scripts/spec-check.py` |
+| `examples/bare/` | The bare-metal scheduler, gated on both machines |
+| `examples/ported/` | Five ports, and the generated tables they read |
 
 ## Decisions taken along the way
 
@@ -98,27 +109,60 @@ that forbids a construct and one that lints it.
    The port puts statements after an `if`, and the parser refuses the file. The
    rule is real and the examples were lucky. A language whose grammar only the
    generated tests exercise is a grammar with untested corners.
-3. **Strings live in read-only memory. A string literal is a pointer to a
+3. **Strings live in read-only memory.** A string literal is a pointer to a
    static pointer and length pair. It allocates nothing, so a program that
    prints text needs no arena at all.
-3. **One machine word per value.** Integers and booleans travel in registers.
+4. **One machine word per value.** Integers and booleans travel in registers.
    Records are arena blocks with fixed field offsets taken from the resolved
    type. Nothing is boxed and no tag word exists.
-4. **Equality on records compares field by field**, following a descriptor in
+5. **Record fields are laid out in name order**, sorted by field name and not in
+   declaration order, so two record types that name the same fields in different
+   declaration orders are the same type and hold the same layout.
+6. **Equality on records compares field by field**, following a descriptor in
    read-only memory, and equality on strings compares byte for byte. Both were
    refused before, because comparing two immutable copies by address would
-   report equal values as unequal. The option stays refused, because a
-   comparison cannot read whether one holds a value, and no program builds one.
-5. **The stage 4 emission target is assembly text.** The driver assembles with
-   `as` and links with `ld -e _start` against the `flint-rt` archive. A direct
-   ELF emitter is rejected for now: it encodes x86-64 opcode tables by hand and
-   buys nothing the assembler path does not already give.
-6. **A stack floor guards every prologue.** The guest gets 64 KiB of static
-   stack, and a program that recurses past the floor used to walk silently into
-   whatever memory sat below. The guest and the hosted build now share one
-   capacity, so `flintc --run` answers the question the machine answers. Deep
-   recursion exits 134 with a message on both.
-7. **Bridge signatures are still unchecked.** A program declares the runtime
-   symbols it wants by hand, so nothing yet compares a hand-written signature
-   against the one the runtime exports. A signature table in the runtime,
-   checked by the type checker, is the follow-up.
+   report equal values as unequal.
+7. **The emission target is assembly text.** The driver assembles with `as` and
+   links with `ld -e _start` against the `flint-rt` archive. A direct ELF emitter
+   is rejected for now: it encodes x86-64 opcode tables by hand and buys nothing
+   the assembler path does not already give.
+8. **A stack floor guards every prologue.** The guest gets 256 KiB of static
+   `.bss` stack and 224 KiB of it is a program's to use, and a program that
+   recurses past the floor used to walk silently into whatever memory sat below.
+   The guest and the hosted build share one capacity, so `flintc --run` answers
+   the question the machine answers.
+9. **Bridge signatures are checked by the type checker.** A program may declare
+   a runtime symbol or call it without a declaration, and either way the
+   signature is compared against the table. This replaced the follow-up the
+   earlier version of this document named.
+10. **Diagnostic streams are split and the split is stated, not defended.** A
+    checker diagnostic goes to standard output; a parse failure, a `use`
+    failure, and a codegen error go to standard error. `docs/SPEC.md` records it
+    because a caller reads both, and a gate that reads one misses half the
+    refusals.
+11. **A gate sweeps up after itself.** A plain `--run` deletes the three files it
+    wrote, and a gate that runs a hundred programs a minute filled `/tmp` with
+    one hundred and ninety thousand files before anything failed. The sweep
+    names what it removes rather than where it sits, because the parent of a
+    temporary image is the temporary directory itself.
+12. **The runtime bridge is in scope without a declaration.** The checker holds
+    the table, so a program calls `flint_rt_put_str` directly, and a declaration
+    is checked against the same table rather than trusted.
+13. **The specification is a test.** `docs/SPEC.md` is normative and every
+    example in it is executed, because a spec whose prose and implementation
+    drift is a spec nobody can trust, and the one thing Flint is built to do is
+    make that day impossible.
+
+## What is still open
+
+These are named so nobody has to find them by reading the code.
+
+- **A counted-loop accumulator.** Every no-mutation language added one, for one
+  reason: building a value across iterations. The shape is Clojure's
+  `transient`/`conj!`/`persistent!` — O(1) in and out, same code shape, un-leakable
+  by construction. An O(1) same-shaped hatch, not a break.
+- **A typed volatile word at a fixed address**, plus an unconstrained loop.
+  This is the door into freestanding machine programming: Rust for Linux, Zephyr,
+  FreeRTOS, and 554 Zig OS repos all need it before line ten.
+- **A sixth port.** The ports are what find the bugs the unit tests certify
+  green.
