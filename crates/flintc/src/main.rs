@@ -675,6 +675,13 @@ fn run() -> ExitCode {
                 // read_program returns a whole line: it carries its own path,
                 // because a diagnostic from a `use` is about the file that wrote
                 // it and not about the file the driver was given.
+                //
+                // It is printed on standard error with a parse failure, and a
+                // checker diagnostic goes to standard output while a codegen
+                // error goes to standard error. The split is what the project
+                // already had and is stated in SPEC.md rather than unified here:
+                // a caller reads both, and a gate that reads one misses half the
+                // refusals.
                 eprintln!("{message}");
                 ExitCode::FAILURE
             }
@@ -691,7 +698,10 @@ fn run() -> ExitCode {
             match assembly_of(&path) {
                 Err(message) if message.is_empty() => ExitCode::FAILURE,
                 Err(message) => {
-                    // A whole line from read_program, which carries its own path.
+                    // A whole line from read_program, which carries its own path,
+                    // and printed on standard error with the others the run
+                    // path already put there, for the reason the Check arm
+                    // gives.
                     eprintln!("{message}");
                     ExitCode::FAILURE
                 }

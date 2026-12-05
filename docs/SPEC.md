@@ -94,7 +94,7 @@ main();
 ```
 
 ```refused
-E_WILDCARD_IN_USER_SIGNATURE the program:1,6: parameter 1 of `f` is spelled never, which is the shape a runtime table uses for a word it moves without reading
+E_WILDCARD_IN_USER_SIGNATURE main.fl:1,6: parameter 1 of `f` is spelled never, which is the shape a runtime table uses for a word it moves without reading
 ```
 
 ### Example 2.2 — records are structural, and declaration order is not identity
@@ -303,6 +303,12 @@ A trap is a message on the output port and a status. It is never a wrapped
 value, never a default, and never a crash the program cannot see. Every trap
 exits with status **134**, and the message begins `flint:`.
 
+**Streams.** A checker diagnostic is printed on standard output. A parse failure
+and a `use` failure are printed on standard error, as is a codegen error. A
+program's own output is on standard output. The split is stated rather than
+defended: a caller reads both, and a gate that reads one stream misses half the
+refusals — which is how `spec-check.py` lost a cycle's diagnostic for one run.
+
 | Condition | Message |
 |---|---|
 | Division or remainder by zero | `flint: division by zero` |
@@ -406,3 +412,457 @@ main();
 ```exits-7
 chosen
 ```
+
+---
+
+## 6. Modules
+
+A file is a module. `use "path"` names a file **beside the one that writes it**,
+resolved relative to that file and not relative to the directory the compiler was
+started in. The named file's statements are laid out before this file's own, in
+the order the uses appear, and the expansion runs all the way down.
+
+Four rules follow, and each is a refusal rather than a rule to remember:
+
+| Rule | Refusal |
+|---|---|
+| A chain of files that returns to one it already visited | a cycle, and the message names the file that wrote the `use` |
+| A file that names one which is not there | `cannot read path: ...` |
+| A name both files declare | `E_DUPLICATE_LET` |
+| A `use` written somewhere other than the top level | `E_USE_NOT_AT_TOP_LEVEL` |
+
+A file reached by **two** paths is laid out **once**. The expansion tells a file
+it is walking now, which is what catches a cycle, from a file it has already read,
+which is what makes the diamond work: two libraries that share a third both see
+its declarations, and the second path contributes nothing. A cycle is not a
+diamond, and a file that uses one of the libraries that uses it closes the chain
+while it is being walked.
+
+### Example 6.1 — a used file's declarations arrive, and its `let` is read
+
+The value is initialised before the root reads it, because the used file is laid
+out first.
+
+```flint
+// file: main.fl
+use "lib.fl";
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    flint_rt_put_i64(seven());
+    nl();
+    flint_rt_put_i64(answer);
+    nl();
+}
+main();
+
+// file: lib.fl
+fn seven(): int { return 7; }
+let answer = 6 * 7;
+```
+
+```text
+7
+42
+```
+
+### Example 6.2 — a diamond: two libraries that share a third both reach it
+
+`shared` is laid out once, so the two paths do not collide. Without that rule
+this program is refused with a duplicate, and the refusal is what the previous
+rule states.
+
+```flint
+// file: main.fl
+use "b.fl";
+use "c.fl";
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    flint_rt_put_i64(b() + c());
+    nl();
+}
+main();
+
+// file: shared.fl
+fn shared(): int { return 1; }
+
+// file: b.fl
+use "shared.fl";
+fn b(): int { return shared() + 1; }
+
+// file: c.fl
+use "shared.fl";
+fn c(): int { return shared() + 2; }
+```
+
+```text
+5
+```
+
+### Example 6.3 — a cycle through a third file is refused, and names that file
+
+The chain is `main -> b -> c`, and the `use` that closes it is written in `c.fl`.
+The diagnostic names `b.fl` and not the file the compiler was given, because a
+reader sent to the root is sent to a line that holds neither the `use` nor the
+reason.
+
+```flint
+// file: main.fl
+use "b.fl";
+fn main(): unit { }
+main();
+
+// file: b.fl
+use "c.fl";
+fn x(): int { return 1; }
+
+// file: c.fl
+use "b.fl";
+fn y(): int { return 2; }
+```
+
+```refused
+c.fl:2,1: `use "b.fl"` is a cycle, and the chain through it never ends
+```
+
+### Example 6.4 — a name both files declare is refused
+
+Two names in one scope leave it undecided which one a call reaches, so the
+language refuses rather than picking. A shared file therefore **owns** its names,
+which is the rule that keeps the prelude a naming contract.
+
+```flint
+// file: main.fl
+use "a.fl";
+use "b.fl";
+fn main(): unit { }
+main();
+
+// file: a.fl
+fn nl(): unit { flint_rt_put_byte(10); }
+
+// file: b.fl
+fn nl(): unit { flint_rt_put_byte(10); }
+```
+
+```refused
+E_DUPLICATE_LET main.fl:2,1: `nl` is already declared in this scope
+```
+
+### Example 6.5 — a `use` below the top level is refused
+
+The expansion reads the top level only, so a `use` inside a block used to be
+legal as a statement and inert as an import: the program ran with no error and
+without the names it asked for. It is refused now, because an import that adds
+nothing is a program believing something untrue about itself.
+
+```flint
+// file: lib.fl
+fn seven(): int { return 7; }
+
+// file: main.fl
+fn main(): unit {
+    use "lib.fl";
+    flint_rt_put_i64(seven());
+}
+main();
+```
+
+```refused
+E_USE_NOT_AT_TOP_LEVEL main.fl:3,5: a `use` belongs at the top level, and `use "lib.fl"` here adds nothing
+```
+
+---
+
+## 7. The runtime bridge
+
+The bridge is the set of names the runtime answers. **A program calls one without
+declaring it**, and the compiler answers with the signature the table carries. A
+program may also *declare* one, and a declaration is checked against the table: a
+disagreement is refused, which is what lets a program and the runtime agree
+without either of them reading the other's source.
+
+An identifier beginning `flint_rt_` that the table does **not** hold is a user
+name and not a bridge name. An empty-bodied function whose name begins
+`flint_rt_` is a bridge declaration, and the emitter refuses it with
+`E_CODEGEN_UNKNOWN_BRIDGE` when the name is not in the table. That is a late
+refusal — the checker passes it — and it is stated here so nobody designs around
+it.
+
+The table has three parts.
+
+**Output and input.** `flint_rt_put_byte`, `flint_rt_get_byte`,
+`flint_rt_read_line`, `flint_rt_put_i64`, `flint_rt_put_bool`,
+`flint_rt_put_str`, `flint_rt_exit_with`.
+
+`flint_rt_read_line` answers `Option(string)`: `Some` of the bytes with the
+terminator consumed, or `None` at the end of the input. That is the whole absence
+mechanism for input, and it is what lets a guest with nobody typing finish rather
+than block.
+
+**Strings.** Each answers a fresh pair in the arena, so a program that builds a
+string from parts spends arena and gets a new string.
+
+| Symbol | Answer |
+|---|---|
+| `str_len(s)` | length in **bytes** |
+| `str_at(s, i)` | the byte at `i`, or a trap |
+| `str_slice(s, a, b)` | the bytes in `[a, b)`, clamped, never a trap |
+| `str_index_of(s, t)` | the first index of `t`, or `-1` |
+| `str_starts_with(s, t)`, `str_includes(s, t)` | `bool` |
+| `str_trim(s)`, `str_to_lower(s)` | a new string |
+| `str_split(s, t)`, `str_join(b, t)` | a block, a string |
+| `char_text(b)` | the one-byte string for the byte `b` |
+
+**Blocks and scalars.** `block_len`, `block_append`, `block_put`, `keyed_index`,
+`keyed_put`, `wrap_mul`, `int_to_base`, and the float set `fadd`, `fsub`, `fmul`,
+`fdiv`, `flt`, `fgt`, `feq`, `fneg`, `f_of_int`, `int_of_f`, `text_of_f`,
+`f_of_text`.
+
+`block_put(b, i, v)` answers a **new** block with element `i` replaced and the
+block it was given untouched. The index is the runtime's to hold rather than the
+program's, because a rebuild that walks a block needs a start index and the index
+that was searched for is not the index the walk starts at: passing the wrong one
+drops every element before it and answers a plausible number.
+
+### Example 7.1 — a bridge symbol needs no declaration, and a declaration is checked
+
+The first call compiles without a declaration. The second declares the same
+symbol with a different signature, and the refusal names the parameter.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn flint_rt_str_len(s: string, t: string): int {}
+fn main(): unit {
+    flint_rt_put_i64(flint_rt_str_len("abc"));
+    nl();
+}
+main();
+```
+
+```refused
+E_RUNTIME_SIGNATURE_MISMATCH main.fl:4,48: `flint_rt_str_len` declares (string, string) => int but the runtime answers (string) => int
+```
+
+### Example 7.2 — `read_line` answers `Option`, and the end of input is `None`
+
+With nothing on the standard input the answer is `None`, which is the path a
+guest with nobody typing takes. The absent branch must end in a `return`,
+because the name is unbound where it is absent.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn flint_rt_read_line(): Option(string) {}
+fn flint_rt_str_len(s: string): int {}
+fn main(): unit {
+    let Some(line) = flint_rt_read_line() else { return; };
+    flint_rt_put_str("read ");
+    flint_rt_put_i64(flint_rt_str_len(line));
+    nl();
+}
+main();
+```
+
+```text
+```
+
+### Example 7.3 — `block_put` answers a new block and leaves the given one alone
+
+The rule the whole immutable-block story rests on, stated with bytes: the length
+of the given block does not change, and the element at the index is the new one.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn flint_rt_block_put(b: [int], i: int, v: int): [int] {}
+fn flint_rt_block_len(b: [int]): int {}
+fn main(): unit {
+    let xs: [int] = [10, 20, 30];
+    let ys: [int] = flint_rt_block_put(xs, 1, 99);
+    flint_rt_put_i64(flint_rt_block_len(xs));
+    flint_rt_put_str(" ");
+    flint_rt_put_i64((xs)[1]);
+    flint_rt_put_str(" ");
+    flint_rt_put_i64((ys)[1]);
+    nl();
+}
+main();
+```
+
+```text
+3 20 99
+```
+
+---
+
+## 8. Grammar
+
+This section is normative. A construct that parses is a construct the language
+has, and a construct that does not is absent from the grammar rather than
+forbidden by a rule.
+
+**Keywords**, and the complete set: `fn`, `let`, `type`, `use`, `assert`,
+`for`, `return`, `match`, `if`, `else`, `Some`, `None`, `true`, `false`. A
+program cannot name one.
+
+**Precedence**, from loosest to tightest.
+
+| Level | Operator |
+|---|---|
+| 1 | `let`-binding guard `else`, `match` |
+| 2 | `==`, `!=` |
+| 3 | `<`, `<=`, `>`, `>=` |
+| 4 | `+`, `-` |
+| 5 | `*`, `/`, `%` |
+| 6 | unary `-`, unary `!` |
+| 7 | call, index, field |
+
+Binary operators at one level associate **left**. There is no `&&`, no `||`, and
+no bitwise operator of any kind, because a condition is a `bool` and a bitwise
+operator on one is meaningless.
+
+**Statements.**
+
+```
+statement   ::= binding | alias | fn | use | assert | for | block-read
+              | expr ";" | "return" expr? ";"
+binding     ::= "let" name (":" type)? "=" expr ";"
+              | "let" "Some" "(" name ")" "=" expr "else" "{" block "}" ";"
+alias       ::= "type" name "=" type ";"
+fn          ::= "fn" name "(" params ")" (":" type)? block
+assert      ::= "assert" expr "," expr ";"
+for         ::= "for" name "in" expr ".." expr ":" block
+block-read  ::= block "[" expr "]"
+```
+
+A `for` bound is an `int` expression, and both bounds are read once before the
+first pass. A descending range runs zero passes. The counter is a
+compiler-controlled word inside the loop's own frame; the program cannot name it
+outside the body or write it inside.
+
+**Expressions.**
+
+```
+expr        ::= "if" expr block ("else" (block | if))?
+              | block | match | call | literal | name | "(" expr ")"
+block       ::= "{" statement* "}"
+match       ::= "match" expr "{" ("None" "=>" block
+                                  | "Some" "(" name ")" "=>" block) "," "}"
+literal     ::= integer | float | string | "true" | "false"
+              | "Some" "(" expr ")" | "None" | "()"
+              | "[" (expr ("," expr)*)? "]" | record
+record      ::= "{" (name ":" expr ("," name ":" expr)*)? "}"
+              | name "(" field-inits ")"           a spread's base
+```
+
+An `if` is an expression, so it answers a value, and every branch must answer the
+same type. A block's value is the value of its last statement, and a block whose
+last statement is a `return` has type `never`. A `{` at the start of an
+expression is a record literal and not a block, so a `let` initialiser that
+begins with a brace is read as a record and the parser expects a field name;
+an `if` is the way an expression answers a choice.
+
+**Types.**
+
+```
+type        ::= "int" | "float" | "bool" | "string" | "unit" | "never"
+              | name                                    a declared alias
+              | "Option" "(" type ")"
+              | "[" type "]"
+              | "(" (type ("," type)*)? ")" "=>" type
+              | "{" (name ":" type ("," name ":" type)*)? "}"
+```
+
+There is no optional-field marker, no rest field, and no union other than
+`Option`. A record type is exact: a literal must name every field once, and a
+missing field, an extra field, and a wrong field type are three refusals.
+
+### Example 8.1 — every precedence level, one expression
+
+The answer is the arithmetic's, and it is stated so a reordering of the table
+above changes a number rather than nothing.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    flint_rt_put_i64(2 + 3 * 4 - 1);
+    nl();
+    flint_rt_put_i64((2 + 3) * 4 - 1);
+    nl();
+    flint_rt_put_i64(0 - 2 * 3);
+    nl();
+    flint_rt_put_i64(7 / 2 + 7 % 2);
+    nl();
+    flint_rt_put_i64(if (1 < 2) { 10; } else { 20; });
+    nl();
+    flint_rt_put_bool(1 == 1);
+    nl();
+}
+main();
+```
+
+```text
+13
+19
+-6
+4
+10
+1
+```
+
+### Example 8.2 — a comparison is not chained, and each side is an `int`
+
+`1 < 2 < 3` does not parse, because the left operand of `<` is an `int` and a
+comparison answers a `bool`. The refusal names the operand.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_i64_unused(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    let b = 1 < 2 < 3;
+    flint_rt_put_byte(if (b) { 49; } else { 48; });
+    nl();
+}
+main();
+```
+
+```refused
+E_COMPARISON_OPERAND_NOT_INT main.fl:5,19: `<` requires int operands, found bool and int
+```
+
+### Example 8.3 — a block's value is its last statement's, and a `return` is `never`
+
+The last statement is an `if` whose branches both answer 5, so the block answers
+`int`, and a block that ends in a `return` answers `never` and can sit where any
+type is expected.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn five(): int {
+    return if (1 == 1) { 5; } else { 5; };
+}
+fn main(): unit {
+    flint_rt_put_i64(five());
+    nl();
+    flint_rt_put_i64(if (1 == 2) { 10; } else { 20; } + if (1 == 1) { 1; } else { 0; });
+    nl();
+}
+main();
+```
+
+```text
+5
+21```

@@ -48,7 +48,26 @@ PAIR = re.compile(
     r"```flint\n(.*?)```\s*\n```(text|refused|traps|exits-\d+)\n(.*?)```", re.S
 )
 STATUS = re.compile(r"^exits-(\d+)$")
+DIAGNOSTIC = re.compile(r"^[\w./-]+\.fl:\d+,\d+: ")
 BLOCK = re.compile(r"```flint\n.*?```", re.S)
+# A multi-file example names its files. `// file: main.fl` is the root, and the
+# others sit beside it, because a module rule cannot be stated with one file.
+FILES = re.compile(r"^// file:\s*(\S+)\s*$", re.M)
+
+
+def split_files(program: str):
+    """(root name, {name: text}) for a block that may hold several files."""
+    marks = list(FILES.finditer(program))
+    if not marks:
+        return "main.fl", {"main.fl": program}
+    files = {}
+    for index, mark in enumerate(marks):
+        start = mark.end()
+        end = marks[index + 1].start() if index + 1 < len(marks) else len(program)
+        files[mark.group(1)] = program[start:end]
+    if "main.fl" not in files:
+        return None, None
+    return "main.fl", files
 
 
 def run(path: pathlib.Path) -> tuple:
@@ -63,11 +82,21 @@ def run(path: pathlib.Path) -> tuple:
     return r.returncode, r.stdout, r.stderr
 
 
-def first_diagnostic(out: str, path: pathlib.Path) -> str:
-    """The diagnostic's first line, with the path it was found in removed."""
-    for line in out.split("\n"):
-        if line.startswith("E_"):
-            return line.replace(str(path), "the program")
+def first_diagnostic(out: str, path: pathlib.Path, err: str = "") -> str:
+    """The diagnostic's first line, with the path it was found in removed.
+
+    Two shapes exist: a checker diagnostic carries a code and a position, and a
+    `use` failure carries a file, a position, and no code at all. Both are
+    diagnostics, and a gate that looks for only the first one answers nothing
+    for the second.
+    """
+    for line in (out + "\n" + err).split("\n"):
+        if line.startswith("E_") or DIAGNOSTIC.match(line):
+            # The directory an example lives in is a temporary one, and a spec
+            # names the file rather than the path it was found under.
+            return line.replace(str(path), "the program").replace(
+                "the program/", ""
+            )
     return out.split("\n")[0] if out else ""
 
 
@@ -93,13 +122,19 @@ def main() -> int:
     bad = []
     checked = 0
     for index, (program, kind, answer) in enumerate(pairs, start=1):
-        path = work / f"example_{index:02}.fl"
-        path.write_text(program)
-        code, out, err = run(path)
+        root, files = split_files(program)
+        if files is None or root is None:
+            bad.append((index, "names no main.fl", "a multi-file example names its root"))
+            continue
+        path = work / f"example_{index:02}"
+        path.mkdir(parents=True)
+        for name, text in files.items():
+            (path / name).write_text(text)
+        code, out, err = run(path / root)
         want = answer.rstrip("\n")
         if kind == "refused":
             checked += 1
-            got = first_diagnostic(out, path)
+            got = first_diagnostic(out, path, err)
             if code == 0:
                 bad.append((index, "ran, and the spec says it must be refused", ""))
             elif got != want:
@@ -131,7 +166,7 @@ def main() -> int:
         checked += 1
         got = out.rstrip("\n")
         if code != 0:
-            bad.append((index, f"exit {code}", first_diagnostic(out, path)[:70]))
+            bad.append((index, f"exit {code}", first_diagnostic(out, path, err)[:70]))
         elif got != want:
             bad.append((index, f"printed {len(got)} of {len(want)} bytes", ""))
             print(f"    want: {want[:100]!r}")
