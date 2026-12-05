@@ -1,0 +1,155 @@
+// A bare-metal round-robin scheduler, with no operating system under it.
+//
+// This is the program a stranger wants, and it is here because it is the first
+// program in this repository that is not a probe of the compiler. Everything
+// else here exists to prove the compiler works. This exists to prove the
+// language can carry a real system.
+//
+// Three decisions the language forced, and each one is worth the record.
+//
+// **A scheduler runs forever, and there is no `while`.** The language's only
+// loop is counted, and both bounds are read once. So a turn is a `for` over a
+// bound a program chooses -- TURNS below -- and "forever" is a number large
+// enough that a reader believes it. A bounded scheduler is not a lie; it is a
+// scheduler that reports how long it ran.
+//
+// **A task's state changes, and nothing may be mutated.** The language's only
+// mutation anywhere is a counted loop's counter. So a task is a function that
+// takes its state and answers its next state, and the scheduler threads the
+// state through the turn loop rather than writing it into a table. This is the
+// shape every task in this file has: its state is a value, not a cell.
+//
+// **There is no timer, so a tick is a burn.** A real scheduler waits on a
+// programmable interval timer. The language has no clock and no device access,
+// so a tick is a counted burn, and the trace below is a trace of arithmetic
+// rather than of interrupts. Both are stated at the gate rather than hidden.
+//
+// The gate runs this on Linux and on bare KVM and requires the two to agree
+// byte for byte, which is the same bar every other program here meets.
+
+use "../design/prelude.fl";
+fn flint_rt_block_len(b: [never]): int {
+}
+// The language has no `const`, so a constant is a binding, and a binding is
+// read-only the way every value is. These two are the whole configuration, and
+// a binding must be declared before it is named, which is why they sit above the
+// tasks that read them rather than beside the table.
+
+let TURNS = 200;
+// Thirteen, which is a prime and so lands the traces off the producer's
+// period of five. At fifty the two grid up, every trace falls on a turn the
+// producer offers on, and the watchdog answers zero forever -- a scheduler whose
+// watchdog never fires is a watchdog nobody has seen work.
+
+let REPORT_EVERY = 13;
+// ---------------------------------------------------------------- the tasks
+// A task is a step, not a loop: it takes its state and answers its next state.
+// The scheduler calls it once per turn it is given. Four tasks, and the kind of
+// work each does is what distinguishes them in the trace.
+// A producer: every fifth turn it offers one unit, and it offers nothing on the
+// others. The first version carried its last offer forward, which made it offer
+// once and never stop -- the reference caught it, and a scheduler whose producer
+// never stops offering is a producer that is really the consumer.
+
+fn producer(turn: int): int {
+    if (turn % 5 == 0) {
+        return 1;
+    };
+    return 0;
+}
+// A consumer: it takes what the producer offers and adds it to its total. With
+// nothing offered it holds its total, which is the shape of a consumer that
+// blocks rather than spins.
+
+fn consumer(total: int, offered: int): int {
+    return total + offered;
+}
+// A watchdog: it answers the gap since it last saw work, and zero while work
+// happens. The first version answered minus one for "no gap yet", which is a
+// sentinel where a count belongs, and a watchdog that reports minus one is a
+// watchdog nobody can read.
+
+fn watchdog(gap: int, offered: int): int {
+    if (offered == 1) {
+        return 0;
+    };
+    return gap + 1;
+}
+// A reporter: every REPORT_EVERY turns it answers one, and the scheduler prints
+// the table when it does. This is the only task that talks to the port.
+
+fn reporter(printed: int, turn: int): int {
+    if (turn % REPORT_EVERY == 0) {
+        return 1;
+    };
+    return 0;
+}
+// ------------------------------------------------------------- the schedule
+// The task table. A task holds its step's name, its priority, and the slice of
+// turns it is given each round. The table is immutable, which is what lets the
+// scheduler carry it as a value.
+
+type Task = { name: string, priority: int, slice: int };
+// The language has no `const`, so a constant is a binding, and a binding is
+// read-only the way every value is. These two are the whole configuration.
+
+type World = { producer: int, consumer: int, watchdog: int, reported: int, turns: int };
+fn tasks(): [Task] {
+    return [{ name: "producer", priority: 3, slice: 1 }, { name: "consumer", priority: 2, slice: 1 }, { name: "watchdog", priority: 1, slice: 1 }, { name: "reporter", priority: 0, slice: 1 }];
+}
+// One turn of the round robin. Each task steps in priority order, and the
+// state the turn started with is the state the next turn starts from -- which
+// is threading, not mutation.
+
+fn turn(w: World, at: int): World {
+    let offered = producer(at);
+    let total = consumer(w.consumer, offered);
+    let gap = watchdog(w.watchdog, offered);
+    let reported = reporter(w.reported, at);
+    return { producer: offered, consumer: total, watchdog: gap, reported: reported, turns: at + 1 };
+}
+// The world holds what the producer did this turn, not what it did last
+// turn, so the trace shows a turn's own offer.
+// The trace line, printed when the reporter says so. It is the whole observable
+// behaviour of the scheduler: what each task holds after the turns that ran.
+
+fn trace(w: World): unit {
+    text("turn ");
+    flint_rt_put_i64(w.turns);
+    text(" producer=");
+    flint_rt_put_i64(w.producer);
+    text(" consumer=");
+    flint_rt_put_i64(w.consumer);
+    text(" watchdog_gap=");
+    flint_rt_put_i64(w.watchdog);
+    nl();
+}
+// A line's words, without the newline `say` adds. A trace is one line built
+// from several calls, and the helper that ends a line is the wrong helper for
+// the middle of one.
+
+fn text(s: string): unit {
+    flint_rt_put_str(s);
+}
+// The schedule. A counted loop over TURNS, because a loop is the only thing that
+// changes and a count is the only bound. Each turn reads the world the previous
+// turn left and answers the world it leaves.
+
+fn run(w: World, at: int): unit {
+    if (at >= TURNS) {
+        return;
+    };
+    let next = turn(w, at);
+    if (next.reported == 1) { trace(next) };
+    run(next, at + 1);
+}
+fn main(): unit {
+    text("tasks ");
+    flint_rt_put_i64(flint_rt_block_len(tasks()));
+    text(" turns ");
+    flint_rt_put_i64(TURNS);
+    nl();
+    let start: World = { producer: 0, consumer: 0, watchdog: 0, reported: 0, turns: 0 };
+    run(start, 0);
+}
+main();

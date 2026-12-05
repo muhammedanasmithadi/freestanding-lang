@@ -1,0 +1,17 @@
+tasks 4 turns 200
+turn 1 producer=1 consumer=1 watchdog_gap=0
+turn 14 producer=0 consumer=3 watchdog_gap=3
+turn 27 producer=0 consumer=6 watchdog_gap=1
+turn 40 producer=0 consumer=8 watchdog_gap=4
+turn 53 producer=0 consumer=11 watchdog_gap=2
+turn 66 producer=1 consumer=14 watchdog_gap=0
+turn 79 producer=0 consumer=16 watchdog_gap=3
+turn 92 producer=0 consumer=19 watchdog_gap=1
+turn 105 producer=0 consumer=21 watchdog_gap=4
+turn 118 producer=0 consumer=24 watchdog_gap=2
+turn 131 producer=1 consumer=27 watchdog_gap=0
+turn 144 producer=0 consumer=29 watchdog_gap=3
+turn 157 producer=0 consumer=32 watchdog_gap=1
+turn 170 producer=0 consumer=34 watchdog_gap=4
+turn 183 producer=0 consumer=37 watchdog_gap=2
+turn 196 producer=1 consumer=40 watchdog_gap=0

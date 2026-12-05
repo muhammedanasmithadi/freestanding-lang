@@ -54,7 +54,10 @@ fi
 step "check 2: every example pair boots and agrees"
 pairs=0
 missing=0
-for source in examples/codegen/*.fl; do
+# The bare-metal programs are in their own directory, and a program that boots on
+# one machine and not the other is the failure this gate exists to catch, so the
+# directory is walked with the same rule rather than left to its own gate.
+for source in examples/bare/*.fl examples/codegen/*.fl; do
     name=$(basename "$source" .fl)
     expected="examples/codegen/$name.expected"
     if [ ! -f "$expected" ]; then
