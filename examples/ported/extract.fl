@@ -2042,13 +2042,13 @@ fn specs_row(title: string, t: string, p: [Pair], longest: int, table: [Chip]): 
     let soc_name = if (chip >= 0) { (table)[chip].name } else { "" };
     let soc_antutu = if (chip >= 0) { (table)[chip].antutu } else { 0 - 1 };
     let antutu = if (antutu0 >= 0) { antutu0 } else { soc_antutu };
-    // The colour is read from the title as written, because the original's
-    // pattern spells its unit `[GT]B` in upper case and a lowercased title would
-    // not match it. Every other field reads the folded text.
     let colour = first_colour(title, 0);
     let parts: [string] = [num_text(ram_final), num_text(storage_final), num_text(mah), num_text(watt), num_text(inch), num_text(hz_final), num_text(mp), "0", "0", num_text(aperture), num_text(five_g), if (ip >= 0) { "IP" + num_text(ip) } else { "-" }, num_text(has_nfc(t)), num_text(ois), if (panel == "") { "-" } else { panel }, if (resolution == "") { "-" } else { resolution }, if (colour == "") { "-" } else { colour }, num_text(antutu)];
     return flint_rt_str_join(parts, "\t");
 }
+// The colour is read from the title as written, because the original's
+// pattern spells its unit `[GT]B` in upper case and a lowercased title would
+// not match it. Every other field reads the folded text.
 // Eighteen fields, in the order the original sets them and the order the
 // oracle prints. The camera array's two are the ones not written yet, and a
 // field that is not read prints zero rather than being dropped: a column
