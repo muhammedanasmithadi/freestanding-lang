@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 81 commits, 251 tests, 26 gates, 96 programs. Five programs are ported
+Status: 87 commits, 251 tests, 28 gates, 96 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -908,9 +908,21 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/corpus-check.py` | 84 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 40 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 24 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
+| `scripts/safety-audit-check.py` | 40 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/arena-check.py` | 7 | The measured wall: a block built one element at a time holds 500 and cannot hold 600 |
+| `scripts/spec-check.py` | 31 | Every example in `docs/SPEC.md`, executed against the compiler |
+| `scripts/docs-check.py` | 8 | The countable claims in the policy documents, counted from the repository |
+| `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
 
 Each exits nonzero when a probe fails, which was verified by breaking one
 expectation on purpose and watching the gate report `19/22 clean`.
+
+**The gates match `*-check.sh` and `*-check.py`.** The other eleven `.py` files in
+`scripts/` are generators, and running them rewrites 34 programs under
+`examples/codegen/` plus the two generated tables. An automation that walks
+`scripts/*.py` instead of `scripts/*-check.py` mangles 96 programs and still
+reports a green build, because `docs-check.py` counts the corpus and a rewritten
+corpus still counts.
 
 `modules-check.py` was verified by breaking two things, because one break only
 proves the message format. A `use` failure that named the file the driver was
