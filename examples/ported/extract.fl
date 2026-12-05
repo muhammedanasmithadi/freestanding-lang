@@ -1530,7 +1530,7 @@ fn colour_at(s: string, i: int): string {
     };
     let start = skip_space(s, i + 1);
     let b = byte_at(s, start);
-    let upper = if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { 0 } };
+    let upper = if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { 0 } };
     if (upper == 0) {
         return "";
     };
@@ -1544,7 +1544,7 @@ fn colour_tail(s: string, start: int, i: int, count: int): string {
         return "";
     };
     let b = flint_rt_str_at(s, i);
-    let letter = if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { 0 } };
+    let letter = if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { 0 } };
     let ok = if (is_space(b) == 1) { 1 } else { letter };
     if (ok == 0) {
         if (count < 3) {
@@ -1781,10 +1781,29 @@ fn panel_of(s: string, k: int): string {
     if (k >= 5) {
         return "";
     };
-    if (find_between(s, panel_word(k), 0) >= 0) {
+    if (panel_near(s, panel_word(k)) >= 0) {
         return panel_name(k);
     };
     return panel_of(s, k + 1);
+}
+// The first panel word whose window holds a display word. "Similar products:
+// Galaxy M36 AMOLED 120Hz" names a panel in a tail that says nothing about a
+// screen, and reading it is how a case with a real PLS LCD in its title answers
+// AMOLED.
+
+fn panel_near(s: string, word: string): int {
+    return find_windowed(s, word, 0);
+}
+fn find_windowed(s: string, word: string, from: int): int {
+    let at = find_between(s, word, from);
+    if (at < 0) {
+        return 0 - 1;
+    };
+    let win = value_window(s, at, flint_rt_str_len(word), 60);
+    if (has_display_word(win) == 1) {
+        return at;
+    };
+    return find_windowed(s, word, at + 1);
 }
 // The resolution, which is two ordered lists and the first that matches wins.
 
@@ -1872,47 +1891,6 @@ fn mp_starts(s: string, i: int): int {
 }
 // The run of up to twenty-four bytes that do not start an `N mp` token, answered
 // as the number of bytes it consumes.
-
-fn skip_run(s: string, i: int, count: int): int {
-    if (count >= 24) {
-        return count;
-    };
-    if (i >= flint_rt_str_len(s)) {
-        return count;
-    };
-    if (mp_starts(s, i) == 1) {
-        return count;
-    };
-    return skip_run(s, i + 1, count + 1);
-}
-// `(\d{1,2})\s*mp{noSkip}ultra\s*wide`, or the reverse, answered as the value.
-
-fn uw_at(s: string, i: int): int {
-    if (is_word_byte(byte_at(s, i - 1)) == 1) {
-        return 0 - 1;
-    };
-    let v = digits_at(s, i);
-    if (v < 0) {
-        return 0 - 1;
-    };
-    if (past_digits(s, i) - i > 2) {
-        return 0 - 1;
-    };
-    let unit = skip_space(s, past_digits(s, i));
-    if (text_at(s, unit, "mp") == 0) {
-        return 0 - 1;
-    };
-    let run = skip_run(s, unit + 2, 0);
-    let ultra = prefix_at(s, unit + 2 + run, "ultra");
-    if (ultra == 0) {
-        return 0 - 1;
-    };
-    let wide = skip_space(s, unit + 2 + run + 5);
-    if (prefix_at(s, wide, "wide") == 0) {
-        return 0 - 1;
-    };
-    return v;
-}
 // ------------------------------------------------------------- the assembly
 // `specsFromText` as a chain of `let`s. The original's `set` is "the first writer
 // wins", and a chain is that shape spelled out: each binding keeps what an
@@ -2009,6 +1987,213 @@ fn num_text(v: int): string {
     };
     return flint_rt_int_to_base(v, 10);
 }
+// The run of up to twenty-four bytes that do not start an `N mp` token, answered
+// as the number of bytes it consumes. A byte at which a token starts ends the
+// run, which is what stops a second lens from being read as the first one's
+// label.
+// The run length at which `word` starts, trying each length in turn.
+//
+// A tempered dot in a regular expression is matched greedily and then
+// backtracked, so "50MP ultrawide" finds `ultra` two bytes after the unit with
+// a run of 2, while a greedy walk consumes the whole word and answers that the
+// label is not there. The two are the same acceptance and different algorithms,
+// and the greedy one swaps the ultrawide and the telephoto.
+
+fn label_run(s: string, i: int, word: string, r: int): int {
+    if (r >= 24) {
+        return 0 - 1;
+    };
+    if (word != "") { if (prefix_at(s, i + r, word) == 1) {
+        return r;
+    } } else { if (bounded_digits(s, i + r) >= 0) {
+        return r;
+    } };
+    if (mp_starts(s, i + r) == 1) {
+        return 0 - 1;
+    };
+    return label_run(s, i, word, r + 1);
+}
+// the reverse patterns look for digits, not a word
+
+fn skip_run(s: string, i: int, count: int): int {
+    if (count >= 24) {
+        return count;
+    };
+    if (i >= flint_rt_str_len(s)) {
+        return count;
+    };
+    if (mp_starts(s, i) == 1) {
+        return count;
+    };
+    return skip_run(s, i + 1, count + 1);
+}
+// ---------------------------------------------------------- the camera array
+// The tempered dot, and the two label patterns it serves. `noSkip` is up to
+// twenty-four bytes none of which starts another "N mp" token, which is what
+// stops "8MP ultrawide + 10MP telephoto" from reading 8 as the telephoto. It is
+// the one piece of the original with no direct spelling here.
+
+fn has_telephoto(s: string): int {
+    if (find_between(s, "telephoto", 0) >= 0) {
+        return 1;
+    };
+    if (find_between(s, "periscope", 0) >= 0) {
+        return 1;
+    };
+    if (s_optical(s, 0) == 1) {
+        return 1;
+    };
+    return 0;
+}
+// `\d\s*x\s*(optical|tele)`, which is how "3x optical zoom" is spelled.
+
+fn s_optical(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0;
+    };
+    if (is_digit_byte(byte_at(s, i)) == 1) {
+        let x = skip_space(s, i + 1);
+        if (byte_at(s, x) == 120) {
+            let word = skip_space(s, x + 1);
+            if (prefix_at(s, word, "optical") == 1) {
+                return 1;
+            };
+            if (prefix_at(s, word, "tele") == 1) {
+                return 1;
+            }
+        }
+    };
+    return s_optical(s, i + 1);
+}
+// `(\d{1,2})\s*mp{noSkip}ultra\s*wide`, or the reverse, answered as the value.
+
+fn uw_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    if (past_digits(s, i) - i > 2) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    let run = label_run(s, unit + 2, "ultra", 0);
+    if (run < 0) {
+        return 0 - 1;
+    };
+    let wide = skip_space(s, unit + 2 + run + 5);
+    if (text_at(s, wide, "wide") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// `ultra\s*wide` holds no boundary between the two halves, and the word is
+// usually spelled as one, so the second half is a plain text match: a
+// boundary check refuses `wide` inside `ultrawide` and the label is lost.
+// The reverse of uw_at: the word first, then the number.
+
+fn uw_reverse(s: string, i: int): int {
+    if (text_at(s, i, "ultra") == 0) {
+        return 0 - 1;
+    };
+    let wide = skip_space(s, i + 5);
+    if (text_at(s, wide, "wide") == 0) {
+        return 0 - 1;
+    };
+    let run = label_run(s, wide + 4, "", 0);
+    let digits = wide + 4 + run;
+    let v = bounded_digits(s, digits);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, digits));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+fn tele_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    if (past_digits(s, i) - i > 2) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    let run = label_run(s, unit + 2, "telephoto", 0);
+    if (run >= 0) {
+        return v;
+    };
+    let r2 = label_run(s, unit + 2, "periscope", 0);
+    if (r2 >= 0) {
+        return v;
+    };
+    let r3 = label_run(s, unit + 2, "optical zoom", 0);
+    if (r3 >= 0) {
+        return v;
+    };
+    return 0 - 1;
+}
+fn tele_reverse(s: string, i: int): int {
+    if (prefix_at(s, i, "telephoto") == 1) {
+        return tele_after_word(s, i + 9);
+    };
+    if (prefix_at(s, i, "periscope") == 1) {
+        return tele_after_word(s, i + 8);
+    };
+    return 0 - 1;
+}
+fn tele_after_word(s: string, i: int): int {
+    let digits = skip_run(s, i, 0);
+    let v = bounded_digits(s, digits);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, digits));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// The scanners over the two label patterns.
+
+fn first_uw(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = uw_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    let r = uw_reverse(s, i);
+    if (r >= 0) {
+        return r;
+    };
+    return first_uw(s, i + 1);
+}
+fn first_tele(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = tele_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    let r = tele_reverse(s, i);
+    if (r >= 0) {
+        return r;
+    };
+    return first_tele(s, i + 1);
+}
 fn specs_row(title: string, t: string, p: [Pair], longest: int, table: [Chip]): string {
     let ram0 = first_ram(t, 0);
     let pair = first_pair(t, 0);
@@ -2042,10 +2227,22 @@ fn specs_row(title: string, t: string, p: [Pair], longest: int, table: [Chip]): 
     let soc_name = if (chip >= 0) { (table)[chip].name } else { "" };
     let soc_antutu = if (chip >= 0) { (table)[chip].antutu } else { 0 - 1 };
     let antutu = if (antutu0 >= 0) { antutu0 } else { soc_antutu };
+    let lenses = collect_mp(t, 0, []);
+    let extra_count = flint_rt_block_len(lenses) - 1;
+    let uw = if (flint_rt_block_len(lenses) > 1) {
+        let labelled = first_uw(t, 0);
+        if (labelled >= 0) { labelled } else { if (extra_count >= 2) { smallest_at_least(lenses, 8, 1, 0 - 1) } else { 0 - 1 } }
+    } else { 0 - 1 };
+    let tele = if (flint_rt_block_len(lenses) > 1) { if (has_telephoto(t) == 1) {
+        let labelled = first_tele(t, 0);
+        if (labelled >= 0) { labelled } else { last_in(lenses, 8, 64, uw, 1, 0 - 1) }
+    } else { 0 - 1 } } else { 0 - 1 };
     let colour = first_colour(title, 0);
-    let parts: [string] = [num_text(ram_final), num_text(storage_final), num_text(mah), num_text(watt), num_text(inch), num_text(hz_final), num_text(mp), "0", "0", num_text(aperture), num_text(five_g), if (ip >= 0) { "IP" + num_text(ip) } else { "-" }, num_text(has_nfc(t)), num_text(ois), if (panel == "") { "-" } else { panel }, if (resolution == "") { "-" } else { resolution }, if (colour == "") { "-" } else { colour }, num_text(antutu)];
+    let parts: [string] = [num_text(ram_final), num_text(storage_final), num_text(mah), num_text(watt), num_text(inch), num_text(hz_final), num_text(mp), num_text(uw), num_text(tele), num_text(aperture), num_text(five_g), if (ip >= 0) { "IP" + num_text(ip) } else { "-" }, num_text(has_nfc(t)), num_text(ois), if (panel == "") { "-" } else { panel }, if (resolution == "") { "-" } else { resolution }, if (colour == "") { "-" } else { colour }, num_text(antutu)];
     return flint_rt_str_join(parts, "\t");
 }
+// The camera array, and only when there is more than one lens: a single
+// "50MP" is the main camera and the rest of the logic does not run.
 // The colour is read from the title as written, because the original's
 // pattern spells its unit `[GT]B` in upper case and a lowercased title would
 // not match it. Every other field reads the folded text.
