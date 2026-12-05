@@ -71,7 +71,15 @@ def counts() -> dict:
             p for p in (D / "examples" / "bare").glob("*.fl")
             if p.name != "ports.fl"
         ])),
-        "runtime entries": sh("grep -c 'symbol: ' crates/flint-check/src/runtime.rs"),
+        # A symbol is a `symbol: "name"` entry. The word also appears in a doc
+        # comment, in the struct field that holds one, and in the parameter of
+        # the function that looks one up -- three lines that are not symbols. A
+        # count that takes all four answers 43 for a table of 40, and the doc
+        # was edited to match the three-line error, which is the failure this
+        # gate exists to prevent running backwards.
+        "runtime entries": sh(
+            "grep -c 'symbol: \"' crates/flint-check/src/runtime.rs"
+        ),
     }
 
 
