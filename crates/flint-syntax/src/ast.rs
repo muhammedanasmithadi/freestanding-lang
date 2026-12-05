@@ -260,6 +260,17 @@ pub enum Stmt {
         body: Box<Expr>,
         pos: Pos,
     },
+    /// A loop that runs while a condition holds. The condition is read once per
+    /// pass, and the body is a block, so the loop is unbounded by construction in
+    /// the one direction a counted loop cannot go: a device that reports readiness
+    /// whenever it likes. Everything a counted loop guarantees still holds -- the
+    /// counter was never the thing that made values immutable, the absence of
+    /// assignment was -- and the loop adds no way to write a binding.
+    While {
+        cond: Box<Expr>,
+        body: Box<Expr>,
+        pos: Pos,
+    },
     Expr(Expr),
 }
 

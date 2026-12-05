@@ -294,6 +294,23 @@ impl Checker {
                 let _ = self.check_expr(body, Ctx::new());
                 self.scopes.pop();
             }
+            // A while condition is a bool, and the body is a block in a scope of
+            // its own. The loop guarantees nothing a for did not, and it adds no
+            // way to write a binding: the only thing that makes values immutable
+            // is the absence of assignment, and neither loop carries one.
+            Stmt::While { cond, body, pos } => {
+                let cond_ty = self.check_expr(cond, ctx.untyped());
+                if cond_ty != Type::Bool {
+                    self.diag(
+                        Code::ConditionNotBool,
+                        format!("the condition of a while must be a bool, found {cond_ty}"),
+                        *pos,
+                    );
+                }
+                self.scopes.push(HashMap::new());
+                let _ = self.check_expr(body, Ctx::new());
+                self.scopes.pop();
+            }
             Stmt::Return { value, pos } => self.check_return(value.as_ref(), *pos, ctx),
             Stmt::LetSome {
                 name,

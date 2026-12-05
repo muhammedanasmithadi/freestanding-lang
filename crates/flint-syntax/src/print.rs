@@ -370,6 +370,14 @@ impl Printer {
                 self.expr_inner(body);
                 self.out.push('\n');
             }
+            Stmt::While { cond, body, .. } => {
+                self.push_indent();
+                self.out.push_str("while ");
+                self.expr(cond, 0);
+                self.out.push(' ');
+                self.expr_inner(body);
+                self.out.push('\n');
+            }
             Stmt::Return { value, .. } => {
                 self.out.push_str("return");
                 if let Some(value) = value {
@@ -490,6 +498,7 @@ impl Printer {
             | Stmt::Use { pos, .. }
             | Stmt::Assert { pos, .. }
             | Stmt::For { pos, .. } => *pos,
+            Stmt::While { pos, .. } => *pos,
             Stmt::Expr(expr) => first_pos(expr),
         }
     }

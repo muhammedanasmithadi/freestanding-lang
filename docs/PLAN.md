@@ -169,7 +169,7 @@ These are named so nobody has to find them by reading the code.
   bump-allocated with exactly `count` words, so a push has no spare to write
   into. The hatch needs a capacity-carrying block, which is a 1.0 by the promise
   in `docs/COMPATIBILITY.md`, and the gate above is what it lands against.
-- **A typed volatile word at a fixed address**, plus an unconstrained loop.
+- **A typed volatile word at a fixed address.**
   This is the door into freestanding machine programming: Rust for Linux, Zephyr,
   FreeRTOS, and 554 Zig OS repos all need it before line ten.
 - **A sixth port.** The ports are what find the bugs the unit tests certify

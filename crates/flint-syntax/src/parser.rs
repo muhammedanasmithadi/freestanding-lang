@@ -121,6 +121,7 @@ impl Parser {
             Tok::Fn => self.parse_fn_decl(),
             Tok::Return => self.parse_return(),
             Tok::For => self.parse_for(),
+            Tok::While => self.parse_while(),
             _ => {
                 let expr = self.parse_expr()?;
                 // A trailing semicolon may be omitted at the end of a block.
@@ -257,6 +258,26 @@ impl Parser {
     /// The range is exclusive at the top, so `0..3` is three passes. The
     /// counter is read-only inside the body, because the language has no
     /// assignment.
+    /// A loop that runs while a condition holds.
+    ///
+    /// The condition is an expression and the body is a block, which is the whole
+    /// grammar: no counter, no bounds, and nothing the program can write. The
+    /// statement's semicolon is optional exactly as a for's is, because a while
+    /// ends in its own closing brace.
+    fn parse_while(&mut self) -> Result<Stmt, ParseError> {
+        let pos = self.bump().pos;
+        let cond = self.parse_expr()?;
+        let body = self.parse_block()?;
+        if self.at(Tok::Semi) {
+            self.bump();
+        }
+        Ok(Stmt::While {
+            cond: Box::new(cond),
+            body: Box::new(body),
+            pos,
+        })
+    }
+
     fn parse_for(&mut self) -> Result<Stmt, ParseError> {
         let pos = self.bump().pos;
         let (name, _) = self.expect_ident()?;

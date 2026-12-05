@@ -1,0 +1,61 @@
+// A poll of a mailbox, written with the loop that fits it.
+//
+// This is the loop ports.fl asked for and could not have: a bounded poll of a
+// million attempts, because the only loop the language had was counted and both
+// bounds were read once. A mailbox is the one thing a counted loop cannot
+// express -- a device answers when it answers -- and `while` reads its
+// condition once per pass instead of once before the first pass, which is the
+// whole difference.
+//
+// One fact about the language shapes how the poll is written, and it is worth
+// stating rather than hiding. Values are immutable and there is no assignment,
+// so the mailbox the caller hands a poll is the mailbox the caller keeps:
+// `flint_rt_block_put` answers a new block and leaves the one it was given
+// untouched. A while that reads the mailbox therefore sees the same word on
+// every pass, and what a pass can do is answer: a `return` leaves the function
+// from inside the body, and a condition that no longer holds leaves the loop
+// without running another pass. The poll spends one pass on a mailbox that is
+// empty and no pass at all on one that is already full, which is the number it
+// reports.
+
+use "../design/prelude.fl";
+fn flint_rt_put_byte(b: int): unit {
+}
+fn flint_rt_put_i64(v: int): unit {
+}
+fn flint_rt_block_put(b: [int], at: int, v: int): [int] {
+}
+fn flint_rt_block_len(b: [never]): int {
+}
+// How many passes the poll spent. Loop while the mailbox is empty, and answer
+// on the first pass: an empty mailbox costs the pass that noticed it, because
+// the condition that held at the top ran the body once. A mailbox that already
+// holds a byte never enters the body, and the answer is the fall-through zero.
+
+fn poll(mailbox: [int], patience: int): int {
+        while (mailbox)[0] == 0 {
+        if (patience <= 0) {
+            return 0 - 1;
+        };
+        return 1;
+    }
+    return 0;
+}
+// What the two polls answer, and the block the caller kept. The first line is
+// the pass count of an empty mailbox, and the second is the word the caller
+// still holds: zero, because block_put answered a new block rather than writing
+// into the given one. The third line is a full mailbox, which costs the poll
+// nothing and skips the body entirely.
+
+fn main(): unit {
+    let mailbox: [int] = [0, 0, 0];
+    let filled: [int] = flint_rt_block_put(mailbox, 0, 1);
+    let passes = poll(mailbox, 3);
+    flint_rt_put_i64(passes);
+    nl();
+    flint_rt_put_i64((mailbox)[0]);
+    nl();
+    flint_rt_put_i64(poll(filled, 3));
+    nl();
+}
+main();

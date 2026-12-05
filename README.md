@@ -4,13 +4,13 @@ A language with TypeScript-shaped syntax that compiles ahead of time to
 freestanding x86-64 machine code with no operating system and no libc under it.
 **Its specification is a test**: every rule in `docs/SPEC.md` is a program that
 compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
-all 22 of them on every commit. A rule that stops holding fails a gate instead of
+all 23 of them on every commit. A rule that stops holding fails a gate instead of
 quietly becoming false, which is the one thing no other language's spec does.
 
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 87 commits, 251 tests, 28 gates, 96 programs. Five programs are ported
+Status: 87 commits, 251 tests, 28 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.

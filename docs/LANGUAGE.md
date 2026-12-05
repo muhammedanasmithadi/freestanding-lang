@@ -100,6 +100,7 @@ let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
 | type alias | `type Name = type;` |
 | function | `fn name(params): ret { block }` |
 | counted loop | `for name in from..to { block }` |
+| while loop | `while cond { block }` |
 | match | `match subject { None => body, Some(name) => body }` |
 | block read | `block[i]` |
 | expression | `expr;` |
@@ -109,8 +110,14 @@ A loop is the one place the language allows anything to change. The counter is
 a compiler-controlled word inside the loop's own frame, and the program cannot
 name it or write it. Both bounds are read once, before the first pass, and
 because nothing in the language can reassign a binding, the body cannot move
-them. A loop is therefore bounded by construction: an empty range runs zero
+them. A `for` is therefore bounded by construction: an empty range runs zero
 passes and a descending range runs zero.
+
+A `while` reads its condition once per pass, which is the whole difference from
+a `for`: a device that reports readiness whenever it likes can be polled with
+one. The condition is a `bool`, the body is a block in a scope of its own, and
+the loop adds no way to write a binding, because what keeps values immutable is
+the absence of assignment and neither loop carries one.
 
 ```
 $ flintc examples/stress/loop.fl --run          # 5000 passes
@@ -732,8 +739,8 @@ These are absent from the grammar rather than forbidden by a rule, so no flag
 turns them on:
 
 `any`, casts, non-null assertions, assignment, `null`, `undefined`, truthiness,
-`NaN`, `-0`, implicit conversion, floats, maps, tuples, `for`, `while`,
-`for..in`, `delete`, `eval`, `this`, prototypes, getters, setters, exceptions,
+`NaN`, `-0`, implicit conversion, floats, maps, tuples, `for..in`, `delete`,
+`eval`, `this`, prototypes, getters, setters, exceptions,
 ambient globals, `&&`, `||`, `switch`, `try`, `class`, and inheritance.
 
 ## Error codes

@@ -63,13 +63,14 @@ def counts() -> dict:
             p for p in (D / "examples" / "ported").glob("*.fl")
             if p.name not in ("socs.fl", "extract_cases.fl", "soc_match.fl")
         ])),
-        # The directory holds the bare-metal scheduler and a program that drives
-        # a serial port itself. The README claims a count of schedulers, so the
-        # count names the claim: a bare program that is not a scheduler does not
-        # make the claim false, it makes this count wrong.
+        # The directory holds the bare-metal scheduler, a program that drives a
+        # serial port itself, and a program that polls a mailbox. The README
+        # claims a count of schedulers, so the count names the claim: a bare
+        # program that is not a scheduler does not make the claim false, it
+        # makes this count wrong.
         "bare programs": str(len([
             p for p in (D / "examples" / "bare").glob("*.fl")
-            if p.name != "ports.fl"
+            if p.name not in ("ports.fl", "while.fl")
         ])),
         # A symbol is a `symbol: "name"` entry. The word also appears in a doc
         # comment, in the struct field that holds one, and in the parameter of

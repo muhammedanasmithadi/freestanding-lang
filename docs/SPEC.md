@@ -722,8 +722,8 @@ has, and a construct that does not is absent from the grammar rather than
 forbidden by a rule.
 
 **Keywords**, and the complete set: `fn`, `let`, `type`, `use`, `assert`,
-`for`, `return`, `match`, `if`, `else`, `Some`, `None`, `true`, `false`. A
-program cannot name one.
+`for`, `while`, `return`, `match`, `if`, `else`, `Some`, `None`, `true`,
+`false`. A program cannot name one.
 
 **Precedence**, from loosest to tightest.
 
@@ -744,7 +744,7 @@ operator on one is meaningless.
 **Statements.**
 
 ```
-statement   ::= binding | alias | fn | use | assert | for | block-read
+statement   ::= binding | alias | fn | use | assert | for | while | block-read
               | expr ";" | "return" expr? ";"
 binding     ::= "let" name (":" type)? "=" expr ";"
               | "let" "Some" "(" name ")" "=" expr "else" "{" block "}" ";"
@@ -752,6 +752,7 @@ alias       ::= "type" name "=" type ";"
 fn          ::= "fn" name "(" params ")" (":" type)? block
 assert      ::= "assert" expr "," expr ";"
 for         ::= "for" name "in" expr ".." expr ":" block
+while       ::= "while" expr block
 block-read  ::= block "[" expr "]"
 ```
 
@@ -759,6 +760,12 @@ A `for` bound is an `int` expression, and both bounds are read once before the
 first pass. A descending range runs zero passes. The counter is a
 compiler-controlled word inside the loop's own frame; the program cannot name it
 outside the body or write it inside.
+
+A `while` condition is a `bool`, and it is read once per pass: not once before
+the first pass, which is the whole difference between the two loops. The body is
+a block in a scope of its own, exactly as a `for` body is. The loop adds no way
+to write a binding, because the only thing that keeps values immutable is the
+absence of assignment, and neither loop carries one.
 
 **Expressions.**
 
@@ -878,3 +885,44 @@ main();
 ```text
 5
 21```
+
+### Example 8.4 — a `while` reads its condition once per pass
+
+A counted loop reads both bounds once, before the first pass, so a loop whose
+length nobody knows cannot be written with one. A device answers when it answers:
+a poll of a mailbox or a status register is the case a `for` cannot express.
+
+`while` reads its condition once per pass, and that is the whole difference. The
+counter here is carried as a value rather than parked in a word, because the
+language has no assignment, so the number of passes is the number of times the
+value was handed down -- four passes before the value runs out, and the loop
+leaves on the fifth entry without running the body again.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+
+// A while that reads its condition once per pass. The counter is carried as a
+// value, because there is no assignment, and the loop leaves when the value says
+// so -- which is the shape every unbounded wait takes.
+fn spin(remaining: int, seen: int): int {
+    while remaining > 0 {
+        let next = remaining - 1;
+        if next == seen {
+            return seen;
+        };
+        return spin(next, seen + 1);
+    }
+    return seen;
+}
+
+fn main(): unit {
+    flint_rt_put_i64(spin(4, 0));
+    nl();
+}
+main();
+```
+
+```text
+4```

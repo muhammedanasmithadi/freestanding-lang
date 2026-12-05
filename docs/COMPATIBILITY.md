@@ -26,7 +26,7 @@ is a 1.0 and not a 0.x.
 | Rule | Why it is load-bearing |
 |---|---|
 | Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 40 bridge symbols assume it |
-| Values are immutable; a counted loop's counter is the only mutation | it is why there is no collector and no reference count. The one exception that will arrive is a counted-loop accumulator in Clojure's `transient` shape, and it arrives as a capacity-carrying block rather than as assignment |
+| Values are immutable; a counted loop's counter is the only mutation, and a `while` adds none, since assignment is still absent | it is why there is no collector and no reference count. The one exception that will arrive is a counted-loop accumulator in Clojure's `transient` shape, and it arrives as a capacity-carrying block rather than as assignment |
 | A program that runs has no operating system under it | the KVM gate and every port depend on it |
 | `flint_rt_` is the runtime bridge, and its table is fixed by the compiler | a second implementation reads the table, not the source |
 | A trap reports and exits 134; it is never a wrapped value | 7 of the corpus's 26 trapping programs assert on the status |
@@ -40,8 +40,6 @@ Anything else. Specifically, and each is on the roadmap:
   existing programs compile unchanged.
 - **A typed volatile word at a fixed address** — Zig's `*volatile T` plus
   `@ptrFromInt`, or Rust's `read_volatile` on a cast pointer.
-- **An unconstrained loop** — `while input_ready { }`, which a counted loop
-  cannot express.
 
 Each is added as a hatch rather than a change, because the evidence for that shape
 is measured and the evidence for the alternative is not: Clojure's transients are

@@ -810,6 +810,13 @@ fn need_block(stmts: &[Stmt]) -> usize {
                 .max(need_expr(to))
                 .max(1 + need_expr(from))
                 .max(2 + need_expr(body)),
+            // Nothing parks between passes: the limit has no slot because the
+            // condition is read fresh each pass, and the counter has no slot
+            // because a while counts nothing. The condition evaluates into the
+            // word at the loop's own depth, and the body runs one word above
+            // it, so one word of headroom keeps the body's scratch off the
+            // frame's first local.
+            Stmt::While { cond, body, .. } => 1.max(need_expr(cond)).max(1 + need_expr(body)),
             // The option waits in one word, and the else block runs above it.
             Stmt::LetSome {
                 init, otherwise, ..
@@ -1192,6 +1199,27 @@ impl Emitter<'_> {
                     self.line(&format!("movq {cursor}, %rax"));
                     self.line("incq %rax");
                     self.line(&format!("movq %rax, {cursor}"));
+                    self.line(&format!("jmp {start}"));
+                    self.line(&format!("{done}:"));
+                    last = Type::Unit;
+                }
+                Stmt::While { cond, body, .. } => {
+                    // The condition is read once per pass and tested at the
+                    // top, so a pass whose condition no longer holds never
+                    // runs the body. Nothing carries across passes: no limit
+                    // waits in a word and no cursor does, because a while
+                    // bounds nothing and counts nothing.
+                    let start = self.label("loop");
+                    let done = self.label("loopend");
+                    self.line(&format!("{start}:"));
+                    let _ = self.expr(cond, None, depth);
+                    // A condition that does not hold answers with zero, so the
+                    // branch runs only on a condition that failed.
+                    self.line("testq %rax, %rax");
+                    self.line(&format!("jz {done}"));
+                    let _ = self.expr(body, None, depth + 1);
+                    // One pass has played out, so the condition is read again.
+                    // No recursion, so the stack does not grow with the passes.
                     self.line(&format!("jmp {start}"));
                     self.line(&format!("{done}:"));
                     last = Type::Unit;
@@ -2968,6 +2996,13 @@ impl Emitter<'_> {
                             ty: Type::Int,
                         },
                     );
+                    let _ = self.infer_in(body, &scopes);
+                    last = Type::Unit;
+                }
+                // A while binds no name: the condition reads the names around
+                // it and the body adds to them, so the block infers against
+                // the scope it already has.
+                Stmt::While { body, .. } => {
                     let _ = self.infer_in(body, &scopes);
                     last = Type::Unit;
                 }
