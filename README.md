@@ -1,16 +1,19 @@
-# freestanding-lang
+# Flint
 
-A language with TypeScript-like syntax, none of the JavaScript or TypeScript
-quirks, compiled ahead of time to freestanding machine code. No OS. No libc. No
-JavaScript engine anywhere in the pipeline.
+A language with TypeScript-shaped syntax that compiles ahead of time to
+freestanding x86-64 machine code with no operating system and no libc under it.
+**Its specification is a test**: every rule in `docs/SPEC.md` is a program that
+compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
+all 22 of them on every commit. A rule that stops holding fails a gate instead of
+quietly becoming false, which is the one thing no other language's spec does.
 
-Status: slices 1 to 6 complete. Syntax, type checker, freestanding
-runtime, x86-64 code generator, KVM bare-metal boot, and a ported
-TypeScript module all work. Open: bridge signatures are still
-unchecked; the follow-up is a signature table in the runtime, checked
-by the type checker.
+Files use the `.fl` extension. The compatibility promise is
+`docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-The language is called Flint. Files use the `.fl` extension.
+Status: 81 commits, 251 tests, 24 gates, 95 programs. Five programs are ported
+from other repositories and gated byte-for-byte against their originals on Linux
+and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
+same way.
 
 ## The design in one paragraph
 
@@ -248,7 +251,9 @@ yet.
 
 ## How to run it
 
-The language itself is described in `docs/LANGUAGE.md`, and
+The language's rules are defined in `docs/SPEC.md`, which
+`scripts/spec-check.py` executes. The language is described in
+`docs/LANGUAGE.md`, and
 `crates/flintc/tests/language.rs` checks every claim in it by running code, so
 the document cannot drift from the compiler.
 
@@ -278,6 +283,14 @@ is runnable with `flintc examples/design/<name>.fl --run`.
 | `truthiness.fl` | A condition must be a bool. Every comparison is written out |
 | `arena.fl` | Nothing is freed, because nothing needs to be |
 | `errors.fl` | A failure travels in the return type |
+
+## The three documents that are not the language
+
+| Document | What it commits to |
+|---|---|
+| `docs/SPEC.md` | the normative rules, each one executed by a gate |
+| `docs/COMPATIBILITY.md` | what will not change before 1.0, and what a break looks like |
+| `docs/CONTINUITY.md` | the licence, the fork right, and what happens if the author stops |
 
 ## Stress corpus
 

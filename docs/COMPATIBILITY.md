@@ -1,0 +1,69 @@
+# Compatibility
+
+This document is a promise. It is short because a promise that needs a page of
+conditions is a wish, and it is published because the evidence for it is
+unambiguous.
+
+Rob Pike, itemising what Go got right, put the spec first and compatibility
+second: *"Given what a dramatic, documented effect that made on Go's uptake, I
+find it puzzling that most other projects have resisted doing this."* The Crystal
+team reported the same shape from the other side: *"We received numerous comments
+from people willing to use the language in production during all these years, but
+only after we could make a promise of not breaking it from one day to the next."*
+The two languages in the comparison set without a promise — V and Zig — are the
+two that never crossed into daily-driver use.
+
+Flint is `0.x`. Semver gives 0.y.z one meaning: **anything may change at any
+time.** That is the honest number for a language with one user, and this document
+says what will be true inside it.
+
+## What will not change before 1.0
+
+These are the rules the whole representation rests on. Changing any of them
+invalidates every program, every gate, and every port, so a change to one of them
+is a 1.0 and not a 0.x.
+
+| Rule | Why it is load-bearing |
+|---|---|
+| Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 41 bridge symbols assume it |
+| Values are immutable; a counted loop's counter is the only mutation | it is why there is no collector and no reference count |
+| A program that runs has no operating system under it | the KVM gate and every port depend on it |
+| `flint_rt_` is the runtime bridge, and its table is fixed by the compiler | a second implementation reads the table, not the source |
+| A trap reports and exits 134; it is never a wrapped value | 7 of the corpus's 26 trapping programs assert on the status |
+
+## What may change, and is expected to
+
+Anything else. Specifically, and each is on the roadmap:
+
+- **A counted-loop accumulator** — locally mutable, returned once, in Clojure's
+  `transient`/`conj!`/`persistent!` shape. An O(1) same-shaped hatch, not a break:
+  existing programs compile unchanged.
+- **A typed volatile word at a fixed address** — Zig's `*volatile T` plus
+  `@ptrFromInt`, or Rust's `read_volatile` on a cast pointer.
+- **An unconstrained loop** — `while input_ready { }`, which a counted loop
+  cannot express.
+
+Each is added as a hatch rather than a change, because the evidence for that shape
+is measured and the evidence for the alternative is not: Clojure's transients are
+O(1) in and O(1) out, support *"the same code structure"* as the functional code
+they replace, and *"are not persistent. Thus you cannot accidentally leak a
+transient."*
+
+## What a break looks like, when one comes
+
+Before 1.0 a break is announced in the commit that makes it, with the rule that
+changed and the reason. After 1.0 a break is a major version. The version number
+is the last thing this project has left to give, and it is not spent early.
+
+Kong et al. 2024, 381 npm projects: 95.4% of real breaking changes appear in the
+documentation, but **~19% cannot be detected by regression testing.** That
+fraction is the reason the five ports are gated byte-for-byte against their
+TypeScript originals rather than against stored answers — a behavioural break
+that no unit test catches is precisely the kind a port gate catches.
+
+## The one thing this does not promise
+
+Stability of the *schedule* is not stability of the *language*. The corpus, the
+gates, and the example set grow and change freely. What does not change without a
+major version is whether a program that compiles today compiles tomorrow, and
+whether a program that prints bytes today prints the same bytes tomorrow.
