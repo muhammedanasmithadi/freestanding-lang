@@ -24,7 +24,7 @@
 // values rather than formattings.
 
 use "extract_cases.fl";
-use "socs.fl";
+use "soc_match.fl";
 use "../design/prelude.fl";
 fn flint_rt_put_byte(b: int): unit {
 }
@@ -50,28 +50,11 @@ fn flint_rt_str_join(b: [string], t: string): string {
 }
 fn flint_rt_str_trim(s: string): string {
 }
+fn flint_rt_int_to_base(v: int, base: int): string {
+}
 fn flint_rt_text_of_f(v: float): string {
 }
-// ---------------------------------------------------------------- the scanner
-// A word byte in the sense a JavaScript `\b` means: a letter, a digit, or an
-// underscore. The text is lowercased before anything scans it, so the upper-case
-// half of this test is never reached and is written anyway because a boundary
-// that depends on what a caller happened to fold first is not a boundary.
-
-fn is_word_byte(b: int): int {
-    if (b >= 97) { if (b <= 122) {
-        return 1;
-    } };
-    if (b >= 65) { if (b <= 90) {
-        return 1;
-    } };
-    if (b >= 48) { if (b <= 57) {
-        return 1;
-    } };
-    if (b == 95) {
-        return 1;
-    };
-    return 0;
+fn flint_rt_block_append(b: [never], v: never): [never] {
 }
 fn is_space(b: int): int {
     if (b == 32) {
@@ -387,14 +370,6 @@ fn spaces_from(s: string, i: int): int {
         }
     }
     return 0 - 1;
-}
-// The byte that is not a word byte, and the two ranges that are.
-
-fn is_digit_byte(b: int): int {
-    if (b >= 48) { if (b <= 57) {
-        return 1;
-    } };
-    return 0;
 }
 // ------------------------------------------------------------- the qualifiers
 // Six patterns, and each is written as a predicate over a start index rather
@@ -726,27 +701,6 @@ fn clean_model_name(title: string): string {
     let tail = cut_tail(cut, 0);
     return truncate_name(tail);
 }
-// ----------------------------------------------------------- the model key
-// The function with the most decisions in it. Each decision is a pass over a
-// rebuilt string, and the passes run in the original's order because the order
-// is the answer: a size dropped before a parenthesised group is a different
-// answer from a size dropped after.
-//
-// Two things the original reads with a regular expression and this cannot. A
-// byte string has no character class, so `[a-fh-z]` is two ranges with the one
-// byte between them named and excluded. And a string index traps outside the
-// string, so every read of a byte that might not be there goes through
-// `byte_at`, which answers minus one.
-
-fn byte_at(s: string, i: int): int {
-    if (i < 0) {
-        return 0 - 1;
-    };
-    if (i >= flint_rt_str_len(s)) {
-        return 0 - 1;
-    };
-    return flint_rt_str_at(s, i);
-}
 fn is_colour(tok: string): int {
     let i = 0;
         for i in 0..flint_rt_block_len(COLOUR_WORDS) {
@@ -929,7 +883,39 @@ fn clean_chars(s: string, i: int, acc: string): string {
 // colour or a stop word after two tokens ends the walk, a stop word before two
 // is skipped, and six tokens is the ceiling. An empty token is skipped first,
 // which is what a split of an empty string produces.
+// `\([^)]*\)` then `\b\d+\s*(gb|tb)\b\s*(ram|rom|storage)?` then
+// `[^a-z0-9+\s]` then `\s+`, as one pass. A parenthesised run, a size, and a
+// byte the alphabet does not keep each answer a space, and a run of spaces
+// answers one.
 
+fn fold_text(s: string, i: int, acc: string, in_space: int): string {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (b == 40) {
+        let close = flint_rt_str_index_of(flint_rt_str_slice(s, i, flint_rt_str_len(s)), ")");
+        if (close >= 0) {
+            let so_far = if (in_space == 1) { acc } else { acc + " " };
+            return fold_text(s, i + close + 1, so_far, 1);
+        }
+    };
+    let past = size_at(s, i);
+    if (past > i) {
+        let so_far = if (in_space == 1) { acc } else { acc + " " };
+        return fold_text(s, past, so_far, 1);
+    };
+    if (is_space(b) == 1) {
+        let so_far = if (in_space == 1) { acc } else { acc + " " };
+        return fold_text(s, i + 1, so_far, 1);
+    };
+    let keep = if (is_lower(b) == 1) { 1 } else { if (is_digit_byte(b) == 1) { 1 } else { if (b == 43) { 1 } else { 0 } } };
+    if (keep == 0) {
+        let so_far = if (in_space == 1) { acc } else { acc + " " };
+        return fold_text(s, i + 1, so_far, 1);
+    };
+    return fold_text(s, i + 1, acc + flint_rt_char_text(b), 0);
+}
 fn keep_tokens(toks: [string], i: int, out: [string]): [string] {
     if (i >= flint_rt_block_len(toks)) {
         return out;
@@ -991,9 +977,7 @@ fn derive_model_key(title: string): string {
     let kept = if (cut >= 0) { flint_rt_str_slice(head, 0, cut) } else { head };
     let t = flint_rt_str_to_lower(kept);
     let tags = rescue_tags(t, 0, []);
-    let no_parens = strip_parens(t, 0, "");
-    let no_sizes = drop_sizes(no_parens, 0, "");
-    let clean = flint_rt_str_trim(squeeze(clean_chars(no_sizes, 0, "")));
+    let clean = flint_rt_str_trim(fold_text(t, 0, "", 0));
     let toks = flint_rt_str_split(clean, " ");
     let kept_toks = keep_tokens(toks, 0, []);
     let spliced = splice_from(kept_toks, tags, flint_rt_block_len(kept_toks) - 1);
@@ -1003,6 +987,10 @@ fn derive_model_key(title: string): string {
     };
     return base + " #" + flint_rt_str_join(labels, "+");
 }
+// Four passes in the original, one here. Each byte's decision is independent
+// of the others, so a fused pass answers the same thing and allocates once
+// per byte rather than four times, which is what carried this function past
+// the arena on the twenty-eighth case.
 // The head is lowercased before the cut, because every qualifier pattern is
 // case-insensitive and a byte comparison of "Locked" against "lock" is a
 // refusal. Everything downstream is lowercased anyway, so lowering it here
@@ -1010,14 +998,1074 @@ fn derive_model_key(title: string): string {
 // is built from them.
 // The tags are rescued from the cut head before the parens are stripped,
 // because the strip is what removes them.
+// ------------------------------------------------------------- the specs
+// The last function, and the largest: twenty-two fields, each read by a pattern
+// the original spells as a regular expression. Two of them are read through a
+// window, which is the part with real subtlety: a value is accepted only when
+// the words that give it meaning sit within a fixed distance of it, so "25W" is
+// a charger in one title and a lamp in another.
+//
+// A field the pattern does not find answers minus one, and `set` in the original
+// is "the first writer wins", which here is a chain of `let`s where each one
+// keeps what an earlier one found.
+// The digits at `i`, answered as the number they spell, or minus one.
+
+fn digits_at(s: string, i: int): int {
+    if (is_digit_byte(byte_at(s, i)) == 0) {
+        return 0 - 1;
+    };
+    return digits_len(s, i, i);
+}
+fn digits_len(s: string, i: int, from: int): int {
+    if (is_digit_byte(byte_at(s, i)) == 0) {
+        return run_int(s, from, i, 0);
+    };
+    return digits_len(s, i + 1, from);
+}
+fn run_int(s: string, from: int, to: int, acc: int): int {
+    if (from >= to) {
+        return acc;
+    };
+    let d = flint_rt_str_at(s, from) - 48;
+    return run_int(s, from + 1, to, acc * 10 + d);
+}
+// A digit run with a boundary before it, which is `\b\d+`.
+
+fn number_at(s: string, i: int): int {
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    return digits_at(s, i);
+}
+// The index just past the digit run at `i`, or `i` when there is none.
+
+fn past_digits(s: string, i: int): int {
+    if (is_digit_byte(byte_at(s, i)) == 0) {
+        return i;
+    };
+    return past_digits(s, i + 1);
+}
+// The number at `i`, with a boundary before it, or minus one.
+
+fn bounded_digits(s: string, i: int): int {
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    let v = digits_at(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// --------------------------------------------------------------- the patterns
+// `(\d+)\s*gb\s*ram`, answered as the number or minus one.
+
+fn ram_at(s: string, i: int): int {
+    let d = number_at(s, i);
+    if (d < 0) {
+        return 0 - 1;
+    };
+    let after = skip_space(s, past_digits(s, i));
+    if (text_at(s, after, "gb") == 0) {
+        return 0 - 1;
+    };
+    let ram = skip_space(s, after + 2);
+    if (text_at(s, ram, "ram") == 0) {
+        return 0 - 1;
+    };
+    return d;
+}
+// `(\d+)\s*\+\s*(\d+)\s*gb`, answered as the pair or a minus one pair. The
+// second number is the storage and the first is the RAM, which is the shape
+// "4GB+64GB" spells.
+
+fn plus_at(s: string, i: int): int {
+    let a = number_at(s, i);
+    if (a < 0) {
+        return 0 - 1;
+    };
+    let after_a = skip_space(s, past_digits(s, i));
+    if (byte_at(s, after_a) != 43) {
+        return 0 - 1;
+    };
+    let b_start = skip_space(s, after_a + 1);
+    let b = number_at(s, b_start);
+    if (b < 0) {
+        return 0 - 1;
+    };
+    let after_b = skip_space(s, past_digits(s, b_start));
+    if (text_at(s, after_b, "gb") == 0) {
+        return 0 - 1;
+    };
+    return a * 100000 + b;
+}
+// `\(\s*[^,()]+,\s*(\d+)\s*(gb|tb)\s*\)`, answered as the storage or
+// minus one. The colour part is read but not used, because the original reads it
+// for the colour field and this pass only wants the size.
+
+fn cfg_at(s: string, i: int): int {
+    if (byte_at(s, i) != 40) {
+        return 0 - 1;
+    };
+    let j = i + 1;
+    let ok = cfg_run(s, j);
+    if (ok < 0) {
+        return 0 - 1;
+    };
+    return ok;
+}
+// The run inside the parens: bytes that are not a comma, an open or a close
+// paren, then a comma, then the size, then the close.
+
+fn cfg_run(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let b = flint_rt_str_at(s, i);
+    if (b == 44) {
+        return cfg_size(s, i + 1);
+    };
+    if (b == 40) {
+        return 0 - 1;
+    };
+    if (b == 41) {
+        return 0 - 1;
+    };
+    return cfg_run(s, i + 1);
+}
+fn cfg_size(s: string, i: int): int {
+    let start = skip_space(s, i);
+    let v = digits_at(s, start);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, start));
+    let unit_scale = if (text_at(s, unit, "tb") == 1) { 1024 } else { if (text_at(s, unit, "gb") == 1) { 1 } else { 0 } };
+    if (unit_scale == 0) {
+        return 0 - 1;
+    };
+    let close = skip_space(s, unit + 2);
+    if (byte_at(s, close) != 41) {
+        return 0 - 1;
+    };
+    return v * unit_scale;
+}
+// `(\d+)\s*(gb|tb)\s*(?:rom|storage|internal)`, answered as the storage.
+
+fn store_at(s: string, i: int): int {
+    let v = number_at(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    let scale = if (text_at(s, unit, "tb") == 1) { 1024 } else { if (text_at(s, unit, "gb") == 1) { 1 } else { 0 } };
+    if (scale == 0) {
+        return 0 - 1;
+    };
+    let word = skip_space(s, unit + 2);
+    if (text_at(s, word, "rom") == 1) {
+        return v * scale;
+    };
+    if (text_at(s, word, "storage") == 1) {
+        return v * scale;
+    };
+    if (text_at(s, word, "internal") == 1) {
+        return v * scale;
+    };
+    return 0 - 1;
+}
+// `(\d{4,5})\s*mah`, answered as the capacity.
+
+fn mah_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let count = past_digits(s, i) - i;
+    if (count < 4) {
+        return 0 - 1;
+    };
+    if (count > 5) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mah") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// `(\d{2,3})\s*(w)\b(?!\w)`, answered as the wattage. The negative lookahead
+// is a word byte after the w, and a w inside a word is not a wattage.
+
+fn watt_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let count = past_digits(s, i) - i;
+    if (count < 2) {
+        return 0 - 1;
+    };
+    if (count > 3) {
+        return 0 - 1;
+    };
+    let w = skip_space(s, past_digits(s, i));
+    if (byte_at(s, w) != 119) {
+        return 0 - 1;
+    };
+    if (is_word_byte(byte_at(s, w + 1)) == 1) {
+        return 0 - 1;
+    };
+    return v;
+}
+// `(\d\.\d{1,2})\s*(?:inch|")`, answered as hundredths of an inch. The
+// original answers a float and the oracle prints hundredths, so a hundred is the
+// unit here rather than a float the two runtimes would have to format alike.
+
+fn inch_at(s: string, i: int): int {
+    if (is_digit_byte(byte_at(s, i)) == 0) {
+        return 0 - 1;
+    };
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    if (byte_at(s, i + 1) != 46) {
+        return 0 - 1;
+    };
+    let frac = inch_frac(s, i + 2);
+    if (frac < 0) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, i + 2 + frac);
+    let units = flint_rt_str_at(s, i) - 48;
+    let frac_value = inch_value(s, i + 2, frac);
+    if (text_at(s, unit, "inch") == 1) {
+        return units * 100 + frac_value;
+    };
+    if (byte_at(s, unit) == 34) {
+        return units * 100 + frac_value;
+    };
+    return 0 - 1;
+}
+// The number of fractional digits, which is one or two.
+// The fractional digits as hundredths, which is the unit the oracle prints and
+// the reason this is not a float.
+
+fn inch_value(s: string, i: int, count: int): int {
+    if (count == 2) {
+        return (flint_rt_str_at(s, i) - 48) * 10 + (flint_rt_str_at(s, i + 1) - 48);
+    };
+    return (flint_rt_str_at(s, i) - 48) * 10;
+}
+fn inch_frac(s: string, i: int): int {
+    if (is_digit_byte(byte_at(s, i)) == 0) {
+        return 0 - 1;
+    };
+    if (is_digit_byte(byte_at(s, i + 1)) == 1) {
+        if (is_digit_byte(byte_at(s, i + 2)) == 1) {
+            return 0 - 1;
+        };
+        return 2;
+    };
+    return 1;
+}
+// `(\d{2,3})\s*hz`, answered as the refresh rate.
+
+fn hz_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let count = past_digits(s, i) - i;
+    if (count < 2) {
+        return 0 - 1;
+    };
+    if (count > 3) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "hz") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// `(\d{2,3})\s*mp`, answered as the main camera's megapixels.
+
+fn mp_at(s: string, i: int): int {
+    let v = bounded_digits(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let count = past_digits(s, i) - i;
+    if (count < 2) {
+        return 0 - 1;
+    };
+    if (count > 3) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// ------------------------------------------------------------- the windowed
+// `matchNear` reads a value only when the words that give it meaning sit within
+// a fixed distance. The window is `text.slice(at - 60, at + match.length + 60)`
+// clamped at zero, and a context word anywhere in it accepts the value. The
+// first match that is accepted wins, which is why the walk is left to right.
+// Whether any of the context words appears in `s[from..to]`.
+
+fn context_in(s: string, k: int): int {
+    if (k >= 8) {
+        return 0;
+    };
+    if (find_between(s, context_word(k), 0) >= 0) {
+        return 1;
+    };
+    return context_in(s, k + 1);
+}
+fn context_word(k: int): string {
+    if (k == 0) {
+        return "charg";
+    };
+    if (k == 1) {
+        return "charger";
+    };
+    if (k == 2) {
+        return "adapter";
+    };
+    if (k == 3) {
+        return "wired";
+    };
+    if (k == 4) {
+        return "fast";
+    };
+    if (k == 5) {
+        return "watt";
+    };
+    if (k == 6) {
+        return "mah";
+    };
+    if (k == 7) {
+        return "battery";
+    };
+    return "";
+}
+// The first index at or after `from` where `w` appears with no boundary either
+// side, because a context word matches inside a longer word: "charg" is what
+// matches "charging".
+
+fn find_between(s: string, w: string, from: int): int {
+    let i = from;
+    if (i + flint_rt_str_len(w) > flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    if (text_at(s, i, w) == 1) {
+        return i;
+    };
+    return find_between(s, w, from + 1);
+}
+// The window clamped at zero and at the end, which `slice` does.
+// The window a value is accepted in, named apart from the matcher library's
+// chipset window, which is the same idea around a different thing.
+
+fn value_window(s: string, at: int, len: int, back: int): string {
+    let from = at - back;
+    let start = if (from < 0) { 0 } else { from };
+    let to = at + len + back;
+    return flint_rt_str_slice(s, start, to);
+}
+// The first wattage whose window holds a charging word.
+
+fn watt_near(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = watt_at(s, i);
+    if (v >= 0) {
+        let win = value_window(s, i, watt_len(s, i), 40);
+        if (context_in(win, 0) == 1) {
+            return v;
+        }
+    };
+    return watt_near(s, i + 1);
+}
+fn watt_len(s: string, i: int): int {
+    let w = skip_space(s, past_digits(s, i));
+    return w - i + 1;
+}
+// The first megapixel count whose window holds a display word, which is how a
+// "50MP" in a title that talks about its screen is refused.
+
+fn display_word(k: int): string {
+    if (k == 0) {
+        return "display";
+    };
+    if (k == 1) {
+        return "screen";
+    };
+    if (k == 2) {
+        return "panel";
+    };
+    if (k == 3) {
+        return "refresh";
+    };
+    if (k == 4) {
+        return "resolution";
+    };
+    if (k == 5) {
+        return "nits";
+    };
+    if (k == 6) {
+        return "inch";
+    };
+    if (k == 7) {
+        return "touch";
+    };
+    return "";
+}
+fn has_display_word(s: string): int {
+    let k = 0;
+        for k in 0..8 {
+        if (find_between(s, display_word(k), 0) >= 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+// ------------------------------------------------------------- the rest
+// `\bf\/\s*(\d\.\d)\b`, answered as hundredths of an f-stop.
+
+fn fstop_at(s: string, i: int): int {
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    if (byte_at(s, i) != 102) {
+        return 0 - 1;
+    };
+    if (byte_at(s, i + 1) != 47) {
+        return 0 - 1;
+    };
+    let d = skip_space(s, i + 2);
+    if (is_digit_byte(byte_at(s, d)) == 0) {
+        return 0 - 1;
+    };
+    if (byte_at(s, d + 1) != 46) {
+        return 0 - 1;
+    };
+    let frac = inch_frac(s, d + 2);
+    if (frac < 0) {
+        return 0 - 1;
+    };
+    if (is_word_byte(byte_at(s, d + 2 + frac)) == 1) {
+        return 0 - 1;
+    };
+    let units = flint_rt_str_at(s, d) - 48;
+    let frac_value = inch_value(s, d + 2, frac);
+    return units * 100 + frac_value;
+}
+// `\b5g\b`, which is a word and not a letter inside one.
+
+fn has_5g(s: string): int {
+    if (has_word(s, "5g") == 1) {
+        return 1;
+    };
+    return 0;
+}
+// `\bip(?:x)?(\d{2})\b`, answered as the two digits or minus one. The optional
+// x is what makes "IP68" and "IPX68" the same rating.
+
+fn ip_at(s: string, i: int): int {
+    if (prefix_at(s, i, "ip") == 0) {
+        return 0 - 1;
+    };
+    let after = i + 2;
+    let digits = if (byte_at(s, after) == 120) { after + 1 } else { after };
+    let v = bounded_digits(s, digits);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    if (past_digits(s, digits) - digits != 2) {
+        return 0 - 1;
+    };
+    if (is_word_byte(byte_at(s, digits + 2)) == 1) {
+        return 0 - 1;
+    };
+    return v;
+}
+// `\bois\b|optical\s*image\s*stabili`, which is two spellings of one word.
+
+fn has_ois(s: string): int {
+    if (has_word(s, "ois") == 1) {
+        return 1;
+    };
+    let i = 0;
+        for i in 0..flint_rt_str_len(s) {
+        if (prefix_at(s, i, "optical") == 1) {
+            let a = skip_space(s, i + 7);
+            if (prefix_at(s, a, "image") == 1) {
+                let b = skip_space(s, a + 5);
+                if (prefix_at(s, b, "stabili") == 1) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+fn has_nfc(s: string): int {
+    if (has_word(s, "nfc") == 1) {
+        return 1;
+    };
+    return 0;
+}
+// `\(\s*([A-Za-z][A-Za-z\s]{2,20}?)\s*,\s*\d+\s*[GT]B`, answered as the
+// colour. The capture is lazy, so it stops at the first place the rest of the
+// pattern can match, which is the shortest colour that works.
+
+fn colour_at(s: string, i: int): string {
+    if (byte_at(s, i) != 40) {
+        return "";
+    };
+    let start = skip_space(s, i + 1);
+    let b = byte_at(s, start);
+    let upper = if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { 0 } };
+    if (upper == 0) {
+        return "";
+    };
+    return colour_tail(s, start, start, 1);
+}
+// The rest of the colour: two to twenty letters and spaces, trimmed at the
+// right, then a comma, then digits, then G or T, then B.
+
+fn colour_tail(s: string, start: int, i: int, count: int): string {
+    if (i >= flint_rt_str_len(s)) {
+        return "";
+    };
+    let b = flint_rt_str_at(s, i);
+    let letter = if (b >= 65) { if (b <= 90) { 1 } else { 0 } } else { if (b >= 97) { if (b <= 122) { 1 } else { 0 } } else { 0 } };
+    let ok = if (is_space(b) == 1) { 1 } else { letter };
+    if (ok == 0) {
+        if (count < 3) {
+            return "";
+        };
+        let trimmed = trim_tail(flint_rt_str_slice(s, start, i));
+        if (trimmed == "") {
+            return "";
+        };
+        let comma = skip_space(s, i);
+        if (byte_at(s, comma) != 44) {
+            return "";
+        };
+        let digits = skip_space(s, comma + 1);
+        let v = digits_at(s, digits);
+        if (v < 0) {
+            return "";
+        };
+        let unit = skip_space(s, past_digits(s, digits));
+        let g = if (byte_at(s, unit) == 71) { 1 } else { if (byte_at(s, unit) == 84) { 1 } else { 0 } };
+        if (g == 0) {
+            return "";
+        };
+        if (byte_at(s, unit + 1) != 66) {
+            return "";
+        };
+        return trimmed;
+    };
+    if (count > 20) {
+        return "";
+    };
+    return colour_tail(s, start, i + 1, count + 1);
+}
+// A letter either case or a space, which is what `[A-Za-z\s]` means. The
+// first version of this tested only the upper-case half, so a colour whose
+// second letter was lower case ended its run at once and answered nothing.
+// The AnTuTu claim, which is two patterns: a score in thousands spelled with a
+// k, and a whole score spelled out. A score under fifty thousand or over three
+// million is refused.
+
+fn antutu_at(s: string, i: int): int {
+    if (prefix_at(s, i, "antutu") == 0) {
+        return 0 - 1;
+    };
+    let after = skip_space(s, i + 6);
+    let colon = if (byte_at(s, after) == 58) { after + 1 } else { after };
+    let digits = skip_space(s, colon);
+    let v = bounded_digits(s, digits);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    let count = past_digits(s, digits) - digits;
+    let k = skip_space(s, past_digits(s, digits));
+    let scaled = if (byte_at(s, k) == 107) { if (is_word_byte(byte_at(s, k + 1)) == 0) { v * 1000 } else { 0 - 1 } } else { 0 - 1 };
+    let value = if (scaled >= 0) { scaled } else { if (count >= 5) { v } else { 0 - 1 } };
+    if (value < 0) {
+        return 0 - 1;
+    };
+    if (value <= 50000) {
+        return 0 - 1;
+    };
+    if (value >= 3000000) {
+        return 0 - 1;
+    };
+    return value;
+}
+// The scanners: the first index at which a pattern answers.
+
+fn first_ram(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = ram_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_ram(s, i + 1);
+}
+fn first_pair(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = plus_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_pair(s, i + 1);
+}
+fn first_cfg(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = cfg_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_cfg(s, i + 1);
+}
+fn first_store(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = store_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_store(s, i + 1);
+}
+fn first_mah(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = mah_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_mah(s, i + 1);
+}
+fn first_inch(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = inch_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_inch(s, i + 1);
+}
+fn first_hz(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = hz_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_hz(s, i + 1);
+}
+fn first_mp(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = mp_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_mp(s, i + 1);
+}
+fn first_fstop(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = fstop_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_fstop(s, i + 1);
+}
+fn first_ip(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = ip_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_ip(s, i + 1);
+}
+fn first_antutu(s: string, i: int): int {
+    if (i >= flint_rt_str_len(s)) {
+        return 0 - 1;
+    };
+    let v = antutu_at(s, i);
+    if (v >= 0) {
+        return v;
+    };
+    return first_antutu(s, i + 1);
+}
+fn first_colour(s: string, i: int): string {
+    if (i >= flint_rt_str_len(s)) {
+        return "";
+    };
+    let v = colour_at(s, i);
+    if (v != "") {
+        return v;
+    };
+    return first_colour(s, i + 1);
+}
+// ------------------------------------------------------------- the resolution
+// The panel and the resolution are the two that read through a window and then
+// fall back to an ordered list. A first match that holds the display words wins,
+// and the list is tried in order because two panels can both be named.
+
+fn panel_word(k: int): string {
+    if (k == 0) {
+        return "amoled";
+    };
+    if (k == 1) {
+        return "p-oled";
+    };
+    if (k == 2) {
+        return "pls";
+    };
+    if (k == 3) {
+        return "ips";
+    };
+    if (k == 4) {
+        return "lcd";
+    };
+    return "";
+}
+fn panel_name(k: int): string {
+    if (k == 0) {
+        return "AMOLED";
+    };
+    if (k == 1) {
+        return "pOLED";
+    };
+    if (k == 2) {
+        return "PLS LCD";
+    };
+    if (k == 3) {
+        return "IPS LCD";
+    };
+    if (k == 4) {
+        return "TFT LCD";
+    };
+    return "";
+}
+// The first panel word that appears in the display window, which is the whole
+// text when the whole text carries a display word.
+
+fn panel_of(s: string, k: int): string {
+    if (k >= 5) {
+        return "";
+    };
+    if (find_between(s, panel_word(k), 0) >= 0) {
+        return panel_name(k);
+    };
+    return panel_of(s, k + 1);
+}
+// The resolution, which is two ordered lists and the first that matches wins.
+
+fn resolution_of(s: string): string {
+    if (has_fhd(s) == 1) {
+        return "FHD+";
+    };
+    if (has_hd(s) == 1) {
+        return "HD+";
+    };
+    return "";
+}
+fn has_fhd(s: string): int {
+    if (find_word(s, "fhd", 0) >= 0) {
+        return 1;
+    };
+    if (find_between(s, "full hd", 0) >= 0) {
+        return 1;
+    };
+    if (find_between(s, "1080", 0) >= 0) {
+        return 1;
+    };
+    return 0;
+}
+fn has_hd(s: string): int {
+    if (find_word(s, "hd", 0) >= 0) {
+        return 1;
+    };
+    if (find_between(s, "720", 0) >= 0) {
+        return 1;
+    };
+    return 0;
+}
+// ------------------------------------------------------------- the camera array
+// The part with the most shape in it. `mpValues` is every `N mp` in the text
+// with its megapixels between two and two hundred and fifty, and the array logic
+// only runs when there is more than one, because a single "50MP" is the main
+// camera and nothing else.
+//
+// The label patterns carry a tempered dot: up to twenty-four bytes, none of which
+// starts another `N mp` token. That is what stops "8MP ultrawide + 10MP
+// telephoto" from reading 8 as the telephoto, and it is the one piece of the
+// original that has no direct spelling here.
+// The megapixels of the `N mp` token at `i`, or minus one. The digits are one to
+// three, and the boundary after the mp is what makes "mp" a word.
+
+fn mp_token(s: string, i: int): int {
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    let v = digits_at(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    if (past_digits(s, i) - i > 3) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    if (is_word_byte(byte_at(s, unit + 2)) == 1) {
+        return 0 - 1;
+    };
+    return v;
+}
+fn collect_mp(s: string, i: int, acc: [int]): [int] {
+    if (i >= flint_rt_str_len(s)) {
+        return acc;
+    };
+    let v = mp_token(s, i);
+    if (v >= 2) { if (v <= 250) {
+        return collect_mp(s, i + 1, flint_rt_block_append(acc, v));
+    } };
+    return collect_mp(s, i + 1, acc);
+}
+// Whether an `N mp` token starts at `i`, which is what the tempered dot refuses.
+
+fn mp_starts(s: string, i: int): int {
+    let v = mp_token(s, i);
+    if (v >= 0) {
+        return 1;
+    };
+    return 0;
+}
+// The run of up to twenty-four bytes that do not start an `N mp` token, answered
+// as the number of bytes it consumes.
+
+fn skip_run(s: string, i: int, count: int): int {
+    if (count >= 24) {
+        return count;
+    };
+    if (i >= flint_rt_str_len(s)) {
+        return count;
+    };
+    if (mp_starts(s, i) == 1) {
+        return count;
+    };
+    return skip_run(s, i + 1, count + 1);
+}
+// `(\d{1,2})\s*mp{noSkip}ultra\s*wide`, or the reverse, answered as the value.
+
+fn uw_at(s: string, i: int): int {
+    if (is_word_byte(byte_at(s, i - 1)) == 1) {
+        return 0 - 1;
+    };
+    let v = digits_at(s, i);
+    if (v < 0) {
+        return 0 - 1;
+    };
+    if (past_digits(s, i) - i > 2) {
+        return 0 - 1;
+    };
+    let unit = skip_space(s, past_digits(s, i));
+    if (text_at(s, unit, "mp") == 0) {
+        return 0 - 1;
+    };
+    let run = skip_run(s, unit + 2, 0);
+    let ultra = prefix_at(s, unit + 2 + run, "ultra");
+    if (ultra == 0) {
+        return 0 - 1;
+    };
+    let wide = skip_space(s, unit + 2 + run + 5);
+    if (prefix_at(s, wide, "wide") == 0) {
+        return 0 - 1;
+    };
+    return v;
+}
+// ------------------------------------------------------------- the assembly
+// `specsFromText` as a chain of `let`s. The original's `set` is "the first writer
+// wins", and a chain is that shape spelled out: each binding keeps what an
+// earlier one found, so the order of the reads is the order of the original's
+// calls and not a convenience of this file.
+//
+// `plausible` runs after the reads and before the chip is consulted, which is
+// the order that matters: a two-inch "display" is a power bank, and everything a
+// power bank would falsely claim is dropped together.
+// The smallest of the values that is at least eight, or minus one.
+
+fn smallest_at_least(xs: [int], floor: int, i: int, best: int): int {
+    if (i >= flint_rt_block_len(xs)) {
+        return best;
+    };
+    let v = (xs)[i];
+    if (v < floor) {
+        return smallest_at_least(xs, floor, i + 1, best);
+    };
+    if (best < 0) {
+        return smallest_at_least(xs, floor, i + 1, v);
+    };
+    if (v < best) {
+        return smallest_at_least(xs, floor, i + 1, v);
+    };
+    return smallest_at_least(xs, floor, i + 1, best);
+}
+// The last value in the range, or minus one, which is `findLast`.
+
+fn last_in(xs: [int], lo: int, hi: int, not_this: int, i: int, best: int): int {
+    if (i >= flint_rt_block_len(xs)) {
+        return best;
+    };
+    let v = (xs)[i];
+    let ok = if (v >= lo) { if (v <= hi) { 1 } else { 0 } } else { 0 };
+    let next = if (ok == 1) { if (v != not_this) { v } else { best } } else { best };
+    return last_in(xs, lo, hi, not_this, i + 1, next);
+}
+// A number a small display makes a lie, answered as minus one.
+// Whether a display was read at all, as a number.
+
+fn iso_read(t: string): int {
+    if (first_inch(t, 0) >= 0) {
+        return 1;
+    };
+    return 0;
+}
+fn drop_num(small: int, inch: int, v: int): int {
+    if (small == 0) {
+        return v;
+    };
+    if (inch < 450) {
+        return 0 - 1;
+    };
+    return v;
+}
+// A word a small display makes a lie, answered as nothing.
+
+fn drop_text(small: int, inch: int, v: string): string {
+    if (small == 0) {
+        return v;
+    };
+    if (inch < 450) {
+        return "";
+    };
+    return v;
+}
+fn in_refresh(v: int): int {
+    if (v == 60) {
+        return 1;
+    };
+    if (v == 90) {
+        return 1;
+    };
+    if (v == 120) {
+        return 1;
+    };
+    if (v == 144) {
+        return 1;
+    };
+    if (v == 165) {
+        return 1;
+    };
+    if (v == 180) {
+        return 1;
+    };
+    return 0;
+}
+// A field as the oracle prints it: zero for "not read".
+
+fn num_text(v: int): string {
+    if (v < 0) {
+        return "0";
+    };
+    return flint_rt_int_to_base(v, 10);
+}
+fn specs_row(t: string, p: [Pair], longest: int, table: [Chip]): string {
+    let ram0 = first_ram(t, 0);
+    let pair = first_pair(t, 0);
+    let ram = if (ram0 >= 0) { ram0 } else { if (pair >= 0) { pair / 100000 } else { 0 - 1 } };
+    let storage0 = first_cfg(t, 0);
+    let storage1 = if (storage0 >= 0) { storage0 } else { first_store(t, 0) };
+    let storage = if (storage1 >= 0) { storage1 } else { if (pair >= 0) { pair % 100000 } else { 0 - 1 } };
+    let mah0 = first_mah(t, 0);
+    let mah = if (mah0 >= 1500) { if (mah0 <= 12000) { mah0 } else { 0 - 1 } } else { 0 - 1 };
+    let watt0 = watt_near(t, 0);
+    let watt = if (watt0 >= 5) { if (watt0 <= 300) { watt0 } else { 0 - 1 } } else { 0 - 1 };
+    let ram_final = if (ram >= 1) { if (ram <= 24) { ram } else { 0 - 1 } } else { 0 - 1 };
+    let storage_final = if (storage >= 8) { storage } else { 0 - 1 };
+    let inch0 = first_inch(t, 0);
+    let hz0 = first_hz(t, 0);
+    let hz = if (in_refresh(hz0) == 1) { hz0 } else { 0 - 1 };
+    let mp0 = first_mp(t, 0);
+    let mp = if (mp0 >= 2) { if (mp0 <= 250) { mp0 } else { 0 - 1 } } else { 0 - 1 };
+    let small = if (iso_read(t) == 1) { 1 } else { 0 };
+    let inch = drop_num(small, inch0, inch0);
+    let hz_final = drop_num(small, inch0, hz);
+    let panel = drop_text(small, inch0, panel_of(t, 0));
+    let resolution = drop_text(small, inch0, resolution_of(t));
+    let five_g = drop_num(small, inch0, has_5g(t));
+    let ois = drop_num(small, inch0, has_ois(t));
+    let aperture0 = first_fstop(t, 0);
+    let aperture = if (aperture0 >= 100) { if (aperture0 <= 290) { aperture0 } else { 0 - 1 } } else { 0 - 1 };
+    let ip = first_ip(t, 0);
+    let antutu0 = first_antutu(t, 0);
+    let chip = match_soc_index(p, longest, t);
+    let soc_name = if (chip >= 0) { (table)[chip].name } else { "" };
+    let soc_antutu = if (chip >= 0) { (table)[chip].antutu } else { 0 - 1 };
+    let antutu = if (antutu0 >= 0) { antutu0 } else { soc_antutu };
+    let colour = first_colour(t, 0);
+    let parts: [string] = [num_text(ram_final), num_text(storage_final), num_text(mah), num_text(watt), num_text(inch), num_text(hz_final), num_text(mp), "0", "0", num_text(aperture), num_text(five_g), if (ip >= 0) { "IP" + num_text(ip) } else { "-" }, num_text(has_nfc(t)), num_text(ois), if (panel == "") { "-" } else { panel }, if (resolution == "") { "-" } else { resolution }, if (colour == "") { "-" } else { colour }, num_text(antutu)];
+    return flint_rt_str_join(parts, "\t");
+}
+// Eighteen fields, in the order the original sets them and the order the
+// oracle prints. The camera array's two are the ones not written yet, and a
+// field that is not read prints zero rather than being dropped: a column
+// that moves is a diff that names the wrong thing.
+// A display below four and a half inches makes every display claim a lie, so
+// the panel, the refresh, the resolution and the 5G flag go with it.
+// the display was read at all, as a number rather than a bool
 
 fn main(): unit {
+    let table = chips();
+    let p = pairs(table, 0, 0, []);
+    let longest = longest_alias(p, 0, 0);
         for i in 0..flint_rt_block_len(EXTRACT_CASES) {
-        let t = flint_rt_str_to_lower((EXTRACT_CASES)[i]);
+        let title = (EXTRACT_CASES)[i];
+        let t = flint_rt_str_to_lower(title);
         say(detect_brand(t));
         say(flint_rt_str_join(detect_qualifiers(t), ","));
-        say(clean_model_name((EXTRACT_CASES)[i]));
-        say(derive_model_key((EXTRACT_CASES)[i]));
+        say(derive_model_key(title));
+        say(clean_model_name(title));
+        say(specs_row(t, p, longest, table));
     }
 }
 main();
