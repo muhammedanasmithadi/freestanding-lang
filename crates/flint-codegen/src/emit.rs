@@ -728,6 +728,12 @@ fn peephole(text: &str) -> String {
                 continue;
             }
         }
+        if let Some(target) = first.strip_prefix("jmp ") {
+            if lines.get(i + 1).map(|l| l.trim()) == Some(&format!("{target}:")) {
+                i += 1;
+                continue;
+            }
+        }
         out.push(lines[i].to_string());
         i += 1;
     }
