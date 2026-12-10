@@ -744,6 +744,13 @@ fn peephole(text: &str) -> String {
             i += 2;
             continue;
         }
+        if lines[i].trim_start().ends_with(", %r11") {
+            if let Some((rewritten, take)) = repeated_pair_load(&lines, i) {
+                out.extend(rewritten);
+                i += take;
+                continue;
+            }
+        }
         out.push(lines[i].to_string());
         i += 1;
     }
@@ -4033,6 +4040,62 @@ fn reads_register(line: &str, register: &str) -> bool {
         }
         "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq" | "incq" | "decq"
         | "negq" | "idivq" | "shlq" | "shrq" | "sarq" => true,
+        _ => false,
+    }
+}
+
+/// A string argument loads its pair pointer twice, because a string is two
+/// words and the emitter reloads the base for each one.
+///
+/// The second load reads the same slot into the same register, and the line
+/// between them writes neither the register nor the slot, so the register still
+/// names the same pair. Deleting the second load leaves both word reads pointed
+/// at the same block.
+///
+/// What the check refuses: a `call` between the two loads, which clobbers the
+/// register because it is caller-saved, and any line that writes either the
+/// register or the slot, which would make the second load read something else.
+fn repeated_pair_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let rest = first.strip_prefix("movq ")?.strip_suffix(", %r11")?;
+    let mut j = i + 1;
+    while j < lines.len() {
+        let between = lines[j].trim_start();
+        if between == format!("movq {rest}, %r11") {
+            let mut out = vec![lines[i].to_string()];
+            out.extend(lines[i + 1..j].iter().map(|l| l.to_string()));
+            return Some((out, j + 1 - i));
+        }
+        if between.starts_with("call ") {
+            return None;
+        }
+        if writes_register(between, "%r11") || writes_slot(between, rest) {
+            return None;
+        }
+        j += 1;
+        if j - i > 4 {
+            return None;
+        }
+    }
+    None
+}
+
+/// True when the line writes the memory operand, so a value in it is not the
+/// one a later load would read.
+fn writes_slot(line: &str, slot: &str) -> bool {
+    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
+        return false;
+    };
+    if opcode.starts_with('j') || matches!(opcode, "cmpq" | "testq" | "testb") {
+        return false;
+    }
+    match opcode {
+        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq" => {
+            rest.split_once(", ").map(|(_, d)| d) == Some(slot)
+        }
+        "addq" | "subq" | "imulq" | "incq" | "decq" | "andq" | "orq" | "xorq" => {
+            rest.contains(slot)
+        }
         _ => false,
     }
 }
