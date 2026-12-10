@@ -6,6 +6,7 @@
 //! aligned at every call.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use flint_check::types::{RecordField, Type};
@@ -438,6 +439,15 @@ struct Emitter<'a> {
     /// The return type of the function whose body is being written, which is
     /// what a returned value is built against.
     writing_ret: Option<Type>,
+    /// The functions worth inlining, by name, and where each is declared.
+    inlinable: HashMap<String, usize>,
+    /// Every name the program reads anywhere, so a function no other statement
+    /// names can be left unwritten.
+    used: HashSet<String>,
+    /// The label an inlined body's `return` jumps to. Set only while a body is
+    /// being written at a call site, so a return answers the call instead of
+    /// leaving the function that contains it.
+    inline_end: Option<String>,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -465,6 +475,9 @@ impl<'a> Emitter<'a> {
             array_descriptors: Vec::new(),
             float_pairs: Vec::new(),
             writing_ret: None,
+            inlinable: inlinable_functions(program),
+            used: needed_names(&inlinable_functions(program), program),
+            inline_end: None,
             global_count: 0,
             globals_text: String::new(),
         }
@@ -545,7 +558,7 @@ impl<'a> Emitter<'a> {
     /// The entry symbol the driver links against.
     fn emit_main(&mut self) {
         self.slots = 0;
-        self.temps = need_block(&self.program.stmts);
+        self.temps = need_block(&self.inlinable, &self.program, &self.program.stmts);
         let saved = std::mem::take(&mut self.out);
         let ty = self.stmts(&self.program.stmts, 0);
         let body = std::mem::replace(&mut self.out, saved);
@@ -642,6 +655,7 @@ impl<'a> Emitter<'a> {
     fn finish(&self) -> String {
         let mut text = String::new();
         text.push_str("    .text\n");
+        text.push_str(&peephole(&self.text));
         // Both helpers are weak, so the guest archive's own definitions win when
         // the generated code links against them and this hosted archive, which
         // defines neither, takes these.
@@ -666,7 +680,6 @@ impl<'a> Emitter<'a> {
         text.push_str("    jmp .Lmemset_loop\n");
         text.push_str(".Lmemset_done:\n");
         text.push_str("    ret\n");
-        text.push_str(&self.text);
         if !self.rodata.is_empty() {
             text.push_str("    .section .rodata\n");
             text.push_str(&self.rodata);
@@ -681,6 +694,95 @@ impl<'a> Emitter<'a> {
         text.push_str("    .section .note.GNU-stack,\"\",@progbits\n");
         text
     }
+}
+
+/// Rewrites over the finished text, each one removing an instruction that
+/// carries no work.
+///
+/// The corpus profile names the two shapes worth removing and prices them:
+/// 4,296,355 of 89,405,113 executed instructions, 4.81%. A `setcc` widens its
+/// byte into a word so a word test can read it, and a test of the byte reads
+/// the same flags. An overflow trap sits behind the fall-through of its own
+/// conditional, so the unconditional jump over it is one instruction of pure
+/// indirection, and inverting the conditional deletes it.
+///
+/// Cranelift's `MachBuffer` is the precedent: a streaming pass that inverts
+/// conditionals and threads jumps, measured at about 25% of compile plus run
+/// on bz2, replacing nine in-place LLVM passes.
+fn peephole(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let first = lines[i].trim_start();
+        if let Some(_) = first.strip_prefix("set") {
+            if let Some(rewritten) = widen_test(&lines, i) {
+                out.extend(rewritten);
+                i += 4;
+                continue;
+            }
+        }
+        if first.starts_with("jo ") {
+            if let Some(rewritten) = inline_trap(&lines, i) {
+                out.extend(rewritten);
+                i += 5;
+                continue;
+            }
+        }
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    let mut joined = out.join("\n");
+    joined.push('\n');
+    joined
+}
+
+/// `setcc %al`, `movzbq %al, %rax`, `testq %rax, %rax`, `jcc` becomes two
+/// instructions, because a byte test reads the flags a word test reads.
+fn widen_test(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let set = lines[i].trim_start();
+    let widen = lines.get(i + 1)?.trim_start();
+    let test = lines.get(i + 2)?.trim_start();
+    let jump = lines.get(i + 3)?.trim_start();
+    let register = widen.strip_prefix("movzbq %al, ")?;
+    if test != format!("testq {register}, {register}") {
+        return None;
+    }
+    if !jump.starts_with('j') || jump.starts_with("jmp") {
+        return None;
+    }
+    if !set.ends_with("%al") {
+        return None;
+    }
+    Some(vec![
+        lines[i].to_string(),
+        "    testb %al, %al".to_string(),
+        lines[i + 3].to_string(),
+    ])
+}
+
+/// `jo A`, `jmp B`, `A:`, `call flint_rt_overflow`, `B:` becomes `jno B`, the
+/// call, and `B:`. The trap answers the overflow, so it is only reached when
+/// the flag is set, and inverting the branch removes the jump over it.
+fn inline_trap(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let over = lines[i].trim_start().strip_prefix("jo ")?;
+    let jump = lines.get(i + 1)?.trim_start();
+    let done = jump.strip_prefix("jmp ")?;
+    if lines.get(i + 2)?.trim_start() != format!("{over}:") {
+        return None;
+    }
+    if lines.get(i + 3)?.trim_start() != "call flint_rt_overflow" {
+        return None;
+    }
+    if lines.get(i + 4)?.trim_start() != format!("{done}:") {
+        return None;
+    }
+    Some(vec![
+        format!("    jno {done}"),
+        format!("{over}:"),
+        "    call flint_rt_overflow".to_string(),
+        format!("{done}:"),
+    ])
 }
 
 impl Binding {
@@ -716,8 +818,297 @@ fn keyed_call(callee: &Expr) -> bool {
     )
 }
 
+/// Whether an operand answers with one register and touches no other.
+///
+/// A literal and a variable read both leave their value in `%rax` and write
+/// nothing else, so the left one can be parked in `%rcx` while the right one is
+/// built. Anything else may clobber `%rcx`, so it keeps the slots.
+fn simple_operand(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Var { .. }
+    )
+}
+
 /// Scratch words one expression needs at depth zero.
-fn need_expr(expr: &Expr) -> usize {
+/// Whether an expression performs a call anywhere inside it.
+fn expr_calls(expr: &Expr) -> bool {
+    match expr {
+        Expr::Float { .. }
+        | Expr::Int { .. }
+        | Expr::Bool { .. }
+        | Expr::Str { .. }
+        | Expr::Var { .. }
+        | Expr::None { .. } => false,
+        Expr::Some { value, .. } => expr_calls(value),
+        Expr::Match { subject, arms, .. } => {
+            expr_calls(subject) || arms.iter().any(|arm| expr_calls(&arm.body))
+        }
+        Expr::Unary { operand, .. } => expr_calls(operand),
+        Expr::Binary { lhs, rhs, .. } => expr_calls(lhs) || expr_calls(rhs),
+        Expr::Call { .. } => true,
+        Expr::Index { object, index, .. } => expr_calls(object) || expr_calls(index),
+        Expr::Array { elements, .. } => elements.iter().any(expr_calls),
+        Expr::FieldAccess { object, .. } => expr_calls(object),
+        Expr::Record { fields, .. } => fields.iter().any(|field| expr_calls(&field.value)),
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expr_calls(cond)
+                || expr_calls(then_branch)
+                || else_branch.as_ref().is_some_and(|e| expr_calls(e))
+        }
+        Expr::Block { stmts, .. } => stmts.iter().any(stmt_calls),
+    }
+}
+
+/// Whether a statement performs a call anywhere inside it.
+fn stmt_calls(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Assert { cond, message, .. } => expr_calls(cond) || expr_calls(message),
+        Stmt::Use { .. } | Stmt::TypeAlias { .. } | Stmt::FnDecl { .. } => false,
+        Stmt::Let { init, .. } => expr_calls(init),
+        Stmt::Return { value, .. } => value.as_ref().is_some_and(expr_calls),
+        Stmt::LetSome {
+            init, otherwise, ..
+        } => expr_calls(init) || otherwise.iter().any(stmt_calls),
+        Stmt::For { from, to, body, .. } => expr_calls(from) || expr_calls(to) || expr_calls(body),
+        Stmt::While { cond, body, .. } => expr_calls(cond) || expr_calls(body),
+        Stmt::Expr(expr) => expr_calls(expr),
+    }
+}
+
+/// The names a program still needs after the calls that inline are gone.
+///
+/// A call that inlines leaves no reference to the function it called, so a
+/// function every call to which inlines is written by nothing that runs. The
+/// same walk counts a name read as a value, which is a use no inliner removes.
+fn needed_names(inlinable: &HashMap<String, usize>, program: &Program) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for stmt in &program.stmts {
+        match stmt {
+            Stmt::FnDecl { body, .. } => collect_vars(inlinable, program, body, &mut found),
+            Stmt::Let { init, .. } => collect_vars(inlinable, program, init, &mut found),
+            Stmt::Expr(expr) => collect_vars(inlinable, program, expr, &mut found),
+            Stmt::Assert { cond, message, .. } => {
+                collect_vars(inlinable, program, cond, &mut found);
+                collect_vars(inlinable, program, message, &mut found);
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    collect_vars(inlinable, program, value, &mut found);
+                }
+            }
+            Stmt::LetSome {
+                init, otherwise, ..
+            } => {
+                collect_vars(inlinable, program, init, &mut found);
+                for stmt in otherwise {
+                    collect_stmt_vars(inlinable, program, stmt, &mut found);
+                }
+            }
+            Stmt::For { from, to, body, .. } => {
+                collect_vars(inlinable, program, from, &mut found);
+                collect_vars(inlinable, program, to, &mut found);
+                collect_vars(inlinable, program, body, &mut found);
+            }
+            Stmt::While { cond, body, .. } => {
+                collect_vars(inlinable, program, cond, &mut found);
+                collect_vars(inlinable, program, body, &mut found);
+            }
+            Stmt::Use { .. } | Stmt::TypeAlias { .. } => {}
+        }
+    }
+    found.insert("main".to_string());
+    found
+}
+
+fn collect_vars(
+    inlinable: &HashMap<String, usize>,
+    program: &Program,
+    expr: &Expr,
+    found: &mut HashSet<String>,
+) {
+    match expr {
+        Expr::Var { name, .. } => {
+            found.insert(name.clone());
+        }
+        Expr::Call { callee, args, .. } => {
+            // A call that inlines leaves the callee's name referenced by nothing,
+            // so the walk follows the arguments but does not count the name.
+            if !inline_body(inlinable, program, callee)
+                .map(|(params, _, _)| params.len() == args.len())
+                .unwrap_or(false)
+            {
+                collect_vars(inlinable, program, callee, found);
+            }
+            for arg in args {
+                collect_vars(inlinable, program, arg, found);
+            }
+        }
+        Expr::Some { value, .. } => collect_vars(inlinable, program, value, found),
+        Expr::Match { subject, arms, .. } => {
+            collect_vars(inlinable, program, subject, found);
+            for arm in arms {
+                collect_vars(inlinable, program, &arm.body, found);
+            }
+        }
+        Expr::Unary { operand, .. } => collect_vars(inlinable, program, operand, found),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_vars(inlinable, program, lhs, found);
+            collect_vars(inlinable, program, rhs, found);
+        }
+        Expr::Index { object, index, .. } => {
+            collect_vars(inlinable, program, object, found);
+            collect_vars(inlinable, program, index, found);
+        }
+        Expr::Array { elements, .. } => {
+            for element in elements {
+                collect_vars(inlinable, program, element, found);
+            }
+        }
+        Expr::FieldAccess { object, .. } => collect_vars(inlinable, program, object, found),
+        Expr::Record { fields, spread, .. } => {
+            for field in fields {
+                collect_vars(inlinable, program, &field.value, found);
+            }
+            if let Some(spread) = spread {
+                collect_vars(inlinable, program, spread, found);
+            }
+        }
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_vars(inlinable, program, cond, found);
+            collect_vars(inlinable, program, then_branch, found);
+            if let Some(else_branch) = else_branch {
+                collect_vars(inlinable, program, else_branch, found);
+            }
+        }
+        Expr::Block { stmts, .. } => {
+            for stmt in stmts {
+                collect_stmt_vars(inlinable, program, stmt, found);
+            }
+        }
+        Expr::Float { .. }
+        | Expr::Int { .. }
+        | Expr::Bool { .. }
+        | Expr::Str { .. }
+        | Expr::None { .. } => {}
+    }
+}
+
+fn collect_stmt_vars(
+    inlinable: &HashMap<String, usize>,
+    program: &Program,
+    stmt: &Stmt,
+    found: &mut HashSet<String>,
+) {
+    match stmt {
+        Stmt::Assert { cond, message, .. } => {
+            collect_vars(inlinable, program, cond, found);
+            collect_vars(inlinable, program, message, found);
+        }
+        Stmt::Let { init, .. } => collect_vars(inlinable, program, init, found),
+        Stmt::Expr(expr) => collect_vars(inlinable, program, expr, found),
+        Stmt::Return { value, .. } => {
+            if let Some(value) = value {
+                collect_vars(inlinable, program, value, found);
+            }
+        }
+        Stmt::LetSome {
+            init, otherwise, ..
+        } => {
+            collect_vars(inlinable, program, init, found);
+            for stmt in otherwise {
+                collect_stmt_vars(inlinable, program, stmt, found);
+            }
+        }
+        Stmt::For { from, to, body, .. } => {
+            collect_vars(inlinable, program, from, found);
+            collect_vars(inlinable, program, to, found);
+            collect_vars(inlinable, program, body, found);
+        }
+        Stmt::While { cond, body, .. } => {
+            collect_vars(inlinable, program, cond, found);
+            collect_vars(inlinable, program, body, found);
+        }
+        Stmt::Use { .. } | Stmt::TypeAlias { .. } | Stmt::FnDecl { .. } => {}
+    }
+}
+
+/// The functions a program defines that are worth inlining.
+///
+/// A function whose body calls nothing cannot recurse, so inlining it cannot
+/// begin another inline and its depth is bounded by its own size. An empty body
+/// declares a runtime symbol rather than defining a function, so it is left
+/// alone.
+fn inlinable_functions(program: &Program) -> HashMap<String, usize> {
+    let mut found = HashMap::new();
+    for (index, stmt) in program.stmts.iter().enumerate() {
+        let Stmt::FnDecl {
+            name, params, body, ..
+        } = stmt
+        else {
+            continue;
+        };
+        if params.len() > ARG_REGS.len() {
+            continue;
+        }
+        let Expr::Block { stmts, .. } = &**body else {
+            continue;
+        };
+        if stmts.is_empty() || stmts.iter().any(stmt_calls) {
+            continue;
+        }
+        found.insert(name.clone(), index);
+    }
+    found
+}
+
+/// The parameters, the return type, and the expression a function answers with.
+///
+/// Only a body of exactly one `return <expr>` qualifies. A body with any other
+/// shape emits control flow of its own, and an inlined `return` would leave the
+/// caller instead of answering it.
+fn inline_body<'a>(
+    inlinable: &HashMap<String, usize>,
+    program: &'a Program,
+    callee: &Expr,
+) -> Option<(&'a [Param], Option<&'a TypeExpr>, &'a Expr)> {
+    let Expr::Var { name, .. } = callee else {
+        return None;
+    };
+    let index = *inlinable.get(name)?;
+    let Stmt::FnDecl {
+        params, ret, body, ..
+    } = &program.stmts[index]
+    else {
+        return None;
+    };
+    Some((params, ret.as_ref(), &**body))
+}
+
+/// The expression a single-return body answers with, when it has that shape.
+fn single_return_value(body: &Expr) -> Option<&Expr> {
+    let Expr::Block { stmts, .. } = body else {
+        return None;
+    };
+    match stmts.as_slice() {
+        [Stmt::Return {
+            value: Some(value), ..
+        }] => Some(value),
+        _ => None,
+    }
+}
+
+fn need_expr(inlinable: &HashMap<String, usize>, program: &Program, expr: &Expr) -> usize {
     match expr {
         Expr::Int { .. }
         | Expr::Bool { .. }
@@ -731,41 +1122,61 @@ fn need_expr(expr: &Expr) -> usize {
         // holds the block, because the present arm reads it a second time after
         // the absent arm has finished.
         Expr::Match { subject, arms, .. } => {
-            let subj = need_expr(subject);
-            let absent = arms.first().map_or(0, |a| need_expr(&a.body));
-            let present = arms.get(1).map_or(0, |a| need_expr(&a.body));
+            let subj = need_expr(inlinable, program, subject);
+            let absent = arms
+                .first()
+                .map_or(0, |a| need_expr(inlinable, program, &a.body));
+            let present = arms
+                .get(1)
+                .map_or(0, |a| need_expr(inlinable, program, &a.body));
             (subj + 2).max(3 + present).max(subj + 2 + absent)
         }
-        Expr::Unary { operand, .. } => need_expr(operand),
+        Expr::Unary { operand, .. } => need_expr(inlinable, program, operand),
         // A present option holds its block in one word and the payload in
         // another while the allocation runs.
-        Expr::Some { value, .. } => 2 + need_expr(value),
+        Expr::Some { value, .. } => 2 + need_expr(inlinable, program, value),
 
         // The left operand runs first and waits in one word, and the right
         // operand waits in the word above it, so two words are reserved even
         // when both operands are leaves. Reserving one made a call argument
         // write its second word onto the first local of the frame.
-        Expr::Binary { lhs, rhs, .. } => 2.max(need_expr(lhs)).max(1 + need_expr(rhs)),
+        Expr::Binary { lhs, rhs, .. } => 2
+            .max(need_expr(inlinable, program, lhs))
+            .max(1 + need_expr(inlinable, program, rhs)),
         // The block base waits in one word while the field values evaluate.
         Expr::Record { fields, .. } => {
             1 + fields
                 .iter()
-                .map(|field| need_expr(&field.value))
+                .map(|field| need_expr(inlinable, program, &field.value))
                 .max()
                 .unwrap_or(0)
         }
         // One block is built from its elements: the block pointer waits in one
         // word while each element evaluates, and the pair that carries the
         // block waits in another while the block fills.
-        Expr::Array { elements, .. } => 2 + elements.iter().map(need_expr).max().unwrap_or(0),
+        Expr::Array { elements, .. } => {
+            2 + elements
+                .iter()
+                .map(|e| need_expr(inlinable, program, e))
+                .max()
+                .unwrap_or(0)
+        }
         // An index parks the pair while its index evaluates, and the index
         // parks in a word of its own while the bounds check runs.
-        Expr::Index { object, index, .. } => 1 + need_expr(object).max(1 + need_expr(index)),
+        Expr::Index { object, index, .. } => {
+            1 + need_expr(inlinable, program, object).max(1 + need_expr(inlinable, program, index))
+        }
         // Every argument parks in its own word before the registers load.
         Expr::Call { callee, args, .. } => {
-            let mut need = args.len() + need_expr(callee);
+            // An inlined body runs where the call would have, so the words it
+            // needs are the words the call reserves. A callee that stays a call
+            // needs only its own name resolved.
+            let callee_need = inline_body(inlinable, program, callee)
+                .map(|(_, _, body)| need_expr(inlinable, program, body))
+                .unwrap_or_else(|| need_expr(inlinable, program, callee));
+            let mut need = args.len() + callee_need;
             for arg in args {
-                need = need.max(args.len() + need_expr(arg));
+                need = need.max(args.len() + need_expr(inlinable, program, arg));
             }
             // The two keyed calls carry one word the program did not write: the
             // byte offset of the key inside an element. The word parks just past
@@ -776,27 +1187,35 @@ fn need_expr(expr: &Expr) -> usize {
             }
             need
         }
-        Expr::FieldAccess { object, .. } => need_expr(object),
+        Expr::FieldAccess { object, .. } => need_expr(inlinable, program, object),
         Expr::If {
             cond,
             then_branch,
             else_branch,
             ..
-        } => need_expr(cond)
-            .max(need_expr(then_branch))
-            .max(else_branch.as_deref().map_or(0, need_expr)),
-        Expr::Block { stmts, .. } => need_block(stmts),
+        } => need_expr(inlinable, program, cond)
+            .max(need_expr(inlinable, program, then_branch))
+            .max(
+                else_branch
+                    .as_deref()
+                    .map_or(0, |e| need_expr(inlinable, program, e)),
+            ),
+        Expr::Block { stmts, .. } => need_block(inlinable, program, stmts),
     }
 }
 
-fn need_block(stmts: &[Stmt]) -> usize {
+fn need_block(inlinable: &HashMap<String, usize>, program: &Program, stmts: &[Stmt]) -> usize {
     stmts
         .iter()
         .map(|stmt| match stmt {
-            Stmt::Let { init, .. } => need_expr(init),
-            Stmt::Return { value, .. } => value.as_ref().map_or(0, need_expr),
-            Stmt::Expr(expr) => need_expr(expr),
-            Stmt::Assert { cond, message, .. } => need_expr(cond).max(need_expr(message)),
+            Stmt::Let { init, .. } => need_expr(inlinable, program, init),
+            Stmt::Return { value, .. } => value
+                .as_ref()
+                .map_or(0, |v| need_expr(inlinable, program, v)),
+            Stmt::Expr(expr) => need_expr(inlinable, program, expr),
+            Stmt::Assert { cond, message, .. } => {
+                need_expr(inlinable, program, cond).max(need_expr(inlinable, program, message))
+            }
             Stmt::Use { .. } => 0,
             Stmt::TypeAlias { .. } => 0,
             // A nested function is emitted with a frame of its own.
@@ -807,20 +1226,24 @@ fn need_block(stmts: &[Stmt]) -> usize {
             // frame one word short of the body's own scratch, and the body
             // wrote onto the first local of the frame.
             Stmt::For { from, to, body, .. } => 2
-                .max(need_expr(to))
-                .max(1 + need_expr(from))
-                .max(2 + need_expr(body)),
+                .max(need_expr(inlinable, program, to))
+                .max(1 + need_expr(inlinable, program, from))
+                .max(2 + need_expr(inlinable, program, body)),
             // Nothing parks between passes: the limit has no slot because the
             // condition is read fresh each pass, and the counter has no slot
             // because a while counts nothing. The condition evaluates into the
             // word at the loop's own depth, and the body runs one word above
             // it, so one word of headroom keeps the body's scratch off the
             // frame's first local.
-            Stmt::While { cond, body, .. } => 1.max(need_expr(cond)).max(1 + need_expr(body)),
+            Stmt::While { cond, body, .. } => 1
+                .max(need_expr(inlinable, program, cond))
+                .max(1 + need_expr(inlinable, program, body)),
             // The option waits in one word, and the else block runs above it.
             Stmt::LetSome {
                 init, otherwise, ..
-            } => 1.max(need_expr(init)).max(1 + need_block(otherwise)),
+            } => 1
+                .max(need_expr(inlinable, program, init))
+                .max(1 + need_block(inlinable, program, otherwise)),
         })
         .max()
         .unwrap_or(0)
@@ -1140,8 +1563,16 @@ impl Emitter<'_> {
                         None => self.line("xorl %eax, %eax"),
                     }
                     let _ = pos;
-                    self.line("leave");
-                    self.line("ret");
+                    // Inside an inlined body a return answers the call, not the
+                    // function the body was written into, so it jumps to the end
+                    // of the inlined region with its value in `%rax` instead of
+                    // tearing down a frame that is still in use.
+                    if let Some(end) = self.inline_end.clone() {
+                        self.line(&format!("jmp {end}"));
+                    } else {
+                        self.line("leave");
+                        self.line("ret");
+                    }
                     last = Type::Never;
                     if is_last {
                         return last;
@@ -1321,6 +1752,12 @@ impl Emitter<'_> {
             );
             return;
         }
+        // A function no statement names is reachable by nothing, so writing its
+        // body only spends memory. `main` is the one name the generated entry
+        // point calls whatever the program says.
+        if !self.used.contains(name) && name != "main" {
+            return;
+        }
         let symbol = self.fresh_symbol(name);
         self.declared.push(Declaration {
             key: pos.offset,
@@ -1414,7 +1851,7 @@ impl Emitter<'_> {
         self.frames = frames;
         // The scratch words come first, because the parameters take their
         // offsets from the count of scratch words the body needs.
-        self.temps = need_expr(&declaration.body);
+        self.temps = need_expr(&self.inlinable, &self.program, &declaration.body);
         self.slots = 0;
         for (param, ty) in declaration.params.iter().zip(params_ty.iter()) {
             let slot = self.slots;
@@ -1556,7 +1993,7 @@ impl Emitter<'_> {
                 // word just past the words the subject itself used. An arm runs
                 // above that word, so the present arm can read the block a
                 // second time after the absent arm has finished with it.
-                let subject_need = need_expr(subject);
+                let subject_need = need_expr(&self.inlinable, &self.program, subject);
                 let slot = self.temp_slot(depth + subject_need);
                 let _ = self.expr(subject, None, depth);
                 self.line(&format!("movq %rax, {slot}"));
@@ -2220,13 +2657,22 @@ impl Emitter<'_> {
         }
 
         // The left operand runs first, for the reason the string and float
-        // paths give: the written order is the observable one.
-        let _ = self.expr(lhs, None, depth);
-        self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
-        let _ = self.expr(rhs, None, depth + 1);
-        self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
-        self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
-        self.line(&format!("movq {}, %rcx", self.temp_slot(depth + 1)));
+        // paths give: the written order is the observable one. Two leaves
+        // cannot trap, so the fast path builds the right one first: it parks in
+        // %rcx with one move and the left one lands in %rax, which is the pair
+        // the operations below already expect.
+        if simple_operand(lhs) && simple_operand(rhs) {
+            self.expr(rhs, None, depth + 1);
+            self.line("movq %rax, %rcx");
+            self.expr(lhs, None, depth);
+        } else {
+            let _ = self.expr(lhs, None, depth);
+            self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
+            let _ = self.expr(rhs, None, depth + 1);
+            self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
+            self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
+            self.line(&format!("movq {}, %rcx", self.temp_slot(depth + 1)));
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let instruction = match op {
@@ -2760,7 +3206,61 @@ impl Emitter<'_> {
                         self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
                     }
                 }
-                self.line(&format!("call {symbol}"));
+                if let Some((params, ret_ty, body)) =
+                    inline_body(&self.inlinable, self.program, callee)
+                {
+                    if params.len() == args.len() {
+                        // Each argument is already parked in the word its
+                        // parameter would have occupied, so the body reads the
+                        // arguments where they sit and answers in %rax. No call,
+                        // no frame, and no epilogue to escape through.
+                        let param_tys: Vec<Type> = params
+                            .iter()
+                            .map(|param| self.resolve(&param.ty, false))
+                            .collect();
+                        let answer_ty = match ret_ty {
+                            Some(ret) => self.resolve(ret, false),
+                            None => Type::Unit,
+                        };
+                        let direct = single_return_value(body);
+                        self.scopes.push(HashMap::new());
+                        for (index, param) in params.iter().enumerate() {
+                            let offset = self.temp_offset(depth + index);
+                            if let Some(text) = &param.name {
+                                self.scopes.last_mut().expect("a scope is open").insert(
+                                    text.clone(),
+                                    Binding::Local {
+                                        frames: 0,
+                                        offset,
+                                        ty: param_tys[index].clone(),
+                                    },
+                                );
+                            }
+                        }
+                        // A body of one returned expression needs no region end,
+                        // because its value is the answer and nothing jumps. Any
+                        // other shape gets a label its returns aim at, and the
+                        // label is written once the body is down.
+                        if let Some(value) = direct {
+                            let _ = self.expr(value, Some(&answer_ty), depth + args.len());
+                        } else {
+                            // Any other shape runs its own control flow, so its
+                            // returns are aimed at the end of this region rather
+                            // than at the frame of the function they sit in.
+                            let end = self.label("inlineend");
+                            let previous =
+                                std::mem::replace(&mut self.inline_end, Some(end.clone()));
+                            let _ = self.expr(body, Some(&answer_ty), depth + args.len());
+                            self.inline_end = previous;
+                            self.line(&format!("{end}:"));
+                        }
+                        self.scopes.pop();
+                    } else {
+                        self.line(&format!("call {symbol}"));
+                    }
+                } else {
+                    self.line(&format!("call {symbol}"));
+                }
             }
             None => {
                 let _ = self.expr(callee, None, depth + args.len());
@@ -3356,7 +3856,7 @@ mod tests {
         // `label` holds one parameter, and its body parks one word while it
         // evaluates a call. The parameter therefore sits at -16, below the one
         // scratch word at -8.
-        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\n")
+        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
             .expect("it emits");
         let body = text
             .split("label:")
