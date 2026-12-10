@@ -582,8 +582,7 @@ impl<'a> Emitter<'a> {
             self.text.push_str(&format!("    subq ${frame}, %rsp\n"));
         }
         self.text
-            .push_str("    movq FLINT_STACK_FLOOR(%rip), %rax\n");
-        self.text.push_str("    cmpq %rax, %rsp\n");
+            .push_str("    cmpq FLINT_STACK_FLOOR(%rip), %rsp\n");
         self.text.push_str(&format!("    jb {guard}\n"));
         for (index, reg) in ARG_REGS.iter().enumerate().take(params) {
             self.text
