@@ -751,6 +751,11 @@ fn peephole(text: &str) -> String {
                 continue;
             }
         }
+        if let Some((rewritten, take)) = park_reload(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
+        }
         out.push(lines[i].to_string());
         i += 1;
     }
@@ -3877,7 +3882,10 @@ mod tests {
     fn a_parameter_sits_below_the_scratch_words_of_its_function() {
         // `label` holds one parameter, and its body parks one word while it
         // evaluates a call. The parameter therefore sits at -16, below the one
-        // scratch word at -8.
+        // scratch word at -8. The frame still reserves both words; the store
+        // of the parameter is folded away here only because this body consumes
+        // the parameter from the register it arrived in, and a function that
+        // reads its parameter later keeps the store.
         let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
             .expect("it emits");
         let body = text
@@ -3885,8 +3893,9 @@ mod tests {
             .nth(1)
             .expect("the function is emitted")
             .to_string();
-        assert!(body.contains("movq %rdi, -16(%rbp)"), "{body}");
-        assert!(body.contains("movq -16(%rbp), %rax"), "{body}");
+        assert!(body.contains("subq $16, %rsp"), "{body}");
+        assert!(body.contains("movq %rax, -8(%rbp)"), "{body}");
+        assert!(!body.contains("movq %rdi, -16(%rbp)"), "{body}");
     }
 
     #[test]
@@ -4098,4 +4107,90 @@ fn writes_slot(line: &str, slot: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// A value parks to a scratch word and reloads it immediately, so the park is
+/// a round trip.
+///
+/// When the reload restores the register that parked, the reload reads back
+/// what the register still holds and deleting it changes nothing. When the
+/// reload reads a different register, the pair becomes one register move, which
+/// drops the store, and that holds only while nothing reads the scratch word
+/// before something writes it again. The scratch word is reused at several
+/// expression depths, so "nothing ever reads it again" refuses almost
+/// everything; "not read before the next write" is the check that describes the
+/// fact.
+fn park_reload(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let second = lines.get(i + 1)?.trim_start();
+    let (source, slot) = split_movq(first)?;
+    if !is_memory(slot) {
+        return None;
+    }
+    let (reloaded, destination) = split_movq(second)?;
+    if reloaded != slot {
+        return None;
+    }
+    if source == destination {
+        return Some((vec![lines[i].to_string()], 2));
+    }
+    if live_until_written(lines, i + 2, slot) {
+        return None;
+    }
+    Some((vec![format!("    movq {source}, {destination}")], 2))
+}
+
+/// True when some line reads the slot before any line writes it, so the value
+/// parked in it is still expected.
+///
+/// The walk stops at the next declaration, because a scratch word belongs to
+/// the frame that wrote it and a later frame reusing the same offset says
+/// nothing about this one.
+fn live_until_written(lines: &[&str], from: usize, slot: &str) -> bool {
+    for line in lines.iter().skip(from) {
+        let line = line.trim_start();
+        if line.starts_with(".globl") || line.starts_with(".section") {
+            return false;
+        }
+        if let Some(destination) = movq_destination(line) {
+            if destination == slot {
+                return false;
+            }
+            if movq_source(line) == Some(slot) {
+                return true;
+            }
+            continue;
+        }
+        if let Some(rest) = read_modify_write(line) {
+            if rest == slot {
+                return true;
+            }
+            continue;
+        }
+    }
+    false
+}
+
+fn movq_destination(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("movq ")?;
+    let (_, destination) = rest.split_once(", ")?;
+    Some(destination)
+}
+
+fn movq_source(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("movq ")?;
+    let (source, _) = rest.split_once(", ")?;
+    Some(source)
+}
+
+/// The operand a read-modify-write instruction updates, which reads before it
+/// writes.
+fn read_modify_write(line: &str) -> Option<&str> {
+    let rest = line
+        .strip_prefix("addq ")
+        .or_else(|| line.strip_prefix("subq "))
+        .or_else(|| line.strip_prefix("imulq "))
+        .or_else(|| line.strip_prefix("incq "))
+        .or_else(|| line.strip_prefix("decq "))?;
+    Some(rest.split(", ").next()?)
 }
