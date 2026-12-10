@@ -734,6 +734,16 @@ fn peephole(text: &str) -> String {
                 continue;
             }
         }
+        if let Some(rewritten) = fold_load_through_rax(&lines, i) {
+            out.extend(rewritten);
+            i += 2;
+            continue;
+        }
+        if let Some(rewritten) = fold_compare_load(&lines, i) {
+            out.extend(rewritten);
+            i += 2;
+            continue;
+        }
         out.push(lines[i].to_string());
         i += 1;
     }
@@ -3893,5 +3903,136 @@ mod tests {
         let src =
             "fn f(p: Point): int { return p.x; }\ntype Point = { x: int };\nlet y = f({ x: 2 });\n";
         assert!(assembly(src).is_ok());
+    }
+}
+
+/// A memory or immediate operand moves into a register, and immediately copies
+/// on to a second register, so the first move can carry the operand straight to
+/// its reader.
+///
+/// The fold holds only when the third line writes `%rax`, because a move whose
+/// destination is read later is not dead. A `movq {slot}, %rax` followed by
+/// `movq %rax, %r13` is kept: that is a heap pointer parked for a string pair,
+/// and `%rax` still names the pair when the pair's words are read.
+fn fold_load_through_rax(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let first = lines[i].trim_start();
+    let second = lines.get(i + 1)?.trim_start();
+    let after = lines.get(i + 2)?;
+    let source = first.strip_prefix("movq ")?.strip_suffix(", %rax")?;
+    if !is_operand(source) {
+        return None;
+    }
+    let register = second.strip_prefix("movq %rax, ")?;
+    if !is_register(register) {
+        return None;
+    }
+    if register == "%rax" {
+        return None;
+    }
+    if !writes_register(after, "%rax") {
+        return None;
+    }
+    Some(vec![format!("    movq {source}, {register}")])
+}
+
+/// A block length loads into a register only for a compare, and the compare
+/// reads a memory operand in one instruction.
+///
+/// `cmpq mem, reg` is the same comparison as loading the memory into a scratch
+/// register and comparing the register. The scratch register is dead at the
+/// compare, so the only thing that decides the fold is whether the next line
+/// still reads it, which is what this checks.
+fn fold_compare_load(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let first = lines[i].trim_start();
+    let second = lines.get(i + 1)?.trim_start();
+    let after = lines.get(i + 2)?;
+    let (operand, register) = split_movq(first)?;
+    if !is_memory(operand) {
+        return None;
+    }
+    let (left, right) = split_cmpq(second)?;
+    if left != register || !is_register(right) {
+        return None;
+    }
+    if reads_register(after, register) {
+        return None;
+    }
+    Some(vec![format!("    cmpq {operand}, {right}")])
+}
+
+/// A memory operand is an offset from a register, never a bare register and
+/// never an immediate, because a compare encodes a sign-extended 32-bit
+/// immediate only.
+fn is_memory(operand: &str) -> bool {
+    let Some(open) = operand.find('(') else {
+        return false;
+    };
+    let Some(close) = operand.find(')') else {
+        return false;
+    };
+    open < close && operand[close + 1..].is_empty() && operand[..open].parse::<i64>().is_ok()
+}
+
+fn is_operand(operand: &str) -> bool {
+    is_memory(operand) || operand.starts_with('$')
+}
+
+/// A machine register, and not a memory operand: `movq mem, mem` assembles to
+/// nothing, so a fold that would produce one has to be refused.
+fn is_register(text: &str) -> bool {
+    if let Some(rest) = text.strip_prefix('%') {
+        return !rest.contains('(') && !rest.contains(',');
+    }
+    false
+}
+
+fn split_movq(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("movq ")?;
+    let (source, destination) = rest.split_once(", ")?;
+    Some((source, destination))
+}
+
+fn split_cmpq(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("cmpq ")?;
+    let (left, right) = rest.split_once(", ")?;
+    Some((left, right))
+}
+
+/// True when the line writes the register, so a value in it is dead.
+fn writes_register(line: &str, register: &str) -> bool {
+    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
+        return false;
+    };
+    if opcode.starts_with('j') || matches!(opcode, "cmpq" | "testq" | "testb") {
+        return false;
+    }
+    match opcode {
+        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq" => {
+            rest.split_once(", ").map(|(_, d)| d) == Some(register)
+        }
+        "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq" | "incq" | "decq"
+        | "negq" | "shlq" | "shrq" | "sarq" | "idivq" | "cqto" | "cltq"
+        | "pushq" | "popq" => rest.contains(register),
+        _ => false,
+    }
+}
+
+/// True when the line reads the register, so a value in it is still live.
+fn reads_register(line: &str, register: &str) -> bool {
+    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
+        return false;
+    };
+    if opcode.starts_with('j') {
+        return false;
+    }
+    match opcode {
+        "cmpq" | "testq" | "testb" => true,
+        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq" => {
+            rest.split_once(", ").map(|(s, _)| s.contains(register))
+                .unwrap_or(false)
+        }
+        "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq" | "incq" | "decq"
+        | "negq" | "idivq" | "shlq" | "shrq" | "sarq" => true,
+        _ => false,
     }
 }
