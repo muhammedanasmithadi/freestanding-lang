@@ -3221,21 +3221,26 @@ impl Emitter<'_> {
                         ),
                     );
                 }
-                for (register, (index, is_length)) in words.iter().enumerate() {
-                    let reg = ARG_REGS[register];
-                    if *is_length {
-                        self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
-                        self.line(&format!("movq 8(%r11), {reg}"));
-                    } else if expands.contains(index) {
-                        self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
-                        self.line(&format!("movq (%r11), {reg}"));
-                    } else {
-                        self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
+                let inlined = inline_body(&self.inlinable, &self.program, callee);
+                let answer_is_the_body = inlined
+                    .as_ref()
+                    .map(|(params, _, _)| params.len() == args.len())
+                    .unwrap_or(false);
+                if !answer_is_the_body {
+                    for (register, (index, is_length)) in words.iter().enumerate() {
+                        let reg = ARG_REGS[register];
+                        if *is_length {
+                            self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
+                            self.line(&format!("movq 8(%r11), {reg}"));
+                        } else if expands.contains(index) {
+                            self.line(&format!("movq {}, %r11", self.temp_slot(depth + index)));
+                            self.line(&format!("movq (%r11), {reg}"));
+                        } else {
+                            self.line(&format!("movq {}, {reg}", self.temp_slot(depth + index)));
+                        }
                     }
                 }
-                if let Some((params, ret_ty, body)) =
-                    inline_body(&self.inlinable, self.program, callee)
-                {
+                if let Some((params, ret_ty, body)) = inlined {
                     if params.len() == args.len() {
                         // Each argument is already parked in the word its
                         // parameter would have occupied, so the body reads the
@@ -3838,8 +3843,12 @@ mod tests {
 
     #[test]
     fn six_parameters_are_allowed() {
-        let src = "fn f(a: int, b: int, c: int, d: int, e: int, f: int): int { return a; }\nlet x = f(1, 2, 3, 4, 5, 6);\n";
+        // Six arguments fill the six argument registers. The callee calls, so
+        // it does not inline and the register path is the one under test; a
+        // seventh word would be refused rather than spilled.
+        let src = "fn g(): int { return 1; }\nfn f(a: int, b: int, c: int, d: int, e: int, h: int): int { g(); return a; }\nlet x = f(1, 2, 3, 4, 5, 6);\n";
         let text = assembly(src).expect("six parameters fit");
+        assert!(text.contains("call f"), "{text}");
         assert!(text.contains("%r9"), "{text}");
     }
 
