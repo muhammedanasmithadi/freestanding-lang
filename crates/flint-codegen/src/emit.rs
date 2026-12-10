@@ -734,6 +734,13 @@ fn peephole(text: &str) -> String {
                 continue;
             }
         }
+        if first.starts_with("movq $") && first.ends_with(", %rax") {
+            if let Some(rewritten) = fold_immediate_compare(&lines, i) {
+                out.extend(rewritten);
+                i += 4;
+                continue;
+            }
+        }
         if let Some(rewritten) = fold_load_through_rax(&lines, i) {
             out.extend(rewritten);
             i += 2;
@@ -4202,4 +4209,73 @@ fn read_modify_write(line: &str) -> Option<&str> {
         .or_else(|| line.strip_prefix("incq "))
         .or_else(|| line.strip_prefix("decq "))?;
     Some(rest.split(", ").next()?)
+}
+
+/// A constant reaches a compare through two moves, and a compare takes a
+/// sign-extended immediate in one instruction.
+///
+/// The emitter writes the constant into `%rax`, copies it to the register the
+/// compare reads, loads the other side from its slot, and compares. That is four
+/// instructions for one comparison, and `cmpq $2, {slot}` is the same comparison
+/// in one. This runs before the copy fold, because the copy is the second of the
+/// four and folding it alone leaves the constant still detouring through a
+/// register.
+///
+/// The immediate gate is the one that matters: `cmpq` encodes a signed 32-bit
+/// immediate, so a constant wider than that is load-bearing in its register and
+/// folding it produces an operand the assembler refuses.
+///
+/// The register the slot was loaded into must be dead, because the fold removes
+/// the load that wrote it.
+fn fold_immediate_compare(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let first = lines[i].trim_start();
+    let immediate = first.strip_prefix("movq ")?.strip_suffix(", %rax")?;
+    if !fits_in_signed_32(immediate) {
+        return None;
+    }
+    let second = lines.get(i + 1)?.trim_start();
+    let held = second.strip_prefix("movq %rax, ")?;
+    if !is_register(held) || held == "%rax" {
+        return None;
+    }
+    let third = lines.get(i + 2)?.trim_start();
+    let (slot, loaded) = split_movq(third)?;
+    if !is_memory(slot) {
+        return None;
+    }
+    let fourth = lines.get(i + 3)?.trim_start();
+    let (left, right) = split_cmpq(fourth)?;
+    if left != held || right != loaded {
+        return None;
+    }
+    if register_read_later(lines, i + 4, loaded) {
+        return None;
+    }
+    Some(vec![format!("    cmpq {immediate}, {slot}")])
+}
+
+/// A signed 32-bit immediate, the width `cmpq` encodes.
+fn fits_in_signed_32(text: &str) -> bool {
+    let Some(digits) = text.strip_prefix('$') else {
+        return false;
+    };
+    match digits.parse::<i64>() {
+        Ok(value) => (-2147483648..=2147483647).contains(&value),
+        Err(_) => false,
+    }
+}
+
+/// True when some later line reads the register before any line writes it, so
+/// the value in it is still expected.
+fn register_read_later(lines: &[&str], from: usize, register: &str) -> bool {
+    for line in lines.iter().skip(from) {
+        let line = line.trim_start();
+        if writes_register(line, register) {
+            return false;
+        }
+        if reads_register(line, register) {
+            return true;
+        }
+    }
+    false
 }
