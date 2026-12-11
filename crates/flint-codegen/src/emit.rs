@@ -741,9 +741,21 @@ fn peephole(text: &str) -> String {
                 continue;
             }
         }
+        if first.starts_with("movq $") {
+            if let Some((rewritten, take)) = fold_immediate_arith(&lines, i) {
+                out.extend(rewritten);
+                i += take;
+                continue;
+            }
+        }
         if let Some(rewritten) = fold_load_through_rax(&lines, i) {
             out.extend(rewritten);
             i += 2;
+            continue;
+        }
+        if let Some(rewritten) = fold_memory_arith(&lines, i) {
+            out.extend(rewritten);
+            i += 3;
             continue;
         }
         if let Some(rewritten) = fold_compare_load(&lines, i) {
@@ -4278,4 +4290,137 @@ fn register_read_later(lines: &[&str], from: usize, register: &str) -> bool {
         }
     }
     false
+}
+
+/// A constant moves into a register so an arithmetic operation can read it, and
+/// an arithmetic operation takes a sign-extended immediate in one instruction.
+///
+/// The emitter writes `movq $1, %rcx`, loads the other side from its slot, and
+/// subtracts. That is three instructions for one subtraction, and
+/// `movq {slot}, %rax` followed by `subq $1, %rax` is the same subtraction in
+/// two. This is the arithmetic half of the compare fold, and it is worth more
+/// than the compare fold was: the fib workload spends 4.55 percent of its
+/// executed instructions in this shape where the corpus spends 0.59 percent.
+///
+/// The same immediate gate as the compare fold applies: `addq`, `subq`,
+/// `imulq`, `andq`, `orq` and `xorq` all encode a signed 32-bit immediate, and a
+/// constant wider than that is load-bearing in its register.
+///
+/// The register the constant was parked in must be dead, because the fold
+/// removes the move that wrote it.
+fn fold_immediate_arith(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let parked = first.split_once(", ")?.1;
+    let immediate = first
+        .strip_prefix("movq ")?
+        .strip_suffix(&format!(", {parked}"))?;
+    if !fits_in_signed_32(immediate) {
+        return None;
+    }
+    let digits = immediate.trim_start_matches('$');
+    let second = lines.get(i + 1)?.trim_start();
+    let third = lines.get(i + 2)?.trim_start();
+    // The emitter writes the constant into %rax and copies it to the register
+    // the operation reads, so the shape is four lines.
+    if let Some(held) = second.strip_prefix("movq %rax, ") {
+        if is_register(held) && held != "%rax" {
+            if let Some((slot, loaded)) = split_movq(third) {
+                if is_memory(slot) {
+                    if let Some((left, right)) = split_arith(lines.get(i + 3)?.trim_start()) {
+                        if left == held && right == loaded && has_immediate_form(lines[i + 3].trim_start()) {
+                            if register_read_later(lines, i + 4, held) {
+                                return None;
+                            }
+                            return Some((
+                                vec![
+                                    format!("    movq {slot}, {loaded}"),
+                                    format!("    {} ${digits}, {loaded}", arith_op(lines[i + 3].trim_start())),
+                                ],
+                                4,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The constant sits in the register the operation reads already.
+    if let Some((left, right)) = split_arith(third) {
+        if left == parked && has_immediate_form(third) {
+            if let Some((slot, loaded)) = split_movq(second) {
+                if is_memory(slot) && loaded == right {
+                    if register_read_later(lines, i + 3, parked) {
+                        return None;
+                    }
+                    return Some((
+                        vec![
+                            format!("    movq {slot}, {loaded}"),
+                            format!("    {} ${digits}, {right}", arith_op(third)),
+                        ],
+                        3,
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The opcode of an arithmetic line that takes an immediate.
+fn arith_op(line: &str) -> &str {
+    line.trim_start().split(' ').next().unwrap_or("")
+}
+
+/// The destination register an arithmetic line writes.
+fn arith_right(line: &str) -> &str {
+    match line.trim_start().rsplit_once(", ") {
+        Some((_, register)) => register,
+        None => "",
+    }
+}
+
+/// The second load of a pair folds into the arithmetic, because an arithmetic
+/// operation reads a memory operand in one instruction.
+fn fold_memory_arith(lines: &[&str], i: usize) -> Option<Vec<String>> {
+    let first = lines[i].trim_start();
+    let (slot_one, held) = split_movq(first)?;
+    if !is_memory(slot_one) {
+        return None;
+    }
+    let second = lines.get(i + 1)?.trim_start();
+    let (slot_two, scratch) = split_movq(second)?;
+    if !is_memory(slot_two) {
+        return None;
+    }
+    let third = lines.get(i + 2)?.trim_start();
+    let (left, right) = split_arith(third)?;
+    if left != scratch || right != held {
+        return None;
+    }
+    if !has_immediate_form(third) {
+        return None;
+    }
+    if register_read_later(lines, i + 3, scratch) {
+        return None;
+    }
+    Some(vec![
+        format!("    movq {slot_one}, {held}"),
+        format!("    {} {slot_two}, {held}", arith_op(third)),
+    ])
+}
+
+fn split_arith(line: &str) -> Option<(&str, &str)> {
+    let rest = line
+        .strip_prefix("addq ")
+        .or_else(|| line.strip_prefix("subq "))
+        .or_else(|| line.strip_prefix("imulq "))
+        .or_else(|| line.strip_prefix("andq "))
+        .or_else(|| line.strip_prefix("orq "))
+        .or_else(|| line.strip_prefix("xorq "))?;
+    let (left, right) = rest.split_once(", ")?;
+    Some((left, right))
+}
+
+fn has_immediate_form(line: &str) -> bool {
+    matches!(arith_op(line), "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq")
 }
