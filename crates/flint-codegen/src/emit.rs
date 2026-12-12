@@ -911,12 +911,15 @@ fn peephole_once(text: &str) -> String {
             i += 2;
             continue;
         }
-        if lines[i].trim_start().ends_with(", %r11") {
-            if let Some((rewritten, take)) = repeated_pair_load(&lines, i) {
-                out.extend(rewritten);
-                i += take;
-                continue;
-            }
+        if let Some((rewritten, take)) = repeated_pair_load(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
+        }
+        if let Some((rewritten, take)) = fold_loop_tail(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
         }
         if let Some((rewritten, take)) = park_reload(&lines, i) {
             out.extend(rewritten);
@@ -4186,6 +4189,16 @@ fn is_memory(operand: &str) -> bool {
     open < close && operand[close + 1..].is_empty() && operand[..open].parse::<i64>().is_ok()
 }
 
+/// A word in this function's own frame, whose contents nothing else can name.
+///
+/// A dereference is not one: `0(%rax)` is shared memory, and a store through
+/// another pointer changes it between two loads, so the second load is not
+/// redundant. Restricting the fold to the frame keeps the assumption that
+/// nothing wrote the word, which is the whole basis for deleting a load.
+fn is_frame_slot(operand: &str) -> bool {
+    is_memory(operand) && (operand.ends_with("(%rbp)") || operand.ends_with("(%rsp)"))
+}
+
 fn is_operand(operand: &str) -> bool {
     is_memory(operand) || operand.starts_with('$')
 }
@@ -4263,11 +4276,14 @@ fn reads_register(line: &str, register: &str) -> bool {
 /// register or the slot, which would make the second load read something else.
 fn repeated_pair_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     let first = lines[i].trim_start();
-    let rest = first.strip_prefix("movq ")?.strip_suffix(", %r11")?;
+    let (slot, held) = split_movq(first)?;
+    if !is_frame_slot(slot) {
+        return None;
+    }
     let mut j = i + 1;
     while j < lines.len() {
         let between = lines[j].trim_start();
-        if between == format!("movq {rest}, %r11") {
+        if between == format!("movq {slot}, {held}") {
             let mut out = vec![lines[i].to_string()];
             out.extend(lines[i + 1..j].iter().map(|l| l.to_string()));
             return Some((out, j + 1 - i));
@@ -4275,7 +4291,13 @@ fn repeated_pair_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> 
         if between.starts_with("call ") {
             return None;
         }
-        if writes_register(between, "%r11") || writes_slot(between, rest) {
+        // A label or an unconditional jump ends the block, so a load past one is
+        // the entry to a different block that a jump reaches, and deleting it
+        // takes the register away from every path that arrives there.
+        if between.ends_with(':') || between.starts_with("jmp ") {
+            return None;
+        }
+        if writes_register(between, held) || writes_slot(between, slot) {
             return None;
         }
         j += 1;
@@ -4284,6 +4306,25 @@ fn repeated_pair_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> 
         }
     }
     None
+}
+
+/// A cursor counts up in a slot by way of a register, and `incq` takes a memory
+/// operand, so the two moves around the increment go.
+fn fold_loop_tail(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (slot, held) = split_movq(first)?;
+    if !is_memory(slot) {
+        return None;
+    }
+    if lines.get(i + 1)?.trim_start() != format!("incq {held}") {
+        return None;
+    }
+    let third = lines.get(i + 2)?.trim_start();
+    let (source, destination) = split_movq(third)?;
+    if source != held || destination != slot {
+        return None;
+    }
+    Some((vec![format!("    incq {slot}")], 3))
 }
 
 /// True when the line writes the memory operand, so a value in it is not the
@@ -4751,3 +4792,4 @@ fn byte_register_read_later(lines: &[&str], from: usize) -> bool {
     }
     false
 }
+
