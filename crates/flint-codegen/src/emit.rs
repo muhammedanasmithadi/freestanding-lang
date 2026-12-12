@@ -404,6 +404,27 @@ pub fn emit(program: &Program) -> Result<String, Vec<CodegenError>> {
     }
 }
 
+/// The state a measurement walk has to be able to undo.
+#[derive(Default)]
+struct Walk {
+    out: String,
+    text: String,
+    rodata: String,
+    globals: String,
+    id: usize,
+    frame: usize,
+    slots: usize,
+    errors: Vec<CodegenError>,
+    declared: Vec<Declaration>,
+    scopes: Vec<HashMap<String, Binding>>,
+    records: Vec<(Type, String)>,
+    options: Vec<(Type, String)>,
+    arrays: Vec<(Type, String)>,
+    floats: Vec<(u64, String)>,
+    resolving: Vec<String>,
+    globals_used: usize,
+}
+
 struct Emitter<'a> {
     program: &'a Program,
     /// Assembly for `.text`, in emission order.
@@ -424,6 +445,12 @@ struct Emitter<'a> {
     slots: usize,
     /// Scratch words the function being emitted needs.
     temps: usize,
+    /// The frame's size in bytes, known before the body is written so a word can
+    /// be addressed from `rsp` rather than from a frame pointer.
+    frame: usize,
+    /// Whether any function in the program reads a binding of an enclosing
+    /// frame, which is the one case that needs the saved `rbp` link.
+    frame_chain: bool,
     /// Declarations registered but not yet written out, in registration order.
     declared: Vec<Declaration>,
     /// Assembly for the function being emitted.
@@ -468,6 +495,8 @@ impl<'a> Emitter<'a> {
             frames: Vec::new(),
             slots: 0,
             temps: 0,
+            frame: 0,
+            frame_chain: false,
             declared: Vec::new(),
             out: String::new(),
             record_descriptors: Vec::new(),
@@ -559,8 +588,12 @@ impl<'a> Emitter<'a> {
     fn emit_main(&mut self) {
         self.slots = 0;
         self.temps = need_block(&self.inlinable, &self.program, &self.program.stmts);
+        self.frame_chain = program_needs_frame_chain(&self.program);
+        let frame = self.measure_stmts(&self.program.stmts);
+        self.frame = frame;
         let saved = std::mem::take(&mut self.out);
         let ty = self.stmts(&self.program.stmts, 0);
+        self.frame = frame;
         let body = std::mem::replace(&mut self.out, saved);
         self.text.push_str("    .globl flint_main\n");
         self.text.push_str("flint_main:\n");
@@ -575,11 +608,21 @@ impl<'a> Emitter<'a> {
     /// whatever sits below the stack.
     fn prologue(&mut self, params: usize, body: String) {
         let frame = frame_bytes(self.slots, self.temps);
+        self.frame = frame;
         let guard = self.label("stackguard");
-        self.text.push_str("    pushq %rbp\n");
-        self.text.push_str("    movq %rsp, %rbp\n");
-        if frame > 0 {
-            self.text.push_str(&format!("    subq ${frame}, %rsp\n"));
+        if self.frame_chain {
+            // The link is what a nested function walks to reach this frame, and
+            // the push is what makes one.
+            self.text.push_str("    pushq %rbp\n");
+            self.text.push_str("    movq %rsp, %rbp\n");
+            if frame > 0 {
+                self.text.push_str(&format!("    subq ${frame}, %rsp\n"));
+            }
+        } else {
+            // One instruction reserves the frame and keeps the stack aligned: a
+            // call leaves `rsp` eight past a multiple of sixteen, and a frame
+            // that is a multiple of sixteen plus eight restores it.
+            self.text.push_str(&format!("    subq ${}, %rsp\n", frame + WORD));
         }
         self.text
             .push_str("    cmpq FLINT_STACK_FLOOR(%rip), %rsp\n");
@@ -589,8 +632,13 @@ impl<'a> Emitter<'a> {
                 .push_str(&format!("    movq {reg}, {}\n", self.local_slot(index)));
         }
         self.text.push_str(&body);
-        if !body.ends_with("    leave\n    ret\n") {
-            self.text.push_str("    leave\n    ret\n");
+        let epilogue = if self.frame_chain {
+            "    leave\n    ret\n".to_string()
+        } else {
+            format!("    addq ${}, %rsp\n    ret\n", frame + WORD)
+        };
+        if !body.ends_with(&epilogue) {
+            self.text.push_str(&epilogue);
         }
         self.text
             .push_str(&format!("{guard}:\n    call flint_rt_stack_overflow\n"));
@@ -601,8 +649,12 @@ impl<'a> Emitter<'a> {
         if !matches!(ty, Type::Int | Type::Never) {
             // The tail of a function is not always the epilogue, because a
             // guard block may follow it, so the own epilogue is searched for.
-            let epilogue = "    leave\n    ret\n";
-            let at = self.text.rfind(epilogue).unwrap_or(self.text.len());
+            let epilogue = if self.frame_chain {
+                "    leave\n    ret\n".to_string()
+            } else {
+                format!("    addq ${}, %rsp\n    ret\n", self.frame + WORD)
+            };
+            let at = self.text.rfind(epilogue.as_str()).unwrap_or(self.text.len());
             self.text.insert_str(at, "    xorl %eax, %eax\n");
         }
     }
@@ -629,8 +681,83 @@ impl<'a> Emitter<'a> {
     }
 
     /// The address of the word `index` slots below `rbp`.
+    /// Everything the walk mutates, kept so a measurement can be undone.
+    ///
+    /// The walk writes text, burns labels, allocates words, declares bindings,
+    /// and emits the declarations a nested function registers, so all of it has
+    /// to come back exactly as it was or the real emission produces two of
+    /// everything.
+    fn take_walk(&mut self) -> Walk {
+        // A copy, not a move: the walk that follows is the walk that allocates
+        // the words, so it has to run against the state it will run against.
+        Walk {
+            out: self.out.clone(),
+            text: self.text.clone(),
+            rodata: self.rodata.clone(),
+            globals: self.globals_text.clone(),
+            id: self.id,
+            frame: self.frame,
+            slots: self.slots,
+            errors: self.errors.clone(),
+            declared: self.declared.clone(),
+            scopes: self.scopes.clone(),
+            records: self.record_descriptors.clone(),
+            options: self.option_descriptors.clone(),
+            arrays: self.array_descriptors.clone(),
+            floats: self.float_pairs.clone(),
+            resolving: self.resolving.clone(),
+            globals_used: self.global_count,
+        }
+    }
+
+    fn put_walk(&mut self, walk: Walk) {
+        self.out = walk.out;
+        self.text = walk.text;
+        self.rodata = walk.rodata;
+        self.globals_text = walk.globals;
+        self.id = walk.id;
+        self.frame = walk.frame;
+        self.slots = walk.slots;
+        self.errors = walk.errors;
+        self.declared = walk.declared;
+        self.scopes = walk.scopes;
+        self.record_descriptors = walk.records;
+        self.option_descriptors = walk.options;
+        self.array_descriptors = walk.arrays;
+        self.float_pairs = walk.floats;
+        self.resolving = walk.resolving;
+        self.global_count = walk.globals_used;
+    }
+
+    /// The frame a body needs, in bytes.
+    ///
+    /// A word's offset from `rsp` is measured from the frame's far end, so the
+    /// frame's size has to be known before the body is written and the body is
+    /// what allocates the words. The body is therefore walked once into nothing:
+    /// the same walk, the same allocation, and the only thing kept is the count.
+    fn measure_frame(&mut self, body: &Expr, ty: Option<&Type>) -> usize {
+        let walk = self.take_walk();
+        let _ = self.expr(body, ty, 0);
+        let needed = self.slots;
+        self.put_walk(walk);
+        frame_bytes(needed, self.temps)
+    }
+
+    /// The frame a list of statements needs, which is what a program at the top
+    /// level is: its `let`s allocate words exactly as a function's body does.
+    fn measure_stmts(&mut self, stmts: &[Stmt]) -> usize {
+        let walk = self.take_walk();
+        let _ = self.stmts(stmts, 0);
+        let needed = self.slots;
+        self.put_walk(walk);
+        frame_bytes(needed, self.temps)
+    }
+
     fn slot_address(&self, index: usize) -> String {
-        format!("{}(%rbp)", -(index as isize) * WORD as isize)
+        if self.frame_chain {
+            return format!("{}(%rbp)", -(index as isize) * WORD as isize);
+        }
+        format!("{}(%rsp)", self.frame as isize - index as isize * WORD as isize)
     }
 
     /// Write one instruction into the function being emitted.
@@ -1616,7 +1743,11 @@ impl Emitter<'_> {
                     if let Some(end) = self.inline_end.clone() {
                         self.line(&format!("jmp {end}"));
                     } else {
-                        self.line("leave");
+                        if self.frame_chain {
+                            self.line("leave");
+                        } else {
+                            self.line(&format!("addq ${}, %rsp", self.frame + WORD));
+                        }
                         self.line("ret");
                     }
                     last = Type::Never;
@@ -1870,6 +2001,7 @@ impl Emitter<'_> {
         let outer_frames = std::mem::take(&mut self.frames);
         let outer_slots = self.slots;
         let outer_temps = self.temps;
+        let outer_frame = self.frame;
         let outer_out = std::mem::take(&mut self.out);
 
         // The body sees the enclosing scopes one frame further up, because the
@@ -1898,6 +2030,10 @@ impl Emitter<'_> {
         // The scratch words come first, because the parameters take their
         // offsets from the count of scratch words the body needs.
         self.temps = need_expr(&self.inlinable, &self.program, &declaration.body);
+        self.frame_chain = program_needs_frame_chain(self.program);
+        self.slots = declaration.params.len();
+        let frame = self.measure_frame(&declaration.body, Some(&ret_ty));
+        self.frame = frame;
         self.slots = 0;
         for (param, ty) in declaration.params.iter().zip(params_ty.iter()) {
             let slot = self.slots;
@@ -1918,6 +2054,9 @@ impl Emitter<'_> {
             }
         }
         let ty = self.expr(&declaration.body, Some(&ret_ty), 0);
+        // A nested declaration emitted its own frame while the body ran, and
+        // this frame is the one the prologue and the epilogue name.
+        self.frame = frame;
         if !Type::assignable(&ty, &ret_ty) {
             // The checker refuses this program first, so this only records why
             // the shape is wrong.
@@ -1943,6 +2082,10 @@ impl Emitter<'_> {
         self.frames = outer_frames;
         self.slots = outer_slots;
         self.temps = outer_temps;
+        // The declaration that follows this one runs in the frame of whichever
+        // function encloses it, which is the frame that was installed when this
+        // one began, not the frame this one built.
+        self.frame = outer_frame;
     }
 
     fn declare(&mut self, name: &str, binding: Binding, pos: Pos) {
@@ -2201,6 +2344,11 @@ impl Emitter<'_> {
 
     /// Read a value out of a frame up the chain.
     fn load_local(&mut self, frames: usize, offset: isize) {
+        if frames == 0 && !self.frame_chain {
+            let address = format!("{}(%rsp)", self.frame as isize + offset);
+            self.line(&format!("movq {address}, %rax"));
+            return;
+        }
         let address = format!("{offset}(%rbp)");
         if frames == 0 {
             self.line(&format!("movq {address}, %rax"));
@@ -3909,11 +4057,11 @@ mod tests {
     #[test]
     fn a_parameter_sits_below_the_scratch_words_of_its_function() {
         // `label` holds one parameter, and its body parks one word while it
-        // evaluates a call. The parameter therefore sits at -16, below the one
-        // scratch word at -8. The frame still reserves both words; the store
-        // of the parameter is folded away here only because this body consumes
-        // the parameter from the register it arrived in, and a function that
-        // reads its parameter later keeps the store.
+        // evaluates a call. The frame therefore reserves two words, the
+        // parameter's below the scratch word's, and this program carries no
+        // nested function so the words are addressed from `rsp` with no frame
+        // link. The parameter's own store is folded away here, because this body
+        // consumes the parameter from the register it arrived in.
         let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
             .expect("it emits");
         let body = text
@@ -3921,9 +4069,9 @@ mod tests {
             .nth(1)
             .expect("the function is emitted")
             .to_string();
-        assert!(body.contains("subq $16, %rsp"), "{body}");
-        assert!(body.contains("movq %rax, -8(%rbp)"), "{body}");
-        assert!(!body.contains("movq %rdi, -16(%rbp)"), "{body}");
+        assert!(body.contains("subq $24, %rsp"), "{body}");
+        assert!(body.contains("movq %rax, 8(%rsp)"), "{body}");
+        assert!(!body.contains("%rbp"), "{body}");
     }
 
     #[test]
@@ -4423,4 +4571,68 @@ fn split_arith(line: &str) -> Option<(&str, &str)> {
 
 fn has_immediate_form(line: &str) -> bool {
     matches!(arith_op(line), "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq")
+}
+
+/// Whether any function in the program reads a binding of an enclosing frame.
+///
+/// A nested function is the only shape that does, and it is the only shape that
+/// needs the saved `rbp` link, because reaching an outer frame walks the chain
+/// of frame pointers. Everything else addresses its own words from `rsp`, which
+/// needs no link and no instruction to establish one.
+fn program_needs_frame_chain(program: &Program) -> bool {
+    fn stmts_have_nested(stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|stmt| match stmt {
+            Stmt::FnDecl { .. } => true,
+            Stmt::Let { init, .. } => expr_has_nested(init),
+            Stmt::Return { value, .. } => value.as_ref().is_some_and(expr_has_nested),
+            Stmt::Expr(expr) => expr_has_nested(expr),
+            Stmt::Assert { cond, message, .. } => {
+                expr_has_nested(cond) || expr_has_nested(message)
+            }
+            Stmt::LetSome { init, otherwise, .. } => {
+                expr_has_nested(init) || stmts_have_nested(otherwise)
+            }
+            Stmt::For { from, to, body, .. } => {
+                expr_has_nested(from) || expr_has_nested(to) || expr_has_nested(body)
+            }
+            Stmt::While { cond, body, .. } => {
+                expr_has_nested(cond) || expr_has_nested(body)
+            }
+            Stmt::Use { .. } | Stmt::TypeAlias { .. } => false,
+        })
+    }
+    fn expr_has_nested(expr: &Expr) -> bool {
+        match expr {
+            Expr::Block { stmts, .. } => stmts_have_nested(stmts),
+            Expr::Call { args, .. } => args.iter().any(expr_has_nested),
+            Expr::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                expr_has_nested(cond)
+                    || expr_has_nested(then_branch)
+                    || else_branch.as_ref().is_some_and(|e| expr_has_nested(e))
+            }
+            Expr::Match { subject, arms, .. } => {
+                expr_has_nested(subject)
+                    || arms.iter().any(|arm| expr_has_nested(&arm.body))
+            }
+            Expr::Binary { lhs, rhs, .. } => expr_has_nested(lhs) || expr_has_nested(rhs),
+            Expr::Unary { operand, .. } => expr_has_nested(operand),
+            Expr::FieldAccess { object, .. } => expr_has_nested(object),
+            Expr::Index { object, index, .. } => {
+                expr_has_nested(object) || expr_has_nested(index)
+            }
+            Expr::Some { value, .. } => expr_has_nested(value),
+            _ => false,
+        }
+    }
+    program.stmts.iter().any(|stmt| match stmt {
+        Stmt::FnDecl { body, .. } => expr_has_nested(body),
+        Stmt::Let { init, .. } => expr_has_nested(init),
+        Stmt::Expr(expr) => expr_has_nested(expr),
+        _ => false,
+    })
 }
