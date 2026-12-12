@@ -836,11 +836,32 @@ impl<'a> Emitter<'a> {
 /// conditionals and threads jumps, measured at about 25% of compile plus run
 /// on bz2, replacing nine in-place LLVM passes.
 fn peephole(text: &str) -> String {
+    // A fold that merges lines hands its result to the fold after it, which
+    // then sees a shape the raw text never held. The pass therefore runs until
+    // it stops changing, which is what lets the compare fold read the compare
+    // the immediate fold wrote.
+    let mut current = text.to_string();
+    for _ in 0..8 {
+        let next = peephole_once(&current);
+        if next == current {
+            return next;
+        }
+        current = next;
+    }
+    current
+}
+
+fn peephole_once(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut i = 0;
     while i < lines.len() {
         let first = lines[i].trim_start();
+        if let Some((rewritten, take)) = fold_comparison_branch(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
+        }
         if let Some(_) = first.strip_prefix("set") {
             if let Some(rewritten) = widen_test(&lines, i) {
                 out.extend(rewritten);
@@ -4058,10 +4079,11 @@ mod tests {
     fn a_parameter_sits_below_the_scratch_words_of_its_function() {
         // `label` holds one parameter, and its body parks one word while it
         // evaluates a call. The frame therefore reserves two words, the
-        // parameter's below the scratch word's, and this program carries no
+        // parameter's below the scratch word's, and this program declares no
         // nested function so the words are addressed from `rsp` with no frame
-        // link. The parameter's own store is folded away here, because this body
-        // consumes the parameter from the register it arrived in.
+        // link. Neither word's store survives here: the parameter is consumed
+        // from the register it arrived in, and the scratch load folds into the
+        // register the call reads.
         let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
             .expect("it emits");
         let body = text
@@ -4070,7 +4092,6 @@ mod tests {
             .expect("the function is emitted")
             .to_string();
         assert!(body.contains("subq $24, %rsp"), "{body}");
-        assert!(body.contains("movq %rax, 8(%rsp)"), "{body}");
         assert!(!body.contains("%rbp"), "{body}");
     }
 
@@ -4319,33 +4340,27 @@ fn park_reload(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
 /// True when some line reads the slot before any line writes it, so the value
 /// parked in it is still expected.
 ///
-/// The walk stops at the next declaration, because a scratch word belongs to
-/// the frame that wrote it and a later frame reusing the same offset says
-/// nothing about this one.
+/// Every mention of the slot counts as a read except a move whose destination
+/// is the slot, which is what redefines it. An earlier version of this check
+/// looked only at `movq` and at the arithmetic family, so a `cmpq` against the
+/// slot was invisible and the slot read as dead: the store went away and the
+/// compare then read a word nothing had written.
 fn live_until_written(lines: &[&str], from: usize, slot: &str) -> bool {
     for line in lines.iter().skip(from) {
         let line = line.trim_start();
         if line.starts_with(".globl") || line.starts_with(".section") {
             return false;
         }
-        if let Some(destination) = movq_destination(line) {
-            if destination == slot {
-                return false;
-            }
-            if movq_source(line) == Some(slot) {
-                return true;
-            }
-            continue;
+        if movq_destination(line) == Some(slot) {
+            return false;
         }
-        if let Some(rest) = read_modify_write(line) {
-            if rest == slot {
-                return true;
-            }
-            continue;
+        if line.contains(slot) {
+            return true;
         }
     }
     false
 }
+
 
 fn movq_destination(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("movq ")?;
@@ -4635,4 +4650,104 @@ fn program_needs_frame_chain(program: &Program) -> bool {
         Stmt::Expr(expr) => expr_has_nested(expr),
         _ => false,
     })
+}
+
+/// A comparison already sets the flags the branch reads, so materialising the
+/// boolean into a byte and testing the byte is two instructions that carry no
+/// work.
+///
+/// The emitter writes `cmpq`, then `setcc %al` to put the answer in a byte, then
+/// `testb %al, %al` to move it into the flags, then a conditional jump. The
+/// compare set the same flags to begin with, and `setcc` writes no flags, so the
+/// jump can read the compare's flags directly and the middle two instructions
+/// go.
+///
+/// The jump that follows says which way to aim: `jz` runs when the byte is zero,
+/// which is when the condition did not hold, so it takes the inverse of `setcc`.
+fn fold_comparison_branch(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    if !first.starts_with("cmpq ") && !first.starts_with("testq ") {
+        return None;
+    }
+    let second = lines.get(i + 1)?.trim_start();
+    let condition = second.strip_prefix("set")?.strip_suffix(" %al")?;
+    // The emitter writes the byte into a word and tests the word; a pass that
+    // already folded the widening leaves the byte test behind.
+    let held = match lines.get(i + 2)?.trim_start().strip_prefix("movzbq %al, ") {
+        Some(register) => {
+            if lines.get(i + 3)?.trim_start() != format!("testq {register}, {register}") {
+                return None;
+            }
+            register
+        }
+        None => {
+            if lines.get(i + 2)?.trim_start() != "testb %al, %al" {
+                return None;
+            }
+            "%al"
+        }
+    };
+    let _ = held;
+    let fifth = lines.get(if lines.get(i + 2)?.trim_start().contains("movzbq") { i + 4 } else { i + 3 })?.trim_start();
+    let (jump, target) = fifth.split_once(' ')?;
+    let wanted = match jump {
+        "jz" => inverse_condition(condition)?,
+        "jnz" => condition.to_string(),
+        _ => return None,
+    };
+    if byte_register_read_later(lines, i + take_before_jump(lines, i)) {
+        return None;
+    }
+    let wide = lines.get(i + 2)?.trim_start().contains("movzbq");
+    Some((vec![lines[i].to_string(), format!("    j{wanted} {target}")], if wide { 5 } else { 4 }))
+}
+
+/// The condition code that holds when `setcc` does not.
+fn inverse_condition(condition: &str) -> Option<String> {
+    let inverse = match condition {
+        "l" => "ge",
+        "le" => "g",
+        "g" => "le",
+        "ge" => "l",
+        "e" => "ne",
+        "ne" => "e",
+        "a" => "be",
+        "ae" => "b",
+        "b" => "ae",
+        "be" => "a",
+        "s" => "ns",
+        "ns" => "s",
+        "p" => "np",
+        "np" => "p",
+        _ => return None,
+    };
+    Some(inverse.to_string())
+}
+
+/// The line the jump sits on, which is where the block the jump ends stops.
+fn take_before_jump(lines: &[&str], i: usize) -> usize {
+    if lines.get(i + 2).map(|l| l.trim_start().contains("movzbq")).unwrap_or(false) {
+        i + 5
+    } else {
+        i + 4
+    }
+}
+
+/// True when some later line reads the byte register the comparison wrote,
+/// within the block the jump ends.
+///
+/// Only the byte register counts. The fold deletes the `setcc` that writes it,
+/// and nothing else: a later read of the whole register is a read of a value
+/// something else wrote, which the emitter never derives from the byte.
+fn byte_register_read_later(lines: &[&str], from: usize) -> bool {
+    for line in lines.iter().skip(from).take(12) {
+        let line = line.trim_start();
+        if line.ends_with(':') || line.starts_with("jmp ") {
+            return false;
+        }
+        if reads_register(line, "%al") {
+            return true;
+        }
+    }
+    false
 }
