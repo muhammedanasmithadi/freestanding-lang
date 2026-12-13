@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 111 commits, 255 tests, 29 gates, 97 programs. Five programs are ported
+Status: 112 commits, 255 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -914,6 +914,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |
+| `scripts/stray-check.py` | 1 | The repository root holds only what the repository says it holds |
 
 Each exits nonzero when a probe fails, which was verified by breaking one
 expectation on purpose and watching the gate report `19/22 clean`.
@@ -932,6 +933,12 @@ its upper bound before its lower bound, an index check one comparison short,
 and a `match` that ran the present arm's body for the absent one were each
 caught inside 120 programs. The first attempt at the bound order was caught by
 neither the corpus nor the hand-written gates, which is why the fuzzer exists.
+
+`scripts/stray-check.py` guards the repository root. A file there that git
+does not track is either a mistake or pollution from something that ran with
+this directory as its working directory, and the gate says so instead of
+leaving it for a reviewer to notice. It does not remove the file: a file the
+gate deletes is a file nobody looked at.
 
 **The gates match `*-check.sh` and `*-check.py`.** The other twelve `.py` files in
 `scripts/` are generators, and running them rewrites 32 programs under
