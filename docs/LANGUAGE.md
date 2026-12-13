@@ -108,10 +108,10 @@ let sign = if n < 0 { -1; } else if n == 0 { 0; } else { 1; };
 
 A loop is the one place the language allows anything to change. The counter is
 a compiler-controlled word inside the loop's own frame, and the program cannot
-name it or write it. Both bounds are read once, before the first pass, and
-because nothing in the language can reassign a binding, the body cannot move
-them. A `for` is therefore bounded by construction: an empty range runs zero
-passes and a descending range runs zero.
+name it or write it. Both bounds are read once, before the first pass, the
+lower one first, and because nothing in the language can reassign a binding,
+the body cannot move them. A `for` is therefore bounded by construction: an
+empty range runs zero passes and a descending range runs zero.
 
 A `while` reads its condition once per pass, which is the whole difference from
 a `for`: a device that reports readiness whenever it likes can be polled with

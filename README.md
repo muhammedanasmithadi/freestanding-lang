@@ -4,7 +4,7 @@ A language with TypeScript-shaped syntax that compiles ahead of time to
 freestanding x86-64 machine code with no operating system and no libc under it.
 **Its specification is a test**: every rule in `docs/SPEC.md` is a program that
 compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
-all 23 of them on every commit. A rule that stops holding fails a gate instead of
+all 24 of them on every commit. A rule that stops holding fails a gate instead of
 quietly becoming false, which is the one thing no other language's spec does.
 
 Files use the `.fl` extension. The compatibility promise is

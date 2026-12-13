@@ -252,7 +252,8 @@ abcdef
 An expression is evaluated in the order it is written. Both operands of a binary
 operator wait in frame words, and the left one is fully evaluated before the
 right one begins. A call's arguments are evaluated left to right, and a record
-literal's fields in the order they are written.
+literal's fields in the order they are written. A counted loop's two bounds are
+expressions, so the lower bound is read before the upper one.
 
 This is stated because it is the rule an implementation gets wrong most cheaply
 and a reader notices least: a program that prints in the wrong order still prints
@@ -305,6 +306,37 @@ sum=2
 first
 first
 string=first
+```
+
+### Example 4.2 — a loop reads its bounds where they are written
+
+The lower bound comes first, because it is written first. A bound that prints
+prints where the range puts it, and the loop's passes follow the two.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_str(s: string): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn say(s: string): unit { flint_rt_put_str(s); nl(); }
+fn bound(tag: string, value: int): int {
+    say(tag);
+    return value;
+}
+fn main(): unit {
+    for i in bound("lower", 0)..bound("upper", 2) {
+        flint_rt_put_i64(i);
+        nl();
+    };
+}
+main();
+```
+
+```text
+lower
+upper
+0
+1
 ```
 
 ---
@@ -751,13 +783,13 @@ binding     ::= "let" name (":" type)? "=" expr ";"
 alias       ::= "type" name "=" type ";"
 fn          ::= "fn" name "(" params ")" (":" type)? block
 assert      ::= "assert" expr "," expr ";"
-for         ::= "for" name "in" expr ".." expr ":" block
+for         ::= "for" name "in" expr ".." expr block
 while       ::= "while" expr block
 block-read  ::= block "[" expr "]"
 ```
 
 A `for` bound is an `int` expression, and both bounds are read once before the
-first pass. A descending range runs zero passes. The counter is a
+first pass, the lower bound first. A descending range runs zero passes. The counter is a
 compiler-controlled word inside the loop's own frame; the program cannot name it
 outside the body or write it inside.
 

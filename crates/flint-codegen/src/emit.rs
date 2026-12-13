@@ -1820,15 +1820,28 @@ impl Emitter<'_> {
                     body,
                     ..
                 } => {
-                    // The limit is read once, before the loop starts. Nothing
-                    // the body does can change it, because the language has no
+                    // Both bounds are read once, before the loop starts, in the
+                    // order they are written: the lower bound first. Nothing
+                    // the body does can change them, because the language has no
                     // assignment, so one read is enough.
-                    let _ = self.expr(to, None, depth);
-                    let limit = self.temp_slot(depth);
-                    self.line(&format!("movq %rax, {limit}"));
-                    let _ = self.expr(from, None, depth + 1);
-                    let cursor = self.temp_slot(depth + 1);
+                    //
+                    // The lower bound used to be read second, because the limit
+                    // wanted its word before the cursor wanted one and the walk
+                    // allocates words as it goes. That leaked the allocation
+                    // order into the language: a program whose bounds print
+                    // printed the upper one first, which no rule anywhere said.
+                    //
+                    // Each bound reads at its own depth so that the word the
+                    // first one parks in is not a word the second one writes:
+                    // the lower bound parks in the word below its depth, and the
+                    // upper bound reads a depth lower and touches only words
+                    // below that one.
+                    let _ = self.expr(from, None, depth);
+                    let cursor = self.temp_slot(depth);
                     self.line(&format!("movq %rax, {cursor}"));
+                    let _ = self.expr(to, None, depth + 1);
+                    let limit = self.temp_slot(depth + 1);
+                    self.line(&format!("movq %rax, {limit}"));
 
                     let start = self.label("loop");
                     let done = self.label("loopend");
@@ -1848,7 +1861,7 @@ impl Emitter<'_> {
                     // was a word nothing could name. `let i = 5; for i in 0..3
                     // { print(i) }` printed 5,5,5 and the program believed it.
                     self.scopes.push(HashMap::new());
-                    let cursor_offset = self.temp_offset(depth + 1);
+                    let cursor_offset = self.temp_offset(depth);
                     self.scopes.last_mut().expect("a scope is open").insert(
                         name.clone(),
                         Binding::Local {
