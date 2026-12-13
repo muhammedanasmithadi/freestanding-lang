@@ -24,12 +24,15 @@ import json
 import pathlib
 import re
 
+# The repository this script belongs to, found from the script's own place, and
+# the two files it writes inside it. A hard-coded output path meant that running
+# the generator from a copy of the repository rewrote the copy's neighbour.
+D = pathlib.Path(__file__).resolve().parent.parent
+
 SRC = pathlib.Path.home() / "Projects/phonescout/src/core/extract.ts"
 TESTS = pathlib.Path.home() / "Projects/phonescout/tests/extract_test.ts"
-FL = pathlib.Path(
-    "/home/anas/Projects/freestanding-lang/examples/ported/extract_cases.fl"
-)
-JSON = pathlib.Path("/home/anas/Projects/freestanding-lang/examples/ported/extract_cases.json")
+FL = D / "examples" / "ported" / "extract_cases.fl"
+JSON = D / "examples" / "ported" / "extract_cases.json"
 
 
 def looks_like_a_title(text: str) -> bool:

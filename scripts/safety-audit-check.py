@@ -10,7 +10,11 @@ Each probe names the attempt, the source, and the outcome it expects.
 import subprocess
 import pathlib
 
-D = pathlib.Path("/home/anas/Projects/freestanding-lang")
+# The repository this script belongs to, found from the script's own place.
+# A hard-coded path made a copy of the repository audit the copy's target
+# instead, which is the same class of bug as a generator writing into a
+# repository it was not run from.
+D = pathlib.Path(__file__).resolve().parent.parent
 B = D / "target" / "safety"
 B.mkdir(parents=True, exist_ok=True)
 DRIVER = D / "target" / "debug" / "flintc"

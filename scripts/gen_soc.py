@@ -8,8 +8,13 @@ program it claims to port.
 import re
 import pathlib
 
+# The repository this script belongs to, found from the script's own place, and
+# the table it writes inside it. A hard-coded output path meant that running
+# the generator from a copy of the repository rewrote the copy's neighbour.
+D = pathlib.Path(__file__).resolve().parent.parent
+
 SRC = pathlib.Path.home() / "Projects/phonescout/src/knowledge/soc.ts"
-OUT = pathlib.Path("/home/anas/Projects/freestanding-lang/examples/ported/socs.fl")
+OUT = D / "examples" / "ported" / "socs.fl"
 
 text = SRC.read_text()
 
