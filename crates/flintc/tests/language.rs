@@ -1311,6 +1311,20 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn equality_binds_looser_than_a_comparison() {
+    // The specification's table puts `==` and `!=` a level below `<`, `<=`, `>`,
+    // and `>=`, so `1 == 2 < 3` reads the comparison first. The refusal names
+    // the side that held the bool, and that is the grouping.
+    let (out, status) = check(
+        "precedence",
+        &format!("{PRELUDE}let b = 1 == 2 < 3;\n"),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_EQUALITY_OPERAND_MISMATCH"), "{out}");
+    assert!(out.contains("found int and bool"), "{out}");
+}
+
+#[test]
 fn the_conformance_suite_holds_every_boundary_it_states() {
     // The boundaries: the arithmetic limits, the escapes, the nesting depth, the
     // empty cases, and the two ends of a comparison.

@@ -24,19 +24,24 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 /// Binary operator precedence. Higher binds tighter.
+///
+/// The equality operators bind looser than the relational ones, which is the
+/// order the specification's table gives and the order every language with
+/// this shape uses: in `a == b < c` the comparison binds first and the
+/// equality reads its answer. The operators at one level associate left.
 fn binary_op(kind: Tok) -> Option<(BinOp, u8)> {
     Some(match kind {
         Tok::EqEq => (BinOp::Eq, 0),
         Tok::BangEq => (BinOp::NotEq, 0),
-        Tok::Lt => (BinOp::Lt, 0),
-        Tok::LtEq => (BinOp::LtEq, 0),
-        Tok::Gt => (BinOp::Gt, 0),
-        Tok::GtEq => (BinOp::GtEq, 0),
-        Tok::Plus => (BinOp::Add, 1),
-        Tok::Minus => (BinOp::Sub, 1),
-        Tok::Star => (BinOp::Mul, 2),
-        Tok::Slash => (BinOp::Div, 2),
-        Tok::Percent => (BinOp::Rem, 2),
+        Tok::Lt => (BinOp::Lt, 1),
+        Tok::LtEq => (BinOp::LtEq, 1),
+        Tok::Gt => (BinOp::Gt, 1),
+        Tok::GtEq => (BinOp::GtEq, 1),
+        Tok::Plus => (BinOp::Add, 2),
+        Tok::Minus => (BinOp::Sub, 2),
+        Tok::Star => (BinOp::Mul, 3),
+        Tok::Slash => (BinOp::Div, 3),
+        Tok::Percent => (BinOp::Rem, 3),
         _ => return None,
     })
 }

@@ -12,11 +12,28 @@ use flint_lexer::{Comment, Pos};
 
 use crate::ast::*;
 
+/// The precedence levels, loosest to tightest.
+///
+/// The numbers are the ones the parser binds with, and the printer reads an
+/// expression at a level and puts parentheses around it when the expression
+/// binds looser than that. `PREC_TIGHT` is above every level a program can
+/// write, and it is what an index's object is read at: a block read is written
+/// `(xs)[0]`, because a bare `xs[0]` would leave the reader guessing where the
+/// block ended.
+const PREC_EQ: u8 = 0;
+const PREC_REL: u8 = 1;
+const PREC_ADD: u8 = 2;
+const PREC_MUL: u8 = 3;
+const PREC_UNARY: u8 = 4;
+const PREC_ATOM: u8 = 5;
+const PREC_TIGHT: u8 = 6;
+
 fn binary_precedence(op: BinOp) -> u8 {
     match op {
-        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => 0,
-        BinOp::Add | BinOp::Sub => 1,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 2,
+        BinOp::Eq | BinOp::NotEq => PREC_EQ,
+        BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => PREC_REL,
+        BinOp::Add | BinOp::Sub => PREC_ADD,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => PREC_MUL,
     }
 }
 
@@ -24,8 +41,8 @@ fn binary_precedence(op: BinOp) -> u8 {
 fn precedence(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary { op, .. } => binary_precedence(*op),
-        Expr::Unary { .. } => 3,
-        _ => 4,
+        Expr::Unary { .. } => PREC_UNARY,
+        _ => PREC_ATOM,
     }
 }
 
@@ -145,7 +162,7 @@ impl Printer {
             Expr::Var { name, .. } => self.out.push_str(name),
             Expr::Unary { op, operand, .. } => {
                 self.out.push_str(op.symbol());
-                self.expr(operand, 3);
+                self.expr(operand, PREC_UNARY);
             }
             Expr::Binary { op, lhs, rhs, .. } => {
                 let prec = binary_precedence(*op);
@@ -159,7 +176,7 @@ impl Printer {
                 self.out.push_str(text);
             }
             Expr::Index { object, index, .. } => {
-                self.expr(object, 5);
+                self.expr(object, PREC_TIGHT);
                 self.out.push('[');
                 self.expr(index, 0);
                 self.out.push(']');
@@ -175,7 +192,7 @@ impl Printer {
                 self.out.push(']');
             }
             Expr::Call { callee, args, .. } => {
-                self.expr(callee, 4);
+                self.expr(callee, PREC_ATOM);
                 self.out.push('(');
                 for (index, arg) in args.iter().enumerate() {
                     if index > 0 {
@@ -186,7 +203,7 @@ impl Printer {
                 self.out.push(')');
             }
             Expr::FieldAccess { object, name, .. } => {
-                self.expr(object, 4);
+                self.expr(object, PREC_ATOM);
                 self.out.push('.');
                 self.out.push_str(name);
             }
@@ -574,6 +591,16 @@ mod tests {
     fn parenthesizes_a_right_hand_sum() {
         let printed = round_trip("let x = 1 + (2 + 3);");
         assert_eq!(printed, "let x = 1 + (2 + 3);\n");
+    }
+
+    #[test]
+    fn drops_the_parentheses_around_a_comparison_under_an_equality() {
+        // The equality operators bind looser than the relational ones, so the
+        // comparison on the right of an equality binds first without help. The
+        // parentheses were doing nothing, and the printed form reparses to the
+        // tree it came from.
+        let printed = round_trip("let x = 1 == (2 < 3);");
+        assert_eq!(printed, "let x = 1 == 2 < 3;\n");
     }
 
     #[test]

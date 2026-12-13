@@ -851,6 +851,7 @@ above changes a number rather than nothing.
 ```flint
 fn flint_rt_put_byte(b: int): unit {}
 fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_put_bool(v: bool): unit {}
 fn nl(): unit { flint_rt_put_byte(10); }
 fn main(): unit {
     flint_rt_put_i64(2 + 3 * 4 - 1);
@@ -865,6 +866,8 @@ fn main(): unit {
     nl();
     flint_rt_put_bool(1 == 1);
     nl();
+    flint_rt_put_bool(true == 1 < 2);
+    nl();
 }
 main();
 ```
@@ -876,7 +879,13 @@ main();
 4
 10
 1
+1
 ```
+
+The last line is the table's last row of comparisons: `==` binds looser than
+`<`, so the comparison is read first and the equality reads its answer. The
+same program under the other grouping would be refused, because `(true == 1)`
+answers a `bool` and `<` wants an `int`.
 
 ### Example 8.2 — a comparison is not chained, and each side is an `int`
 
