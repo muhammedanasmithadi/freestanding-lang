@@ -840,16 +840,50 @@ fn peephole(text: &str) -> String {
     // then sees a shape the raw text never held. The pass therefore runs until
     // it stops changing, which is what lets the compare fold read the compare
     // the immediate fold wrote.
+    //
+    // The pass runs over the whole file, so one function's folds can hand a
+    // shape to another function's fold and the round count belongs to the
+    // file rather than to a function. The cap is a stopping rule, not a
+    // budget: a file that reaches it has folds left undone, and the trace
+    // says which.
     let mut current = text.to_string();
-    for _ in 0..8 {
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(hash_of(&current));
+    for round in 0..PEEPHOLE_ROUNDS {
         let next = peephole_once(&current);
         if next == current {
+            if std::env::var_os("FLINT_PEEPHOLE_TRACE").is_some() {
+                eprintln!("peephole: converged after {round} rounds");
+            }
+            return next;
+        }
+        // A fold that undoes another fold would have the pass walk a circle
+        // forever. The texts seen so far are hashed rather than kept, because
+        // the pass is over a whole file and a file is large.
+        if !seen.insert(hash_of(&next)) {
+            if std::env::var_os("FLINT_PEEPHOLE_TRACE").is_some() {
+                eprintln!("peephole: the folds are circling after {round} rounds");
+            }
             return next;
         }
         current = next;
     }
+    if std::env::var_os("FLINT_PEEPHOLE_TRACE").is_some() {
+        eprintln!("peephole: hit the cap after {PEEPHOLE_ROUNDS} rounds");
+    }
     current
 }
+
+/// A fingerprint of a text, for telling one round's output from another's.
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// How many times the peephole pass runs over a file before it is told to stop.
+const PEEPHOLE_ROUNDS: usize = 64;
 
 fn peephole_once(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
