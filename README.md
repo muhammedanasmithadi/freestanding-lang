@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 109 commits, 255 tests, 29 gates, 97 programs. Five programs are ported
+Status: 110 commits, 255 tests, 29 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -87,15 +87,15 @@ Slices 1 to 4 are done: the syntax layer, the type checker, the freestanding
 runtime, and the x86-64 code generator.
 
 ```
-flint-lexer     ~390 lines   tokens with position and named errors
-flint-syntax    ~1050 lines  AST, parser, and canonical printer
-flint-check     ~1200 lines  type universe, diagnostic codes, checker, tests
-flint-rt        ~1080 lines  arena, serial console, guest entry point, C ABI bridge
-flint-codegen   ~1820 lines  x86-64 emitter, record layouts, codegen errors
-flintc          ~130 lines   driver, plus CLI integration tests
+flint-lexer     ~570 lines   tokens with position and named errors
+flint-syntax    ~2080 lines  AST, parser, and canonical printer
+flint-check     ~2470 lines  type universe, diagnostic codes, checker, tests
+flint-rt        ~2640 lines  arena, serial console, guest entry point, C ABI bridge
+flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
+flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-136 tests pass, `cargo clippy` is clean across all targets, and
+255 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -104,7 +104,7 @@ A Flint program runs as a native binary:
 cargo run --quiet --bin flintc -- examples/codegen/if_chain.fl --run
 ```
 
-28 example pairs under `examples/codegen` each pair a program with its exact
+40 example pairs under `examples/codegen` each pair a program with its exact
 expected stdout bytes. `scripts/codegen-check.sh` builds and runs every pair
 and compares them byte for byte and status for status.
 
@@ -136,7 +136,7 @@ PASS the ELF has no dynamic interpreter
 PASS the ELF entry point is 0x400160
 ```
 
-The checker has 21 named codes, each one a `E_SNAKE_CASE` string that tests and
+The checker has 27 named codes, each one a `E_SNAKE_CASE` string that tests and
 editors match on. `crates/flint-check/tests/negative.rs` holds one row per
 banned or wrong construct, and each row names the code the rule demands plus the
 position the rule points at. The positions come from the rule, not from what the
@@ -165,7 +165,7 @@ silently stopped parsing at `n`.
 boots it in a KVM virtual machine, and reads the guest serial port:
 
 ```
-PASS 28 example pairs boot byte for byte and status for status
+PASS 40 example pairs boot byte for byte and status for status
 PASS the booted image has no dynamic interpreter
 PASS a never returning recursion is stopped by the stack guard at 134
 ```
@@ -890,7 +890,7 @@ compiler rather than by a runtime check.
 
 `scripts/roundtrip-check.sh` prints every Flint program in the corpus, prints the
 result again, and requires the two to be identical. It then runs both and requires
-them to answer the same bytes. 79 programs, and a printed copy lives beside its
+them to answer the same bytes. 97 programs, and a printed copy lives beside its
 original so a relative `use` path still resolves.
 
 `scripts/adversarial-check.py` writes the text no program should write —
@@ -905,13 +905,13 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/nesting-check.py` | 22 | Depth: loops, parens, calls, evaluates at every level |
 | `scripts/frames-check.py` | 46 | The frame allocator against deep right-operand chains, and a while nested in each of them |
 | `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
-| `scripts/corpus-check.py` | 84 | Print, reparse, print; run both; the source stays canonical |
-| `scripts/parse-check.py` | 40 | The expression parser's ceiling, and 21 adversarial inputs |
-| `scripts/modules-check.py` | 24 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
-| `scripts/safety-audit-check.py` | 40 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/corpus-check.py` | 97 | Print, reparse, print; run both; the source stays canonical |
+| `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
+| `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
+| `scripts/safety-audit-check.py` | 30 | Every escape the language forbids, each classified refused, trapped, or silent |
 | `scripts/arena-check.py` | 7 | The measured wall: a block built one element at a time holds 500 and cannot hold 600 |
-| `scripts/spec-check.py` | 31 | Every example in `docs/SPEC.md`, executed against the compiler |
-| `scripts/docs-check.py` | 8 | The countable claims in the policy documents, counted from the repository |
+| `scripts/spec-check.py` | 24 | Every example in `docs/SPEC.md`, executed against the compiler |
+| `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |
 
@@ -934,11 +934,11 @@ caught inside 120 programs. The first attempt at the bound order was caught by
 neither the corpus nor the hand-written gates, which is why the fuzzer exists.
 
 **The gates match `*-check.sh` and `*-check.py`.** The other twelve `.py` files in
-`scripts/` are generators, and running them rewrites 34 programs under
-`examples/codegen/` plus the two generated tables. An automation that walks
-`scripts/*.py` instead of `scripts/*-check.py` mangles 96 programs and still
-reports a green build, because `docs-check.py` counts the corpus and a rewritten
-corpus still counts.
+`scripts/` are generators, and running them rewrites 32 programs under
+`examples/` — 27 of them under `examples/codegen/` — and leaves 29 of the 97
+non-canonical. An automation that walks `scripts/*.py` instead of
+`scripts/*-check.py` does that and still reports a green build, because
+`docs-check.py` counts the corpus and a rewritten corpus still counts.
 
 `modules-check.py` was verified by breaking two things, because one break only
 proves the message format. A `use` failure that named the file the driver was

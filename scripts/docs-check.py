@@ -28,19 +28,48 @@ CLAIMS = [
     ("README.md", r"(\d+) programs", "corpus programs", "the corpus size"),
     ("README.md", r"(\w+) programs are ported", "ported programs", "the port count"),
     ("README.md", r"(\w+) bare-metal scheduler", "bare programs", "the scheduler count"),
+    ("README.md", r"(\d+) commits", "commits", "the commit count"),
+    ("README.md", r"other (\w+) `\.py` files", "generator scripts",
+     "the generator count"),
     ("docs/COMPATIBILITY.md", r"all (\d+) bridge symbols", "runtime entries", "the bridge table"),
     ("docs/COMPATIBILITY.md", r"the (\w+) ports", "ported programs", "the port count"),
+    ("docs/PLAN.md", r"(\d+) workspace tests", "tests", "the test count"),
+    ("docs/PLAN.md", r"(\d+) gates", "gates", "the gate count"),
+    ("docs/PLAN.md", r"spec-check\.py`?, (\d+) examples", "spec examples",
+     "the spec's examples"),
 ]
 
 WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-    "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20,
 }
 
 
 def sh(command: str) -> str:
     r = subprocess.run(command, shell=True, capture_output=True, text=True, cwd=str(D))
     return r.stdout.strip()
+
+
+def commit_count() -> str:
+    """The number of commits in the history, including the one under construction.
+
+    The README's commit count is written inside the commit that changes it, so
+    the tree holds the number that commit will publish. Before it lands, the
+    history is one commit short of the number the tree claims, and the count
+    here adds that commit back.
+
+    Bytecode is not a change a person meant to make: the compiled copies of
+    the check scripts are tracked in the repository, and one of them being
+    rebuilt is not a commit waiting to happen.
+    """
+    commits = int(sh("git rev-list --count HEAD"))
+    pending = sh("git status --porcelain | grep -v '\\.pyc$'")
+    if pending:
+        commits += 1
+    return str(commits)
 
 
 def counts() -> dict:
@@ -50,12 +79,28 @@ def counts() -> dict:
          str(D / "Cargo.toml")],
         capture_output=True, text=True, cwd=str(D),
     )
+    if tests.returncode != 0:
+        # A test run that stopped early still prints the results of the suites
+        # that did run, and counting those would make the gate report a
+        # smaller number than the repository holds. The box has an
+        # intermittent fault that fails a test for no reason, so a failed run
+        # is a fact about the run, not about the test count.
+        print("the workspace tests did not all pass, so the test count is not a count")
+        print(tests.stdout[-3000:])
+        print(tests.stderr[-2000:])
+        raise SystemExit(1)
     passed = re.findall(r"^test result: ok\. (\d+) passed", tests.stdout, re.M)
     return {
         "spec examples": str(len(re.findall(r"```(?:text|refused|traps|exits-\d+)\n", spec))),
         "tests": str(sum(int(n) for n in passed)),
         "gates": str(len(list(D.glob("scripts/*-check.sh")) + list(D.glob("scripts/*-check.py")))),
         "corpus programs": sh("find examples -name '*.fl' | wc -l"),
+        "commits": commit_count(),
+        # The scripts that write files rather than check them. The count names
+        # the claim, because a reader who trusts one wrong number stops
+        # trusting the rest of the document.
+        "generator scripts": str(len(list(D.glob("scripts/*.py")))
+                                 - len(list(D.glob("scripts/*-check.py")))),
         # The directory holds five ports, the generated table and case corpus
         # they read, and the matcher library the soc port was split into. Only
         # the first are ports.

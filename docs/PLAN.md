@@ -33,19 +33,19 @@ The generator comes after because a hand-written x86-64 emitter is the slowest
 part to debug, and by then the tree, the types, and the ABI are all fixed.
 
 Real program porting is last, because it is the only test that a user would
-recognise. Five ports exist, and the sixth stage is still open.
+recognise. Five ports exist, and a sixth port is still open.
 
 ## The stages and their gates
 
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 255 workspace tests, 25 gate scripts | done |
+| 2 | Type checker, negative table | 255 workspace tests, 29 gates | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
 | 6 | Port TypeScript modules | Five ports, each gated byte-for-byte against its original | done |
-| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 22 examples | done |
+| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 24 examples | done |
 | 8 | A bare-metal program a stranger wants to run | `examples/bare/scheduler.fl`, gated host and guest | done |
 | 9 | The adoption documents | Promise, continuity, spec, all counted and gated | done |
 
@@ -74,7 +74,9 @@ TypeScript or JavaScript accepts and that Flint makes impossible to write.
   message and a status, because there is no operating system to unwind to.
 - There are no ambient globals and no library declaration file, because the
   standard library is written in Flint.
-- There is no `while`. The only loop is counted, and both bounds are read once.
+- There are two loops and neither carries an assignment. The counted loop
+  reads both bounds once before the first pass, the lower bound first, and the
+  `while` loop reads its condition once per pass.
 - There is no raw memory. A value is one word, a string is bytes, a record is an
   arena block, and a physical address cannot be named.
 - There are no generics: measured out, because they would collapse 7 of 552
