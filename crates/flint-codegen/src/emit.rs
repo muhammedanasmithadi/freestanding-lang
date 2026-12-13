@@ -4473,24 +4473,6 @@ fn movq_destination(line: &str) -> Option<&str> {
     Some(destination)
 }
 
-fn movq_source(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("movq ")?;
-    let (source, _) = rest.split_once(", ")?;
-    Some(source)
-}
-
-/// The operand a read-modify-write instruction updates, which reads before it
-/// writes.
-fn read_modify_write(line: &str) -> Option<&str> {
-    let rest = line
-        .strip_prefix("addq ")
-        .or_else(|| line.strip_prefix("subq "))
-        .or_else(|| line.strip_prefix("imulq "))
-        .or_else(|| line.strip_prefix("incq "))
-        .or_else(|| line.strip_prefix("decq "))?;
-    Some(rest.split(", ").next()?)
-}
-
 /// A constant reaches a compare through two moves, and a compare takes a
 /// sign-extended immediate in one instruction.
 ///
@@ -4637,14 +4619,6 @@ fn fold_immediate_arith(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)
 /// The opcode of an arithmetic line that takes an immediate.
 fn arith_op(line: &str) -> &str {
     line.trim_start().split(' ').next().unwrap_or("")
-}
-
-/// The destination register an arithmetic line writes.
-fn arith_right(line: &str) -> &str {
-    match line.trim_start().rsplit_once(", ") {
-        Some((_, register)) => register,
-        None => "",
-    }
 }
 
 /// The second load of a pair folds into the arithmetic, because an arithmetic
