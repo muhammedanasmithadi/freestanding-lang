@@ -374,7 +374,10 @@ either is required.
 
 ## Reading a branch
 
-A `match` reads the payload of an option. When a walk has several branches in a
+A `match` reads the payload of an option. It has one absent arm and one present
+arm, and the order the two are written in does not matter. A match with one arm
+is refused, because it would answer for half the values of its subject. When a
+walk has several branches in a
 row, a `let Some` reads one and leaves the path that has none:
 
 ```flint

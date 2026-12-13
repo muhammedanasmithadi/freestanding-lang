@@ -1264,6 +1264,53 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn a_match_needs_one_arm_of_each_kind() {
+    // A match with one arm answers for half the values of its subject, so it
+    // is refused with a diagnostic rather than left to the code generator,
+    // which had nothing to run for the missing case.
+    let (out, status) = check(
+        "matchone",
+        &format!(
+            "{PRELUDE}let present: Option(int) = Some(1);\n\
+             let only = match present {{ Some(v) => v }};\n"
+        ),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_MATCH_ARMS_MISMATCH"), "{out}");
+
+    let (out, status) = check(
+        "matchtwo",
+        &format!(
+            "{PRELUDE}let present: Option(int) = Some(1);\n\
+             let only = match present {{ None => 0, None => 1 }};\n"
+        ),
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(out.contains("E_MATCH_ARMS_MISMATCH"), "{out}");
+}
+
+#[test]
+fn a_match_runs_the_arm_that_matches_whatever_order_the_arms_are_in() {
+    // The order the arms are written in is not part of the language. A match
+    // with the present arm first is the same match.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\n\
+  let present: Option(int) = Some(41);\n\
+  let absent: Option(int) = None;\n\
+  let one = match present {{ Some(v) => v, None => 0 - 1 }};\n\
+  let two = match absent {{ Some(v) => v, None => 0 - 1 }};\n\
+  show(\"present\", one);\n\
+  show(\"absent\", two);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("matchorder", &src);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.contains("present=41"), "{out}");
+    assert!(out.contains("absent=-1"), "{out}");
+}
+
+#[test]
 fn the_conformance_suite_holds_every_boundary_it_states() {
     // The boundaries: the arithmetic limits, the escapes, the nesting depth, the
     // empty cases, and the two ends of a comparison.

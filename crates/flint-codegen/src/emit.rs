@@ -2245,7 +2245,7 @@ impl Emitter<'_> {
                 self.line(&format!("{done}:"));
                 Type::Option(Box::new(inner))
             }
-            Expr::Match { subject, arms, .. } => {
+            Expr::Match { subject, arms, pos } => {
                 // The tag decides the arm, and the payload is bound only in the
                 // present arm, so a body that reads it in the absent arm never
                 // compiles.
@@ -2253,6 +2253,23 @@ impl Emitter<'_> {
                 // word just past the words the subject itself used. An arm runs
                 // above that word, so the present arm can read the block a
                 // second time after the absent arm has finished with it.
+                //
+                // The arms are found by their kind rather than by their place,
+                // because the order they are written in is not part of the
+                // language: a match with the present arm first is the same
+                // match. The checker refuses a match that does not have one arm
+                // of each kind, and this refuses one too rather than reaching
+                // for an arm that is not there.
+                let absent = arms.iter().find(|arm| arm.binding.is_empty());
+                let present = arms.iter().find(|arm| !arm.binding.is_empty());
+                let (Some(absent), Some(present)) = (absent, present) else {
+                    self.error(
+                        CodegenCode::UnknownName,
+                        *pos,
+                        "a match needs one absent arm and one present arm".to_string(),
+                    );
+                    return Type::Never;
+                };
                 let subject_need = need_expr(&self.inlinable, &self.program, subject);
                 let slot = self.temp_slot(depth + subject_need);
                 let _ = self.expr(subject, None, depth);
@@ -2262,9 +2279,9 @@ impl Emitter<'_> {
                 self.line("movq $1, %rcx");
                 self.line("cmpq %rcx, %rax");
 
-                let present = self.label("matchsome");
+                let present_label = self.label("matchsome");
                 let done = self.label("matchend");
-                self.line(&format!("je {present}"));
+                self.line(&format!("je {present_label}"));
                 // A tag of one means a value is present, so the present arm
                 // runs when the comparison matches and the fall-through is the
                 // absent arm.
@@ -2272,10 +2289,10 @@ impl Emitter<'_> {
                 let mut keep = self.scopes.clone();
                 keep.push(HashMap::new());
                 let outer0 = std::mem::replace(&mut self.scopes, keep);
-                let _ = self.expr(&arms[0].body, None, depth + subject_need + 1);
+                let _ = self.expr(&absent.body, None, depth + subject_need + 1);
                 self.scopes = outer0;
                 self.line(&format!("jmp {done}"));
-                self.line(&format!("{present}:"));
+                self.line(&format!("{present_label}:"));
                 let mut scopes = self.scopes.clone();
                 scopes.push(HashMap::new());
                 let outer = std::mem::replace(&mut self.scopes, scopes);
@@ -2292,12 +2309,12 @@ impl Emitter<'_> {
                     offset: self.temp_offset(depth + 1),
                     ty: inner,
                 };
-                let name = arms[1].binding.clone();
+                let name = present.binding.clone();
                 self.scopes
                     .last_mut()
                     .expect("a scope is open")
                     .insert(name, binding);
-                let _ = self.expr(&arms[1].body, None, depth + 2);
+                let _ = self.expr(&present.body, None, depth + 2);
                 self.scopes = outer;
                 self.line(&format!("{done}:"));
                 Type::Never

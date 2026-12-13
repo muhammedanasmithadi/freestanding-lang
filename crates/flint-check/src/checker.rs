@@ -629,6 +629,23 @@ impl Checker {
                     );
                     return Type::Never;
                 };
+                // A match has one absent arm and one present arm, and the order
+                // they are written in does not matter. A match without both of
+                // them answers for half the values of its subject, so it is
+                // refused here rather than left to the code generator, which
+                // would have nothing to run for the missing case.
+                let absent = arms.iter().filter(|arm| arm.binding.is_empty()).count();
+                let present = arms.iter().filter(|arm| !arm.binding.is_empty()).count();
+                if absent != 1 || present != 1 {
+                    self.diag(
+                        Code::MatchArmsMismatch,
+                        format!(
+                            "a match needs one absent arm and one present arm, found {absent} absent and {present} present"
+                        ),
+                        *pos,
+                    );
+                    return Type::Never;
+                }
                 let mut result = Type::Never;
                 for arm in arms {
                     // The arm sees every scope the match saw, plus one of its

@@ -40,7 +40,7 @@ recognise. Five ports exist, and the sixth stage is still open.
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 251 workspace tests, 25 gate scripts | done |
+| 2 | Type checker, negative table | 253 workspace tests, 25 gate scripts | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |

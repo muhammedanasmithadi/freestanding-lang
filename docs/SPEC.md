@@ -821,6 +821,13 @@ expression is a record literal and not a block, so a `let` initialiser that
 begins with a brace is read as a record and the parser expects a field name;
 an `if` is the way an expression answers a choice.
 
+A `match` has one absent arm and one present arm, and the order they are
+written in does not matter. A match without both of them answers for half the
+values of its subject, so it is refused: a program that writes one arm has
+written half a match, and the compiler says so instead of guessing which half
+it meant. The present arm binds the payload, and the absent arm binds nothing,
+so a body that reads the payload in the absent arm does not compile.
+
 **Types.**
 
 ```

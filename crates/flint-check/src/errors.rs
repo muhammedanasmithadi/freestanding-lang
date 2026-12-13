@@ -44,6 +44,8 @@ pub enum Code {
     IndexNotAnInt,
     /// Two elements of one array literal with different types.
     ArrayElementTypeMismatch,
+    /// A match that does not have one absent arm and one present arm.
+    MatchArmsMismatch,
     /// A field the record type does not declare.
     RecordExtraField,
     /// A field the record type declares and the literal leaves out.
@@ -101,6 +103,7 @@ impl Code {
             Code::IndexNotOnArray => "E_INDEX_NOT_ON_ARRAY",
             Code::IndexNotAnInt => "E_INDEX_NOT_AN_INT",
             Code::ArrayElementTypeMismatch => "E_ARRAY_ELEMENT_TYPE_MISMATCH",
+            Code::MatchArmsMismatch => "E_MATCH_ARMS_MISMATCH",
         }
     }
 }
@@ -156,6 +159,7 @@ mod tests {
         Code::IndexNotOnArray,
         Code::IndexNotAnInt,
         Code::ArrayElementTypeMismatch,
+        Code::MatchArmsMismatch,
     ];
 
     #[test]
