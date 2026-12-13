@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 90 commits, 255 tests, 28 gates, 97 programs. Five programs are ported
+Status: 108 commits, 255 tests, 29 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -913,11 +913,27 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/spec-check.py` | 31 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 8 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
+| `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |
 
 Each exits nonzero when a probe fails, which was verified by breaking one
 expectation on purpose and watching the gate report `19/22 clean`.
 
-**The gates match `*-check.sh` and `*-check.py`.** The other eleven `.py` files in
+`scripts/fuzz-check.sh` is the only gate that writes its own programs. Two
+generators build them: one over expression trees with a trap in every corner,
+one over statements with loops, records, arrays, strings, `match`, and asserts.
+An interpreter in Python reads the same tree with the language's own rules, and
+the compiled program's bytes are compared with the interpreter's, byte for byte.
+A program that traps must trap with the message the runtime prints and the
+status 134. The seeds are fixed, so a disagreement is the same disagreement on
+the next run and can be read.
+
+The fuzzer was validated by breaking the compiler on purpose. A loop that read
+its upper bound before its lower bound, an index check one comparison short,
+and a `match` that ran the present arm's body for the absent one were each
+caught inside 120 programs. The first attempt at the bound order was caught by
+neither the corpus nor the hand-written gates, which is why the fuzzer exists.
+
+**The gates match `*-check.sh` and `*-check.py`.** The other twelve `.py` files in
 `scripts/` are generators, and running them rewrites 34 programs under
 `examples/codegen/` plus the two generated tables. An automation that walks
 `scripts/*.py` instead of `scripts/*-check.py` mangles 96 programs and still
