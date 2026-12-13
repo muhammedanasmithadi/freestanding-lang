@@ -171,8 +171,32 @@ These are named so nobody has to find them by reading the code.
   bump-allocated with exactly `count` words, so a push has no spare to write
   into. The hatch needs a capacity-carrying block, which is a 1.0 by the promise
   in `docs/COMPATIBILITY.md`, and the gate above is what it lands against.
+
+  **Authorized on 2026-12-14**, in that shape and no other: one accumulator,
+  single-owner, frozen into an ordinary immutable block once. Ordinary `let`
+  bindings, records, and blocks stay immutable, and there is no assignment
+  expression. The single-owner rule is the checker's to hold, because Flint has
+  no linear types: the checker refuses to alias an accumulator, to store one in
+  a record or an array, to pass one to a function, and to use one after it has
+  been frozen. The runtime carries a frozen flag that traps on a use the
+  checker should already have refused.
+
+  The arena cannot give a block room to grow — it is a bump allocator with no
+  free — so a push that outgrows the capacity allocates a new region and
+  copies, and the old region stays spent. Doubling the capacity keeps the
+  number of copies logarithmic and holds the waste under one final region's
+  worth.
 - **A typed volatile word at a fixed address.**
   This is the door into freestanding machine programming: Rust for Linux, Zephyr,
   FreeRTOS, and 554 Zig OS repos all need it before line ten.
+
+  **Authorized on 2026-12-14**: a guest-only typed volatile word at
+  compiler-approved fixed MMIO addresses, starting with one 64-bit register.
+  The checker refuses a conversion to `int`, refuses ordinary equality, and
+  refuses an address that is not on the approved list. Every access is a fresh
+  load or store and is never folded, because a register can change while the
+  program does not. A hosted build refuses the program rather than pretending
+  the write happened, and a guest fault becomes Flint's status 134 instead of
+  the loader's own error.
 - **A sixth port.** The ports are what find the bugs the unit tests certify
   green.

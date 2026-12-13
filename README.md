@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 112 commits, 255 tests, 30 gates, 97 programs. Five programs are ported
+Status: 113 commits, 255 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -78,6 +78,8 @@ See `docs/memory-models.md` for the measured behavior of each model.
 | Compiler structure | chibicc structure, rewritten | Its x86-64 code generator is the part worth reusing. Its C grammar is not. |
 | Host language | Rust | Already installed. Memory safety while the compiler itself is written. |
 | Memory model | Arena allocation, immutable values | No cycles are possible, so no collector and no reference counting are needed at all. |
+| Mutation | One counted-loop accumulator, and no assignment | The measured wall is 500 items: `block_append` answers a new block, so building `n` elements allocates `1 + 2 + ... + n` words. A capacity-carrying accumulator is Clojure's `transient` shape, and one owner freezes it into an ordinary block. |
+| Raw memory | A guest-only typed volatile word at an approved address | The port bridge reaches port-mapped devices and not a memory-mapped register. One allowlisted 64-bit MMIO register leaves a physical address un-nameable by the program. |
 | Syntax | TypeScript-like | Familiar tokens, sound semantics, and the shape names its meaning. |
 | Bare-metal test rig | KVM loader reading the guest serial port | `/dev/kvm` is available, so QEMU is not needed. |
 
