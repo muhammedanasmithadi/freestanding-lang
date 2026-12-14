@@ -3206,16 +3206,20 @@ impl Emitter<'_> {
 
         // A negative index as an unsigned number is enormous, so one unsigned
         // comparison refuses both ends at once.
+        //
+        // The pair's base waits in a register across the compare and the read,
+        // and the index waits in another, so the length is read through the
+        // base rather than loaded into a register of its own and each of the
+        // two spilled words is read once rather than twice. The comparison
+        // keeps the same two operands and the same branch, only in the other
+        // register order, so the unsigned test means the same thing.
+        self.line(&format!("movq {index_slot}, %rcx"));
         self.line(&format!("movq {pair_slot}, %rax"));
-        self.line("movq 8(%rax), %rcx");
-        self.line(&format!("movq {index_slot}, %rax"));
-        self.line("cmpq %rcx, %rax");
+        self.line("cmpq 8(%rax), %rcx");
         let trap = self.label("indexoob");
         self.line(&format!("jae {trap}"));
-        self.line(&format!("movq {pair_slot}, %rcx"));
-        self.line("movq 0(%rcx), %rcx");
-        self.line(&format!("movq {index_slot}, %rax"));
-        self.line("movq (%rcx,%rax,8), %rax");
+        self.line("movq 0(%rax), %rax");
+        self.line("movq (%rax,%rcx,8), %rax");
         let done = self.label("indexdone");
         self.line(&format!("jmp {done}"));
         self.line(&format!("{trap}:"));
