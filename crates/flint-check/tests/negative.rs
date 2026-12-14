@@ -50,6 +50,41 @@ const NEGATIVE_CASES: &[Case] = &[
         why: "the parameter names a type that does not exist",
     },
     Case {
+        src: "let acc: transient(int) = flint_rt_transient_new();\nlet other = acc;",
+        code: Code::TransientAliased,
+        line: 2,
+        col: 13,
+        why: "a second name for an accumulator is two owners for one block",
+    },
+    Case {
+        src: "let acc: transient(int) = flint_rt_transient_new();\nlet grown = flint_rt_transient_push(acc, 1);\nlet more = flint_rt_transient_push(acc, 2);",
+        code: Code::TransientConsumed,
+        line: 3,
+        col: 36,
+        why: "a read of an accumulator a push already spent",
+    },
+    Case {
+        src: "fn make(): transient(int) { return flint_rt_transient_new(); }",
+        code: Code::TransientNotStorable,
+        line: 1,
+        col: 27,
+        why: "a function may not answer with an accumulator",
+    },
+    Case {
+        src: "type Box = { acc: transient(int) };",
+        code: Code::TransientNotStorable,
+        line: 1,
+        col: 19,
+        why: "a record may not hold an accumulator in a field",
+    },
+    Case {
+        src: "let acc: transient(int) = flint_rt_transient_new();\nlet xs: [transient(int)] = [acc];",
+        code: Code::TransientNotStorable,
+        line: 2,
+        col: 10,
+        why: "a block may not hold an accumulator in an element",
+    },
+    Case {
         src: "let a = if 1 { 2 } else { 3 };",
         code: Code::ConditionNotBool,
         line: 1,
@@ -304,6 +339,9 @@ fn the_table_covers_every_code_the_checker_can_report() {
         Code::ArgumentTypeMismatch,
         Code::ReturnTypeMismatch,
         Code::BranchTypeMismatch,
+        Code::TransientAliased,
+        Code::TransientConsumed,
+        Code::TransientNotStorable,
     ];
     for code in ALL_CODES {
         assert!(

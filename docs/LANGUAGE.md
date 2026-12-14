@@ -790,7 +790,7 @@ exhaustion rather than walking into whatever memory sits below.
 ## The type matrix
 
 `scripts/matrix-check.sh` probes every ordered pair of types, once each, on the
-host and on a guest. 156 pairs, 145 refused, 11 ran. The eleven that run are
+host and on a guest. 182 pairs, 171 refused, 11 ran. The eleven that run are
 `never`, which is deliberate: a runtime declaration spells `never` for a parameter
 the runtime moves without reading, and `[never]` for a block it only counts. The
 rule that lets either accept any type is the same one an error needs.

@@ -4,13 +4,13 @@ A language with TypeScript-shaped syntax that compiles ahead of time to
 freestanding x86-64 machine code with no operating system and no libc under it.
 **Its specification is a test**: every rule in `docs/SPEC.md` is a program that
 compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
-all 25 of them on every commit. A rule that stops holding fails a gate instead of
+all 27 of them on every commit. A rule that stops holding fails a gate instead of
 quietly becoming false, which is the one thing no other language's spec does.
 
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 119 commits, 268 tests, 30 gates, 97 programs. Five programs are ported
+Status: 120 commits, 277 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-268 tests pass, `cargo clippy` is clean across all targets, and
+277 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -848,12 +848,12 @@ one computed value saw neither.
 ## The type matrix
 
 `scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
-one question: can a value of the first be used where the second belongs? 156
+one question: can a value of the first be used where the second belongs? 182
 pairs, and each probe runs on the host *and* boots on a guest.
 
 | Result | Count |
 |---|---|
-| Refused at compile time | 145 |
+| Refused at compile time | 171 |
 | Ran, host and guest agreeing | 11 |
 
 The eleven are `never`, and they are deliberate. A value whose type failed to
@@ -907,6 +907,44 @@ Shadowing does not leak. A name bound inside an if arm or a match arm is gone
 when the arm ends, which is the aliasing question, and it is answered by the
 compiler rather than by a runtime check.
 
+## The one thing that grows
+
+The language says nothing changes except a loop counter, which the program cannot
+name or write. The one thing that *grows* is an accumulator, and it grows the way
+Clojure's transient does: created empty, filled one value at a time by a call that
+spends the accumulator it was given and answers a fuller one, and frozen into an
+ordinary immutable block once.
+
+```flint
+fn build(n: int, i: int, acc: transient(int)): [int] {
+    if (i >= n) {
+        return flint_rt_transient_freeze(acc);
+    }
+    return build(n, i + 1, flint_rt_transient_push(acc, i));
+}
+```
+
+The accumulator never leaves the function. It travels as a parameter and is
+frozen at the bottom, and the answer that comes back up is an ordinary block, so
+a program that read the block read a value it cannot be changed under.
+
+One owner, because two owners of a block under construction is the bug this hatch
+must not have. The checker holds the rule: a read of an accumulator in any
+position that is not a hand-off is `E_TRANSIENT_ALIASED`, a read after the
+hand-off is `E_TRANSIENT_CONSUMED`, and an accumulator in a return type, a record
+field, or a block element is `E_TRANSIENT_NOT_STORABLE`. The runtime holds the
+second line, for a program that hands the same accumulator on twice down two
+paths: a push answers a new cell and marks the one it was given spent, so the
+second hand-off traps with status 134 rather than writing into another owner's
+elements.
+
+The wall this opens was measured before it was opened. `block_append` answers a
+new block, so building `n` elements one at a time allocates `1 + 2 + ... + n`
+words and the arena runs out between 500 and 600. An accumulator carries a
+capacity, so a push that fits writes into the buffer it already has and one that
+does not takes a buffer of twice the capacity and copies. A build of 600 costs
+35,600 bytes of the megabyte, where the append build cannot reach 600 at all.
+
 ## The printer's own bar
 
 `scripts/roundtrip-check.sh` prints every Flint program in the corpus, prints the
@@ -929,9 +967,9 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/corpus-check.py` | 97 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
-| `scripts/safety-audit-check.py` | 30 | Every escape the language forbids, each classified refused, trapped, or silent |
-| `scripts/arena-check.py` | 7 | The measured wall: a block built one element at a time holds 500 and cannot hold 600 |
-| `scripts/spec-check.py` | 25 | Every example in `docs/SPEC.md`, executed against the compiler |
+| `scripts/safety-audit-check.py` | 39 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 500 and cannot hold 600, and the accumulator holds what it cannot |
+| `scripts/spec-check.py` | 27 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 2 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016, booted by the debug loader and by the release one |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |

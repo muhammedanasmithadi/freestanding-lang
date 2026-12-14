@@ -104,9 +104,29 @@ main();
 ## 2. Types
 
 A type is one of: `int`, `float`, `bool`, `string`, `unit`, `never`,
-`Option(T)`, `[T]`, `{ ... }`, a function type `(T, ...) => T`, or a declared
-alias. There is no `any`, no union except `Option`, no intersection, and no
-implicit conversion between any two of them.
+`Option(T)`, `[T]`, `transient(T)`, `{ ... }`, a function type `(T, ...) => T`,
+or a declared alias. There is no `any`, no union except `Option`, no
+intersection, and no implicit conversion between any two of them.
+
+`transient(T)` is an **accumulator**: a block under construction, with a length
+that grows and a capacity it grows into. It is created empty, filled one value
+at a time by a call that spends the accumulator it was given and answers a
+fuller one, and turned into an ordinary block by a freeze. It is the one hatch
+in a language with no assignment, and its shape is a function's parameter rather
+than a variable a program writes to.
+
+**One owner.** An accumulator is read exactly once: by the call that pushes it or
+freezes it, or by the function that takes it over. Every other read is a second
+name for one block under construction, which is refused with
+`E_TRANSIENT_ALIASED`. A read after the hand-off is refused with
+`E_TRANSIENT_CONSUMED`. An accumulator may not be a function's return type, a
+record's field, or a block's element, which is `E_TRANSIENT_NOT_STORABLE`:
+those are positions whose owner is not the one that pushes.
+
+The rule is the checker's, not the type system's, because the language has no
+linear types. The runtime holds the second line: a push answers a new cell and
+marks the one it was given spent, so a hand-off that reached the runtime twice
+traps rather than writing into another owner's elements.
 
 `never` is the bottom type. It arises in an unreachable branch and in a
 subexpression that failed to check. A program may not write it in a signature;
@@ -188,6 +208,15 @@ The reason a mutating push does not fix it is also measured: a block's values ar
 bump-allocated with exactly `count` words, so there is no spare word to write
 into. Removing the wall takes a capacity-carrying block, which is a
 representation change.
+
+The hatch that takes it is `transient(T)`. An accumulator is a cell of four
+words - the elements, the length, the capacity, and the state - and a push that
+fits in the capacity shares the buffer, so the bytes a build costs are one cell
+per push, one buffer per doubling, and the pair the freeze answers.
+`scripts/arena-check.py` measures both halves against the same sizes: the append
+build holds 500 and traps at 600, and the accumulator build answers 600, 1000,
+and 2000. A freeze shares the elements rather than copying them, because the
+cell it consumed is spent and nothing can write them again.
 
 Records' fields are laid out in **name order**, sorted by field name, not in
 declaration order. Two record types that name the same fields in different
@@ -282,6 +311,70 @@ main();
 ```text
 bcd
 abcdef
+```
+
+### Example 3.4 — an accumulator builds a block the wall used to refuse
+
+The measured wall is between 500 and 600 elements for a block built one at a
+time, because every step answers a new block and copies the old one. The build
+below answers six hundred, because the accumulator widens instead of rebuilding.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn flint_rt_block_len(b: [int]): int {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn build(n: int, i: int, acc: transient(int)): [int] {
+    if (i >= n) {
+        return flint_rt_transient_freeze(acc);
+    };
+    return build(n, i + 1, flint_rt_transient_push(acc, i));
+}
+fn main(): unit {
+    let xs: [int] = build(600, 0, flint_rt_transient_new());
+    flint_rt_put_i64(flint_rt_block_len(xs));
+    nl();
+    flint_rt_put_i64((xs)[0]);
+    nl();
+    flint_rt_put_i64((xs)[599]);
+    nl();
+}
+main();
+```
+
+```text
+600
+0
+599
+```
+
+---
+
+### Example 3.5 — a second name for one accumulator is refused
+
+The one-owner rule, and the code it reports. The program below reads the
+accumulator in a position that is not a hand-off, which is a second name for a
+block under construction, and the checker refuses it rather than the runtime.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    let acc: transient(int) = flint_rt_transient_new();
+    let acc2 = flint_rt_transient_push(acc, 1);
+    let xs: [int] = flint_rt_transient_freeze(acc2);
+    flint_rt_put_i64(flint_rt_block_len(xs));
+    nl();
+    let acc3 = flint_rt_transient_push(acc, 2);
+    flint_rt_put_i64(flint_rt_block_len(flint_rt_transient_freeze(acc3)));
+    nl();
+}
+main();
+```
+
+```refused
+E_TRANSIENT_CONSUMED main.fl:10,40: `acc` holds an accumulator that was already handed on
 ```
 
 ---
@@ -399,6 +492,7 @@ refusals — which is how `spec-check.py` lost a cycle's diagnostic for one run.
 | A string index outside the string | `flint: index out of range` |
 | An arena allocation that does not fit | `flint: the arena is exhausted` |
 | A recursion deeper than the stack floor | `flint: the stack is exhausted` |
+| A hand-off to an accumulator that is not live | `flint: the accumulator was already handed on` |
 | An assert whose condition is false | `flint: assertion failed: <message>` |
 
 The status is part of the definition because a caller distinguishes a trap from
@@ -711,6 +805,14 @@ program's, because a rebuild that walks a block needs a start index and the inde
 that was searched for is not the index the walk starts at: passing the wrong one
 drops every element before it and answers a plausible number.
 
+**The accumulator.** `transient_new`, `transient_push`, `transient_freeze`. The
+table spells their shapes with an element type of `never`, because the element
+type is the program's and the runtime moves the words without looking, so the
+checker answers a call from the annotation its position carries, from the
+accumulator it was given, or from the value it pushes. A *declaration* of one of
+the three is refused: no shape a program spells can disagree with a shape the
+checker computed.
+
 ### Example 7.1 — a bridge symbol needs no declaration, and a declaration is checked
 
 The first call compiles without a declaration. The second declares the same
@@ -871,6 +973,7 @@ so a body that reads the payload in the absent arm does not compile.
 
 ```
 type        ::= "int" | "float" | "bool" | "string" | "unit" | "never"
+              | "transient" "(" type ")"
               | name                                    a declared alias
               | "Option" "(" type ")"
               | "[" type "]"

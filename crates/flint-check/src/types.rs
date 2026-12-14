@@ -26,6 +26,11 @@ pub enum Type {
     /// A fixed block of values in the arena, with a length the reader checks.
     /// Every value is one word, so every element is eight bytes wide.
     Array(Box<Type>),
+    /// A block under construction, with a length that grows and a capacity it
+    /// grows into. One owner holds it at a time, and a freeze turns it into an
+    /// ordinary block. It is not a value a program can store: no return type,
+    /// no record field, and no block element is one.
+    Transient(Box<Type>),
     /// An exact record. Two record types are equal when they name the same
     /// fields with the same types, in any order.
     Record(Vec<RecordField>),
@@ -87,6 +92,7 @@ impl PartialEq for Type {
             (Type::Alias { name: a, .. }, Type::Alias { name: b, .. }) => a == b,
             (Type::Option(a), Type::Option(b)) => a == b,
             (Type::Array(a), Type::Array(b)) => a == b,
+            (Type::Transient(a), Type::Transient(b)) => a == b,
             (Type::Fn(params_a, ret_a), Type::Fn(params_b, ret_b)) => {
                 params_a == params_b && ret_a == ret_b
             }
@@ -155,7 +161,9 @@ pub fn alias(name: &str, shape: Type) -> Type {
 fn refers_to_self(ty: &Type, name: &str) -> bool {
     match ty {
         Type::Alias { name: open, .. } => open == name,
-        Type::Array(inner) | Type::Option(inner) => refers_to_self(inner, name),
+        Type::Array(inner) | Type::Option(inner) | Type::Transient(inner) => {
+            refers_to_self(inner, name)
+        }
         Type::Fn(params, ret) => {
             params.iter().any(|param| refers_to_self(param, name)) || refers_to_self(ret, name)
         }
@@ -173,6 +181,9 @@ fn replace_named(ty: &Type, name: &str, replacement: &Type) -> Type {
         Type::Alias { name: open, .. } if open == name => replacement.clone(),
         Type::Array(inner) => Type::Array(Box::new(replace_named(inner, name, replacement))),
         Type::Option(inner) => Type::Option(Box::new(replace_named(inner, name, replacement))),
+        Type::Transient(inner) => {
+            Type::Transient(Box::new(replace_named(inner, name, replacement)))
+        }
         Type::Fn(params, ret) => Type::function(
             params
                 .iter()
@@ -265,6 +276,13 @@ impl Type {
             }
             (Type::Array(a), Type::Array(b)) => Self::assignable(a, b),
             (Type::Option(a), Type::Option(b)) => Self::assignable(a, b),
+            // An accumulator is one owner's, and its element type is the
+            // boundary. No `never` wildcard travels here, unlike a block's,
+            // because a callee whose parameter is `transient(int)` must not
+            // be handed an accumulator whose elements are strings, and a
+            // block's wildcard exists for words the runtime moves without
+            // reading rather than for values it hands on.
+            (Type::Transient(a), Type::Transient(b)) => a == b,
             (Type::Fn(params_a, ret_a), Type::Fn(params_b, ret_b)) => {
                 params_a.len() == params_b.len()
                     && params_a
@@ -311,6 +329,7 @@ impl fmt::Display for Type {
             // type can be copied back into a program.
             Type::Option(inner) => write!(f, "Option({inner})"),
             Type::Array(inner) => write!(f, "[{inner}]"),
+            Type::Transient(inner) => write!(f, "transient({inner})"),
             // A diagnostic that names an alias prints the name the program
             // wrote, so the message can be copied back into the source.
             Type::Alias { name, .. } => write!(f, "{name}"),

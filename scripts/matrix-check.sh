@@ -66,6 +66,12 @@ VALUES = {
     "{ a: int }": "{ a: 1 }",
     "{ a: int, b: int }": "{ a: 1, b: 2 }",
     "(int) => int": "id",
+    # An accumulator holds nothing until a push says what it holds, so the
+    # expression that names one is the call that starts it. Every pair it
+    # takes part in is closed twice over: a read of one in any position that
+    # is not a hand-off is refused, and no value of any other type is an
+    # accumulator.
+    "transient(int)": "flint_rt_transient_new()",
 }
 
 PRELUDE = "\n".join([

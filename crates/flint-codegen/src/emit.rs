@@ -181,6 +181,27 @@ const BRIDGE: &[(&str, Bridge)] = &[
             ret: "int",
         },
     ),
+(
+        "flint_rt_transient_new",
+        Bridge {
+            params: &[],
+            ret: "transient(never)",
+        },
+    ),
+    (
+        "flint_rt_transient_push",
+        Bridge {
+            params: &["transient(never)", "never"],
+            ret: "transient(never)",
+        },
+    ),
+    (
+        "flint_rt_transient_freeze",
+        Bridge {
+            params: &["transient(never)"],
+            ret: "[never]",
+        },
+    ),
     (
         "flint_rt_block_append",
         Bridge {
@@ -1509,6 +1530,9 @@ fn resolve_pure_free(ty: &TypeExpr, aliases: &HashMap<String, Type>) -> Type {
     match ty {
         TypeExpr::Array { inner, .. } => Type::Array(Box::new(resolve_pure_free(inner, aliases))),
         TypeExpr::Option { inner, .. } => Type::Option(Box::new(resolve_pure_free(inner, aliases))),
+        TypeExpr::Transient { inner, .. } => {
+            Type::Transient(Box::new(resolve_pure_free(inner, aliases)))
+        }
         TypeExpr::Name { name, .. } => match builtin_type(name) {
             Some(builtin) => builtin,
             None => aliases.get(name).cloned().unwrap_or(Type::Never),
@@ -3898,6 +3922,9 @@ impl Emitter<'_> {
         match ty {
             TypeExpr::Array { inner, .. } => Type::Array(Box::new(self.resolve(inner, report))),
             TypeExpr::Option { inner, .. } => Type::Option(Box::new(self.resolve(inner, report))),
+            TypeExpr::Transient { inner, .. } => {
+                Type::Transient(Box::new(self.resolve(inner, report)))
+            }
             TypeExpr::Name { name, pos } => match self.builtin(name) {
                 Some(builtin) => builtin,
                 None if self.resolving.iter().any(|open| open == name) => {

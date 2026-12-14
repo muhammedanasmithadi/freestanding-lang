@@ -71,6 +71,16 @@ pub enum Code {
     RuntimeSignatureMismatch,
     /// The two branches of an `if` have different types.
     BranchTypeMismatch,
+    /// An accumulator read twice, which is two owners for one block under
+    /// construction. Only the call that pushes or freezes it may read it.
+    TransientAliased,
+    /// An accumulator read after it was handed on by a push or a freeze. The
+    /// cell it named is spent, so the read has nothing behind it.
+    TransientConsumed,
+    /// An accumulator where a program cannot hold one: a function's return
+    /// type, a record's field, or a block's element. The one-owner rule cannot
+    /// hold across those, so the type is refused where it would travel.
+    TransientNotStorable,
 }
 
 impl Code {
@@ -104,6 +114,9 @@ impl Code {
             Code::IndexNotAnInt => "E_INDEX_NOT_AN_INT",
             Code::ArrayElementTypeMismatch => "E_ARRAY_ELEMENT_TYPE_MISMATCH",
             Code::MatchArmsMismatch => "E_MATCH_ARMS_MISMATCH",
+            Code::TransientAliased => "E_TRANSIENT_ALIASED",
+            Code::TransientConsumed => "E_TRANSIENT_CONSUMED",
+            Code::TransientNotStorable => "E_TRANSIENT_NOT_STORABLE",
         }
     }
 }

@@ -436,6 +436,11 @@ impl Printer {
                 self.type_expr(inner);
                 self.out.push(']');
             }
+            TypeExpr::Transient { inner, .. } => {
+                self.out.push_str("transient(");
+                self.type_expr(inner);
+                self.out.push(')');
+            }
             TypeExpr::Record { fields, .. } => {
                 self.out.push_str("{ ");
                 for (index, field) in fields.iter().enumerate() {

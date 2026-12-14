@@ -24,6 +24,13 @@ The gate also proves the other half: a block built with `block_append` answers a
 new block and leaves the one it was given alone. When the hatch lands, that
 property must survive it.
 
+The hatch is the counted-loop accumulator: a capacity-carrying block a program
+pushes into and freezes. The wall moves because an accumulator widens by
+doubling instead of rebuilding, so the bytes it costs are one cell per push, one
+buffer per doubling, and the pair the freeze answers. Measured, a build of 600
+costs 35,600 bytes of the megabyte, and a build of 1000 costs 48,400, where
+`block_append` cannot reach 600 at all.
+
 Exit codes
   0  the wall stands where it is measured to, and append still answers a new block
   1  a case disagrees with the measured answer
@@ -46,6 +53,12 @@ CASES = [
     (1000, "trapped"),
 ]
 
+# The same sizes, built with the accumulator the hatch opens. The ordinary
+# append cannot hold 600, so every size here is one the append refuses. The
+# ceiling here is the guest stack rather than the arena, because a build is a
+# recursion and one frame is a few dozen bytes of the quarter megabyte.
+ACCUMULATOR_CASES = [(600, "ok"), (1000, "ok"), (2000, "ok")]
+
 PROGRAM = """
 fn flint_rt_put_byte(b: int): unit {}
 fn flint_rt_put_i64(v: int): unit {}
@@ -60,6 +73,30 @@ fn build(n: int, i: int, acc: [int]): [int] {
 }
 fn main(): unit {
     let got: [int] = build({n}, 0, []);
+    flint_rt_put_i64(flint_rt_block_len(got));
+    nl();
+    flint_rt_put_i64((got)[{n} - 1]);
+    nl();
+}
+main();
+"""
+
+# A block built by the accumulator the hatch opens. The bounds read and the
+# length answer are the append program's, so the two answers are comparable
+# size for size.
+ACCUMULATOR = """
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn flint_rt_block_len(b: [int]): int {}
+fn build(n: int, i: int, acc: transient(int)): [int] {
+    if i >= n {
+        return flint_rt_transient_freeze(acc);
+    };
+    return build(n, i + 1, flint_rt_transient_push(acc, i));
+}
+fn main(): unit {
+    let got: [int] = build({n}, 0, flint_rt_transient_new());
     flint_rt_put_i64(flint_rt_block_len(got));
     nl();
     flint_rt_put_i64((got)[{n} - 1]);
@@ -128,6 +165,18 @@ def main() -> int:
     for size, why in bad:
         print(f"FAIL {size}: {why}")
 
+    built = trapped_by_append = 0
+    for size, want in ACCUMULATOR_CASES:
+        code, out, err = run(
+            ACCUMULATOR.replace(chr(123)+"n"+chr(125), str(size)), work, f"acc_{size}.fl"
+        )
+        answered = code == 0 and out.rstrip("\n") == f"{size}\n{size - 1}"
+        if answered:
+            built += 1
+        else:
+            bad.append((size, f"the accumulator should answer {size}, and gave exit {code} {out.strip()[:40]}"))
+    print(f"built by accumulator: {built} sizes answer, where append cannot hold 600")
+
     code, out, err = run(UNTOUCHED, work, "untouched.fl")
     if code == 0 and out.rstrip("\n") == UNTOUCHED_WANT:
         print("append is pure    : a new block, and the given one untouched")
@@ -143,6 +192,8 @@ def main() -> int:
         return 1
     print(f"the wall stands: a block built one element at a time holds 500 and")
     print("cannot hold 600, and append still answers a new block")
+    print("the hatch holds: the same build by accumulator answers 600, 1000, and")
+    print("2000, because it widens by doubling instead of rebuilding")
     return 0
 
 

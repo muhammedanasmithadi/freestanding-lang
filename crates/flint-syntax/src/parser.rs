@@ -420,6 +420,19 @@ impl Parser {
                         pos,
                     });
                 }
+                // The accumulator names what its elements hold, so it spells
+                // its inner type the same way the option does. A name with no
+                // parenthesis after it is an ordinary alias name, so a program
+                // that spells `transient` on its own means what it wrote.
+                if name == "transient" && self.at(Tok::LParen) {
+                    self.bump();
+                    let inner = self.parse_type()?;
+                    self.expect(Tok::RParen, "')'")?;
+                    return Ok(TypeExpr::Transient {
+                        inner: Box::new(inner),
+                        pos,
+                    });
+                }
                 Ok(TypeExpr::Name { name, pos })
             }
             Tok::LBrace => {

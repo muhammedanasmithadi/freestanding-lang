@@ -40,12 +40,12 @@ recognise. Five ports exist, and a sixth port is still open.
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 268 workspace tests, 30 gates | done |
+| 2 | Type checker, negative table | 277 workspace tests, 30 gates | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
 | 6 | Port TypeScript modules | Five ports, each gated byte-for-byte against its original | done |
-| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 25 examples | done |
+| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 27 examples | done |
 | 8 | A bare-metal program a stranger wants to run | `examples/bare/scheduler.fl`, gated host and guest | done |
 | 9 | The adoption documents | Promise, continuity, spec, all counted and gated | done |
 
@@ -159,33 +159,23 @@ that forbids a construct and one that lints it.
 
 These are named so nobody has to find them by reading the code.
 
-- **A counted-loop accumulator**, and the case for it is measured rather than
-  argued. `scripts/arena-check.py` shows a block built one element at a time holds
-  500 and cannot hold 600, because `block_append` answers a new block and building
-  `n` elements allocates `1 + 2 + ... + n` words. Every no-mutation language added
-  one, for one reason: building a value across iterations. The shape is Clojure's
-  `transient`/`conj!`/`persistent!` — O(1) in and out, same code shape, un-leakable
-  by construction.
+- **A counted-loop accumulator.** Landed in the shape authorized on 2026-12-14
+  and no other: `transient(T)`, created empty, filled by a push that spends the
+  accumulator it was given, and frozen into an ordinary block by a freeze that
+  shares the elements. The single-owner rule is the checker's, because Flint has
+  no linear types, and the runtime carries the second line: a push answers a new
+  cell and marks the one it was given spent, so a hand-off that reached the
+  runtime twice traps with `flint: the accumulator was already handed on` and
+  status 134.
 
-  It is not a patch, and the reason is representation: a block's values are
-  bump-allocated with exactly `count` words, so a push has no spare to write
-  into. The hatch needs a capacity-carrying block, which is a 1.0 by the promise
-  in `docs/COMPATIBILITY.md`, and the gate above is what it lands against.
-
-  **Authorized on 2026-12-14**, in that shape and no other: one accumulator,
-  single-owner, frozen into an ordinary immutable block once. Ordinary `let`
-  bindings, records, and blocks stay immutable, and there is no assignment
-  expression. The single-owner rule is the checker's to hold, because Flint has
-  no linear types: the checker refuses to alias an accumulator, to store one in
-  a record or an array, to pass one to a function, and to use one after it has
-  been frozen. The runtime carries a frozen flag that traps on a use the
-  checker should already have refused.
-
-  The arena cannot give a block room to grow — it is a bump allocator with no
-  free — so a push that outgrows the capacity allocates a new region and
-  copies, and the old region stays spent. Doubling the capacity keeps the
-  number of copies logarithmic and holds the waste under one final region's
-  worth.
+  Measured: `scripts/arena-check.py` proves the wall for the append build (500
+  answers, 600 traps) and the same sizes through the accumulator (600, 1000, and
+  2000 answer). A build of 600 costs 35,600 bytes of the megabyte -- one cell of
+  thirty-two bytes, 600 of them for the pushes, the buffers the doublings
+  allocated, and the pair the freeze answers -- and a build of 1000 costs 48,400.
+  `scripts/matrix-check.sh` grew from 156 to 182 pairs, all 26 of the new ones
+  closed. The corpus does not move: the assembly for all 96 corpus programs that
+  compile is byte for byte the same before and after.
 - **A typed volatile word at a fixed address.**
   This is the door into freestanding machine programming: Rust for Linux, Zephyr,
   FreeRTOS, and 554 Zig OS repos all need it before line ten.

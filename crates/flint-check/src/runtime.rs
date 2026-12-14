@@ -242,6 +242,27 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["int"],
         ret: "string",
     },
+    // The accumulator a program fills one value at a time and freezes into an
+    // ordinary block. The table spells an element type of `never` because the
+    // element type is the program's: the checker reads it from the
+    // annotation, the accumulator, or the pushed value, and answers with the
+    // precise type. The declarations are refused for the same reason, so a
+    // program's own spelling cannot disagree with the runtime's move.
+    Runtime {
+        symbol: "flint_rt_transient_new",
+        params: &[],
+        ret: "transient(never)",
+    },
+    Runtime {
+        symbol: "flint_rt_transient_push",
+        params: &["transient(never)", "never"],
+        ret: "transient(never)",
+    },
+    Runtime {
+        symbol: "flint_rt_transient_freeze",
+        params: &["transient(never)"],
+        ret: "[never]",
+    },
     Runtime {
         symbol: "flint_rt_str_split",
         params: &["string", "string"],
@@ -296,6 +317,9 @@ fn resolve_type_expr(ty: &TypeExpr) -> Type {
         TypeExpr::Name { name, .. } => type_name(name).unwrap_or(Type::Never),
         TypeExpr::Array { inner, .. } => Type::Array(Box::new(resolve_type_expr(inner))),
         TypeExpr::Option { inner, .. } => Type::Option(Box::new(resolve_type_expr(inner))),
+        TypeExpr::Transient { inner, .. } => {
+            Type::Transient(Box::new(resolve_type_expr(inner)))
+        }
         TypeExpr::Record { fields, .. } => record(
             fields
                 .iter()

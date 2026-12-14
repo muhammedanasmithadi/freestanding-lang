@@ -1243,6 +1243,172 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn an_accumulator_builds_a_block_the_wall_used_to_refuse() {
+    // The measured wall is between 500 and 600 for a block built one element
+    // at a time. This is the same build through the accumulator.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}
+\
+fn build(n: int, i: int, acc: transient(int)): [int] {{
+\
+  if (i >= n) {{
+\
+    return flint_rt_transient_freeze(acc);
+\
+  }};
+\
+  return build(n, i + 1, flint_rt_transient_push(acc, i));
+\
+}}
+\
+fn main(): unit {{
+\
+  let xs: [int] = build(600, 0, flint_rt_transient_new());
+\
+  flint_rt_put_i64(flint_rt_block_len(xs));
+\
+  nl();
+\
+  flint_rt_put_i64((xs)[0]);
+\
+  nl();
+\
+  flint_rt_put_i64((xs)[599]);
+\
+  nl();
+\
+}}
+main();\n"
+    );
+    let (out, status) = run("accumulate", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "600\n0\n599\n");
+}
+
+#[test]
+fn an_accumulator_cannot_be_a_return_type_a_field_or_an_element() {
+    let refused = vec![
+        (
+            "accumulate_return",
+            format!(
+                "{PRELUDE}\
+fn make(): transient(int) {{ return flint_rt_transient_new(); }}\
+main();\n"
+            ),
+        ),
+        (
+            "accumulate_field",
+            format!(
+                "{PRELUDE}\
+type Box = {{ acc: transient(int) }};\
+fn main(): unit {{\
+  let acc: transient(int) = flint_rt_transient_new();\
+  let r: Box = {{ acc: acc }};\
+}}\
+main();\n"
+            ),
+        ),
+        (
+            "accumulate_element",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let acc: transient(int) = flint_rt_transient_new();\
+  let xs: [transient(int)] = [acc];\
+}}\
+main();\n"
+            ),
+        ),
+    ];
+    for (name, src) in refused {
+        let (out, status) = check(name, &src);
+        assert_eq!(status, 1, "{out}");
+        assert!(
+            out.contains("E_TRANSIENT_NOT_STORABLE"),
+            "{name} must refuse the accumulator where a program cannot hold one: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_push_carries_the_type_of_the_value_it_was_given() {
+    // An accumulator that starts with no annotation takes the type of its
+    // first push, and a push of the wrong type is refused rather than moved.
+    let grows = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}\
+fn main(): unit {{\
+  let acc = flint_rt_transient_new();\
+  let grown = flint_rt_transient_push(acc, 1);\
+  let xs: [int] = flint_rt_transient_freeze(grown);\
+  flint_rt_put_i64(flint_rt_block_len(xs));\
+  nl();\
+}}\
+main();\n"
+    );
+    let (out, status) = run("accumulate_infer", &grows);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "1\n");
+    let mixed = format!(
+        "{PRELUDE}\
+fn main(): unit {{\
+  let acc: transient(int) = flint_rt_transient_new();\
+  let grown = flint_rt_transient_push(acc, \"one\");\
+  flint_rt_put_i64(1);\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_mixed", &mixed);
+    assert_eq!(status, 1, "{out}");
+    assert!(
+        out.contains("E_ARGUMENT_TYPE_MISMATCH"),
+        "a string into an accumulator of ints is refused: {out}"
+    );
+}
+
+#[test]
+fn an_accumulator_of_nothing_freezes_to_an_empty_block() {
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}
+\
+fn main(): unit {{
+\
+  let xs: [int] = flint_rt_transient_freeze(flint_rt_transient_new());
+\
+  flint_rt_put_i64(flint_rt_block_len(xs));
+\
+  nl();
+\
+}}
+main();\n"
+    );
+    let (out, status) = run("accumulate_empty", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "0\n");
+}
+
+#[test]
+fn a_second_name_for_one_accumulator_is_refused() {
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}\
+fn main(): unit {{\
+  let acc: transient(int) = flint_rt_transient_new();\
+  let grown = flint_rt_transient_push(acc, 1);\
+  let xs: [int] = flint_rt_transient_freeze(grown);\
+  flint_rt_put_i64(flint_rt_block_len(xs));\
+  nl();\
+  let more = flint_rt_transient_push(acc, 2);\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_aliased", &src);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("E_TRANSIENT_CONSUMED"), "{out}");
+}
+#[test]
 fn a_computed_float_is_compared_as_a_float() {
     let src = format!(
         "{PRELUDE}\

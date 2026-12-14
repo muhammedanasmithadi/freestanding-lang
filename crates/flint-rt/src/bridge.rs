@@ -1376,6 +1376,184 @@ pub unsafe extern "C" fn flint_rt_char_text(byte: i64) -> *mut u8 {
     unsafe { str_pair(bytes.as_ptr(), 1) }
 }
 
+/// The capacity the first push allocates.
+///
+/// Four words is a small block a program builds by hand. A push that outgrows
+/// it takes a buffer of twice the capacity, so the number of copies a build
+/// performs grows like a logarithm and the bytes abandoned stay under one
+/// final buffer's worth.
+const FIRST_CAP: usize = 4;
+
+/// One accumulator under construction.
+///
+/// The handle a program holds is the address of one of these, so a push that
+/// outgrows the capacity answers a new one and leaves the old spent. The
+/// runtime is the backstop for the one-owner rule: a handle to a cell that is
+/// not live traps instead of reading another owner's elements.
+#[repr(C)]
+struct Cell {
+    /// The elements, or nothing while the accumulator holds none.
+    base: *mut u8,
+    /// Elements written.
+    len: usize,
+    /// Elements that fit.
+    cap: usize,
+    /// One of the three states below.
+    state: usize,
+}
+
+/// A cell this runtime allocated and answered with, still the owner's.
+const LIVE: usize = 0;
+/// A cell a push was given, whose elements the push carried on.
+const SPENT: usize = 1;
+/// A cell a freeze was given, whose elements an ordinary block now shares.
+const FROZEN: usize = 2;
+
+/// The accumulator a handle names.
+///
+/// # Safety
+///
+/// `handle` names a cell [`flint_rt_transient_new`] answered with.
+unsafe fn cell_of(handle: *const u8) -> &'static mut Cell {
+    // SAFETY: the handle is a cell the runtime handed out, and the arena
+    // outlives the program.
+    unsafe { &mut *(handle as *mut Cell) }
+}
+
+/// A read of an accumulator that is not the owner's to read.
+fn transient_trap() -> ! {
+    trap("flint: the accumulator was already handed on\n", TRAP_STATUS)
+}
+
+/// Start an accumulator that holds nothing.
+///
+/// The answer is a cell with no buffer behind it, and the first push says
+/// what its elements hold. The runtime does not know, because an accumulator
+/// of strings and an accumulator of ints are one word of elements either way,
+/// so the type is the checker's to carry.
+///
+/// # Safety
+///
+/// Always safe; the answer is a fresh cell inside the arena.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_transient_new() -> *mut u8 {
+    // SAFETY: the arena answers with four words on success.
+    let Some(cell) = arena().alloc(32, 8) else {
+        flint_rt_out_of_memory();
+    };
+    // SAFETY: the cell holds four writable words inside the arena.
+    unsafe {
+        core::ptr::write(
+            cell.as_ptr() as *mut Cell,
+            Cell {
+                base: core::ptr::null_mut(),
+                len: 0,
+                cap: 0,
+                state: LIVE,
+            },
+        );
+    }
+    cell.as_ptr()
+}
+
+/// The accumulator with one more element at the end.
+///
+/// The answer is a new cell and the cell that was given is spent, which is the
+/// runtime's backstop for the one-owner rule: a program that slipped a second
+/// name past the checker hits a trap rather than writing into another owner's
+/// elements. The price is one cell per push, four words against an arena of a
+/// megabyte.
+///
+/// The buffer is shared when the capacity still holds the new element, and
+/// widened when it does not. Sharing is safe because the cell that would have
+/// written through the old buffer is the one now spent.
+///
+/// # Safety
+///
+/// `handle` names a cell the runtime answered with and `value` is the one word
+/// the element holds, each valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_transient_push(
+    handle: *const u8,
+    value: *const u8,
+) -> *mut u8 {
+    // SAFETY: the handle names a cell the runtime answered with.
+    let cell = unsafe { cell_of(handle) };
+    if cell.state != LIVE {
+        transient_trap();
+    }
+    let mut base = cell.base;
+    let mut cap = cell.cap;
+    if cell.len >= cap {
+        // The capacity is full, so a wider buffer is taken and the elements
+        // move into it. The old buffer stays in the arena unreachable, which
+        // is what a bump allocator does with every value it has finished with.
+        cap = if cap == 0 { FIRST_CAP } else { cap * 2 };
+        // SAFETY: the arena answers with one word per element on success.
+        let Some(wider) = arena().alloc(cap * 8, 8) else {
+            flint_rt_out_of_memory();
+        };
+        base = wider.as_ptr();
+        // Each element is one word, so the copy walks words rather than
+        // calling a `memcpy` the bare-metal archive does not carry.
+        // SAFETY: the new buffer holds one writable word per old element, and
+        // the old buffer holds the words already written.
+        unsafe {
+            for index in 0..cell.len {
+                let held = *(cell.base.add(index * 8) as *const *mut u8);
+                *(base.add(index * 8) as *mut *mut u8) = held;
+            }
+        }
+    }
+    // SAFETY: the buffer holds one writable word at the length.
+    unsafe {
+        *(base.add(cell.len * 8) as *mut *mut u8) = value as *mut u8;
+    }
+    let len = cell.len + 1;
+    // SAFETY: the arena answers with four words for the new cell on success.
+    let Some(fresh) = arena().alloc(32, 8) else {
+        flint_rt_out_of_memory();
+    };
+    let answer = fresh.as_ptr();
+    // SAFETY: the new cell holds four writable words inside the arena.
+    unsafe {
+        core::ptr::write(
+            answer as *mut Cell,
+            Cell {
+                base,
+                len,
+                cap,
+                state: LIVE,
+            },
+        );
+    }
+    cell.state = SPENT;
+    answer
+}
+
+/// The block an accumulator becomes.
+///
+/// The answer shares the elements rather than copying them, because the cell
+/// is now spent and nothing can write them again. A freeze is therefore one
+/// allocation and no copy.
+///
+/// # Safety
+///
+/// `handle` names a cell the runtime answered with, valid for the duration of
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_transient_freeze(handle: *const u8) -> *mut u8 {
+    // SAFETY: the handle names a cell the runtime answered with.
+    let cell = unsafe { cell_of(handle) };
+    if cell.state != LIVE {
+        transient_trap();
+    }
+    // SAFETY: the pair is inside the arena and stays live.
+    let pair = unsafe { str_pair(cell.base, cell.len) };
+    cell.state = FROZEN;
+    pair
+}
+
 /// The block with one more value after it.
 ///
 /// A block literal has the length it was written with, so a program that wants
@@ -1843,6 +2021,117 @@ mod tests {
         // SAFETY: both answers are inside the arena the descriptors name.
         let answer = unsafe { flint_rt_option_eq(left.as_ptr(), right.as_ptr(), desc.as_ptr()) };
         assert_eq!(answer, 1);
+    }
+
+    /// Build an accumulator of `count` elements, each the word `index`, and
+    /// answer the block a freeze turns it into.
+    ///
+    /// # Safety
+    ///
+    /// The arena is writable and the answers are cells and pairs inside it.
+    unsafe fn build_transient(count: usize) -> (*mut u8, usize) {
+        // SAFETY: the arena answers with a cell on success.
+        let mut cell = unsafe { flint_rt_transient_new() };
+        for index in 0..count {
+            // Each element is the word its index names, so a test can tell
+            // them apart without depending on what a value points at.
+            // SAFETY: the cell is one the runtime answered with.
+            cell = unsafe { flint_rt_transient_push(cell, index as *mut u8) };
+        }
+        // SAFETY: the cell is one the runtime answered with.
+        let pair = unsafe { flint_rt_transient_freeze(cell) };
+        (pair, count)
+    }
+
+    #[test]
+    fn a_built_block_holds_every_element_and_shares_them_without_a_copy() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+        // The bytes the build adds, rather than the arena's total, because the
+        // arena is one static the other tests share and none of them resets it.
+        let before = arena().bytes_used();
+
+        // SAFETY: the pair is inside the arena.
+        let (pair, count) = unsafe { build_transient(600) };
+        // SAFETY: the pair names two readable words.
+        let base = unsafe { *(pair as *const *mut u8) };
+        let len = unsafe { *(pair.add(8) as *const usize) };
+        assert_eq!(len, count, "the frozen block carries the length it was given");
+        for index in [0usize, 1, 4, 5, 299, 599] {
+            // SAFETY: the index is inside the block and the word is readable.
+            let held = unsafe { *(base.add(index * 8) as *const usize) };
+            assert_eq!(held, index, "element {index} is not the value pushed");
+        }
+        // The freeze shares the elements, so the block's base is the last
+        // buffer the pushes widened into and not a copy of it. The bytes the
+        // arena holds are the first cell, one cell per push, the buffers the
+        // doublings allocated, and the pair the freeze answers: 32 + 600 * 32
+        // + (4 + 8 + ... + 1024) * 8 + 16.
+        assert_eq!(
+            arena().bytes_used() - before,
+            35_600,
+            "the arena price of 600 elements"
+        );
+    }
+
+    #[test]
+    fn an_accumulator_of_six_hundred_fits_in_the_arena() {
+        // The wall the ordinary append hits is 600 elements, because building
+        // one element at a time rebuilds the block each time. An accumulator
+        // carries a capacity, so it widens by doubling instead.
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+        let before = arena().bytes_used();
+
+        // SAFETY: the pair is inside the arena.
+        let (pair, count) = unsafe { build_transient(1000) };
+        // SAFETY: the pair names two readable words.
+        let len = unsafe { *(pair.add(8) as *const usize) };
+        assert_eq!(len, count);
+        // One cell per push, one buffer per doubling, and one pair for the
+        // answer: 32 + 1000 * 32 + 16, because 1000 elements fit the last
+        // buffer the same 600 did. The wall the ordinary append hits is
+        // between 500 and 600, and a thousand elements cost a twentieth of
+        // the arena here.
+        assert_eq!(
+            arena().bytes_used() - before,
+            48_400,
+            "the arena price of a thousand elements"
+        );
+    }
+
+    #[test]
+    fn a_push_spends_the_cell_it_was_given() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
+        // SAFETY: the arena answers with a cell.
+        let cell = unsafe { flint_rt_transient_new() };
+        // SAFETY: the cell is one the runtime answered with.
+        let one = std::ptr::dangling_mut::<u8>();
+        let grown = unsafe { flint_rt_transient_push(cell, one) };
+        assert_ne!(cell, grown, "a push answers a new cell");
+        // SAFETY: the cell is one the runtime answered with.
+        let pair = unsafe { flint_rt_transient_freeze(grown) };
+        // SAFETY: the pair names two readable words.
+        let len = unsafe { *(pair.add(8) as *const usize) };
+        assert_eq!(len, 1);
+        // SAFETY: the cell is one the runtime answered with.
+        let state = unsafe { (*(cell as *const Cell)).state };
+        assert_eq!(state, SPENT, "a push spends the cell it was given");
+    }
+
+    #[test]
+    fn a_frozen_cell_is_spent_as_well() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
+        // SAFETY: the arena answers with a cell.
+        let cell = unsafe { flint_rt_transient_new() };
+        // SAFETY: the cell is one the runtime answered with.
+        let pair = unsafe { flint_rt_transient_freeze(cell) };
+        // SAFETY: the pair names two readable words.
+        let len = unsafe { *(pair.add(8) as *const usize) };
+        assert_eq!(len, 0, "an accumulator of nothing freezes to an empty block");
+        // SAFETY: the cell is one the runtime answered with.
+        let state = unsafe { (*(cell as *const Cell)).state };
+        assert_eq!(state, FROZEN, "a freeze spends the cell it was given");
     }
 
     #[test]

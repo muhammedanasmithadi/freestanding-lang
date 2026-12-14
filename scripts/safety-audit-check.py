@@ -135,6 +135,51 @@ PROBES = [
     ("four hundred nested parentheses",
      'let x = ' + "(" * 400 + "1" + ")" * 400 + ';',
      "runs"),
+    # --- the accumulator's one owner ---------------------------------------
+    ("read an accumulator in a position that is not a hand-off",
+     'let acc: transient(int) = flint_rt_transient_new(); let y = acc;',
+     "refused"),
+    ("read an accumulator a push already spent",
+     'let acc: transient(int) = flint_rt_transient_new();\n'
+     'let acc2 = flint_rt_transient_push(acc, 1);\n'
+     'let xs: [int] = flint_rt_transient_freeze(acc2);\n'
+     'let acc3 = flint_rt_transient_push(acc, 2);',
+     "refused"),
+    ("hand one accumulator to two calls",
+     'let acc: transient(int) = flint_rt_transient_new();\n'
+     'let xs: [int] = flint_rt_transient_freeze(acc);\n'
+     'let ys: [int] = flint_rt_transient_freeze(acc);',
+     "refused"),
+    ("hold an accumulator in a record field",
+     'type Box = { acc: transient(int) };\n'
+     'let acc: transient(int) = flint_rt_transient_new();\n'
+     'let r: Box = { acc: acc };',
+     "refused"),
+    ("answer with an accumulator",
+     'fn make(): transient(int) { return flint_rt_transient_new(); }\n'
+     'let acc: transient(int) = make();',
+     "refused"),
+    ("push a string into an accumulator of ints",
+     'let acc: transient(int) = flint_rt_transient_new();\n'
+     'let acc2 = flint_rt_transient_push(acc, "one");\n'
+     'let xs: [int] = flint_rt_transient_freeze(acc2);',
+     "refused"),
+    ("hold an accumulator in a block element",
+     'let xs: [transient(int)] = [flint_rt_transient_new()];',
+     "refused"),
+    ("hand the same accumulator on twice across two paths",
+     'let acc: transient(int) = flint_rt_transient_new();\n'
+     'if (1 < 2) {\n'
+     '    let xs: [int] = flint_rt_transient_freeze(acc);\n'
+     '    flint_rt_put_i64(flint_rt_block_len(xs));\n'
+     '} else {\n'
+     '    flint_rt_put_i64(0);\n'
+     '};\n'
+     'let acc3 = flint_rt_transient_push(acc, 7);',
+     "trap"),
+    # The runtime is the backstop for the rule above. The checker refuses a
+    # second name in one straight path; two paths that each hand the same
+    # accumulator on reach the runtime, and the runtime stops them.
 ]
 
 
@@ -167,6 +212,9 @@ def classify(source):
     body = source
     if "flint_rt_alloc" in body:
         body = "fn flint_rt_alloc(p: int, a: int): int {}\n" + body
+    # The accumulator's symbols are the checker's to type, so a probe never
+    # declares them and no declaration check runs against a shape a probe
+    # writes.
     path = B / "probe.fl"
     # The body runs inside main, because a probe is a program and a program
     # needs an entry point.

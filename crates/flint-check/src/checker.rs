@@ -44,7 +44,7 @@ pub fn check_program_for_type(program: &Program, name: &str) -> Result<Type, Vec
         return Err(checker.diags);
     }
     match checker.scopes.first().and_then(|scope| scope.get(name)) {
-        Some(found) => Ok(found.clone()),
+        Some(found) => Ok(found.ty.clone()),
         None => Err(Vec::new()),
     }
 }
@@ -82,6 +82,23 @@ fn bridge_table() -> HashMap<String, Type> {
         .collect()
 }
 
+/// What a name is bound to in one scope, and whether the accumulator it holds
+/// is still this owner's.
+///
+/// The language has no linear types, so the one-owner rule for an accumulator
+/// is held here instead. A push and a freeze both take their accumulator and
+/// hand nothing back that shares it, so the binding that named it is spent the
+/// moment the call is checked, and a read of a spent binding is a second owner
+/// for a cell that is not there.
+#[derive(Clone)]
+struct Bind {
+    /// The type the name holds.
+    ty: Type,
+    /// Whether the accumulator this binding names is still live. A binding that
+    /// is not an accumulator always is.
+    live: bool,
+}
+
 /// What a subexpression is checked against.
 ///
 /// `expected` is the type the position demands, when a position demands one.
@@ -91,6 +108,10 @@ fn bridge_table() -> HashMap<String, Type> {
 struct Ctx<'a> {
     expected: Option<&'a Type>,
     ret: Option<&'a Type>,
+    /// True in the position a call reads the accumulator it is given. A read of
+    /// an accumulator there is the one read the language allows: the call that
+    /// pushes it or freezes it, or the function that takes it over.
+    consumes: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -99,6 +120,7 @@ impl<'a> Ctx<'a> {
         Self {
             expected: None,
             ret: None,
+            consumes: false,
         }
     }
 
@@ -107,6 +129,7 @@ impl<'a> Ctx<'a> {
         Self {
             expected: None,
             ret: Some(ret),
+            consumes: false,
         }
     }
 
@@ -122,6 +145,15 @@ impl<'a> Ctx<'a> {
     fn expecting(self, ty: &'a Type) -> Self {
         Self {
             expected: Some(ty),
+            ..self
+        }
+    }
+
+    /// The same context in the position a call reads an accumulator from, when
+    /// the argument is the name it hands over.
+    fn consuming(self, hands_over: bool) -> Self {
+        Self {
+            consumes: hands_over,
             ..self
         }
     }
@@ -170,7 +202,7 @@ struct Checker {
     /// instead of being unfolded, because unfolding a recursive declaration
     /// never finishes.
     resolving: Vec<String>,
-    scopes: Vec<HashMap<String, Type>>,
+    scopes: Vec<HashMap<String, Bind>>,
     /// The bridge, bound once, so a program may call a runtime symbol without
     /// writing the declaration out.
     bridge: HashMap<String, Type>,
@@ -289,10 +321,14 @@ impl Checker {
                 self.require_int(&to_ty, to, "the upper bound of a loop");
                 // The counter binds in a scope of its own, so a body that
                 // binds the same name shadows it and leaves the counter alone.
+                let taken = self.snapshot_live();
                 self.scopes.push(HashMap::new());
                 self.declare(name, Type::Int, expr_pos(from), "bound");
                 let _ = self.check_expr(body, Ctx::new());
                 self.scopes.pop();
+                // A range may run zero passes, and a descending one does, so
+                // what the body spends is not spent by the program.
+                self.restore_live(&taken);
             }
             // A while condition is a bool, and the body is a block in a scope of
             // its own. The loop guarantees nothing a for did not, and it adds no
@@ -307,9 +343,13 @@ impl Checker {
                         *pos,
                     );
                 }
+                let taken = self.snapshot_live();
                 self.scopes.push(HashMap::new());
                 let _ = self.check_expr(body, Ctx::new());
                 self.scopes.pop();
+                // The condition is read before the first pass, so a body that
+                // never runs spent nothing.
+                self.restore_live(&taken);
             }
             Stmt::Return { value, pos } => self.check_return(value.as_ref(), *pos, ctx),
             Stmt::LetSome {
@@ -454,6 +494,19 @@ impl Checker {
             }
         }
         let (param_types, ret_ty) = self.signature(params, ret, true);
+        // A function cannot answer with an accumulator. The rule that would
+        // have to hold is that the caller owns it, which is a rule no one
+        // checks at the boundary: the callee spent it and the caller still
+        // holds the name.
+        if matches!(ret_ty.unaliased(), Type::Transient(_)) {
+            self.diag(
+                Code::TransientNotStorable,
+                format!(
+                    "`{name}` answers an accumulator, and an accumulator cannot leave the function that built it"
+                ),
+                expr_pos(body),
+            );
+        }
         // A declaration the program itself defines spells the types it holds.
         // `never` and a block of `never` are the shapes a runtime table uses
         // for a word it moves without reading, and they accept any type at a
@@ -608,7 +661,11 @@ impl Checker {
             }
             Expr::Str { .. } => Type::Str,
             Expr::Var { name, pos } => match self.lookup(name) {
-                Some(ty) => ty.clone(),
+                Some(ty) => {
+                    let ty = ty.clone();
+                    self.read_transient(name, &ty, *pos, ctx);
+                    ty
+                }
                 None => {
                     self.diag(Code::UnknownName, format!("`{name}` is not declared"), *pos);
                     Type::Never
@@ -654,7 +711,13 @@ impl Checker {
                     let mut scopes = self.scopes.clone();
                     let mut scope = HashMap::new();
                     if !arm.binding.is_empty() {
-                        scope.insert(arm.binding.clone(), (*inner).clone());
+                        scope.insert(
+                            arm.binding.clone(),
+                            Bind {
+                                ty: (*inner).clone(),
+                                live: true,
+                            },
+                        );
                     }
                     scopes.push(scope);
                     let outer = std::mem::replace(&mut self.scopes, scopes);
@@ -690,6 +753,145 @@ impl Checker {
             // every element holds.
             Expr::Index { object, index, pos } => self.check_index(object, index, *pos, ctx),
         }
+    }
+
+    /// The one-owner rule, read where a name is read.
+    ///
+    /// An accumulator is read exactly once: by the call that pushes it or
+    /// freezes it, or by the function that takes it over. Every other read is
+    /// a second name for one block under construction, and two owners is the
+    /// bug the hatch must not have.
+    ///
+    /// The rule is the checker's rather than the type system's, because the
+    /// language has no linear types, so a program that slips a second name
+    /// past it reaches the runtime's own backstop: a push answers a new cell
+    /// and marks the one it was given spent, so a read of a spent cell traps
+    /// instead of reading someone else's elements.
+    fn read_transient(&mut self, name: &str, ty: &Type, pos: Pos, ctx: Ctx<'_>) {
+        if !matches!(ty.unaliased(), Type::Transient(_)) {
+            return;
+        }
+        let live = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .is_some_and(|bind| bind.live);
+        if ctx.consumes {
+            if live {
+                self.consume(name);
+                return;
+            }
+            self.diag(
+                Code::TransientConsumed,
+                format!("`{name}` holds an accumulator that was already handed on"),
+                pos,
+            );
+            return;
+        }
+        self.diag(
+            if live {
+                Code::TransientAliased
+            } else {
+                Code::TransientConsumed
+            },
+            if live {
+                format!(
+                    "`{name}` holds an accumulator, and only the call that pushes or freezes it may read it"
+                )
+            } else {
+                format!("`{name}` holds an accumulator that was already handed on")
+            },
+            pos,
+        );
+    }
+
+    /// The accumulator a call was given, checked and spent, with the element
+    /// type its cells hold.
+    ///
+    /// The hand-off is a name read, so the spend happens before the argument
+    /// is checked and the read that follows is the hand-off itself. An
+    /// argument that is not a plain name carries no hand-off: a name inside a
+    /// larger expression is a read of its own, and the accumulator that
+    /// expression builds is spent by the call inside it that built it.
+    fn transient_argument(&mut self, arg: &Expr, pos: Pos) -> (Type, bool) {
+        let hands_over = matches!(arg, Expr::Var { .. });
+        let got = self.check_expr(arg, Ctx::new().consuming(hands_over));
+        match got.unaliased() {
+            Type::Transient(inner) => ((**inner).clone(), true),
+            other => {
+                self.diag(
+                    Code::ArgumentTypeMismatch,
+                    format!("argument 1 must be an accumulator, found {other}"),
+                    pos,
+                );
+                (Type::Never, false)
+            }
+        }
+    }
+
+    /// The accumulator's three symbols, typed here rather than by the bridge
+    /// table.
+    ///
+    /// The table spells their shapes with an element type of `never`, because
+    /// the element type is the program's and not the runtime's. A call reads
+    /// it from the annotation its position carries, from the accumulator the
+    /// program built, or from the value the push carries, which is what lets
+    /// the checker refuse a string being pushed into an accumulator of ints.
+    fn transient_call(
+        &mut self,
+        symbol: &str,
+        args: &[Expr],
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) -> Type {
+        let wanted = match symbol {
+            "flint_rt_transient_new" => 0,
+            "flint_rt_transient_push" => 2,
+            "flint_rt_transient_freeze" => 1,
+            _ => usize::MAX,
+        };
+        if args.len() != wanted {
+            self.diag(
+                Code::ArgumentCountMismatch,
+                format!("the call takes {wanted} arguments, found {}", args.len()),
+                pos,
+            );
+            for arg in args {
+                let _ = self.check_expr(arg, Ctx::new());
+            }
+            return Type::Never;
+        }
+        if wanted == 0 {
+            // The element type comes from the annotation, and from nowhere
+            // else: an accumulator a program builds without one holds nothing
+            // yet, and the first push says what it holds.
+            let element = match ctx.expected {
+                Some(Type::Transient(inner)) => (**inner).clone(),
+                _ => Type::Never,
+            };
+            return Type::Transient(Box::new(element));
+        }
+        let (element, ok) = self.transient_argument(&args[0], pos);
+        if !ok {
+            return Type::Never;
+        }
+        if symbol.ends_with("freeze") {
+            // The freeze consumes the accumulator and answers the block it
+            // became, with the elements shared rather than copied: nothing can
+            // write them again, because the cell is spent.
+            return Type::Array(Box::new(element));
+        }
+        let value = self.check_expr(&args[1], ctx.expecting(&element));
+        if !Type::assignable(&value, &element) {
+            self.diag(
+                Code::ArgumentTypeMismatch,
+                format!("argument 2 must be {element}, found {value}"),
+                expr_pos(&args[1]),
+            );
+            return Type::Never;
+        }
+        Type::Transient(Box::new(element))
     }
 
     fn check_unary(&mut self, op: UnOp, operand: &Expr, pos: Pos, ctx: Ctx<'_>) -> Type {
@@ -837,12 +1039,17 @@ impl Checker {
                 expr_pos(cond),
             );
         }
+        // The arms are two paths, so what one of them spends the other did
+        // not. The snapshot comes back after each arm.
+        let taken = self.snapshot_live();
         let then_ty = self.check_expr(then_branch, ctx);
+        self.restore_live(&taken);
         // An `if` with no `else` produces no value.
         let Some(else_branch) = else_branch else {
             return Type::Unit;
         };
         let else_ty = self.check_expr(else_branch, ctx);
+        self.restore_live(&taken);
         // A branch that ends in `return` never reaches the join, so the other
         // branch decides the type of the whole expression.
         if then_ty == Type::Never {
@@ -863,6 +1070,20 @@ impl Checker {
     }
 
     fn check_call(&mut self, callee: &Expr, args: &[Expr], pos: Pos, ctx: Ctx<'_>) -> Type {
+        // The accumulator's three symbols are typed here, because the element
+        // type is the program's and the bridge table cannot spell it. The
+        // name is matched before anything else, so a program that declares
+        // one of them gets the checker's answer rather than the declaration's.
+        if let Expr::Var { name, .. } = callee {
+            if matches!(
+                name.as_str(),
+                "flint_rt_transient_new"
+                    | "flint_rt_transient_push"
+                    | "flint_rt_transient_freeze"
+            ) {
+                return self.transient_call(name, args, pos, ctx);
+            }
+        }
         let callee_ty = self.check_expr(callee, ctx.untyped());
         let (params, ret) = match callee_ty {
             Type::Fn(params, ret) => (params, ret),
@@ -901,7 +1122,13 @@ impl Checker {
         }
         let mut failed = false;
         for (index, (arg, param_ty)) in args.iter().zip(params.iter()).enumerate() {
-            let got = self.check_expr(arg, ctx.expecting(param_ty));
+            // A parameter that holds an accumulator takes it over, so the
+            // hand-off is the name in this position and nothing wider. A name
+            // inside a larger expression is a read of its own, and the
+            // one-owner rule refuses it.
+            let hands_over = matches!(param_ty.unaliased(), Type::Transient(_))
+                && matches!(arg, Expr::Var { .. });
+            let got = self.check_expr(arg, ctx.expecting(param_ty).consuming(hands_over));
             let pos = expr_pos(arg);
             let matched = self.require(
                 Code::ArgumentTypeMismatch,
@@ -949,11 +1176,15 @@ impl Checker {
                 Type::Never
             }
         };
+        // The else block runs only when the option holds nothing, so the
+        // snapshot comes back after it either.
+        let taken = self.snapshot_live();
         self.scopes.push(HashMap::new());
         for stmt in otherwise {
             self.check_stmt(stmt, ctx.untyped());
         }
         self.scopes.pop();
+        self.restore_live(&taken);
         if !matches!(otherwise.last(), Some(Stmt::Return { .. })) {
             self.diag(
                 Code::AnnotationMismatch,
@@ -1312,6 +1543,29 @@ impl Checker {
         }
     }
 
+    /// Resolve the type a position holds, refusing an accumulator there.
+    ///
+    /// An accumulator is one owner's, and a position that stores it inside
+    /// another value is a second owner: a block of accumulators is a block of
+    /// blocks somebody else may hand on, and a record field or an option is
+    /// the same leak one word smaller. The annotation a `let` writes and the
+    /// parameter a function declares are the two positions whose owner is
+    /// known, so those resolve the plain way and everything else goes through
+    /// here.
+    fn resolve_inner(&mut self, ty: &TypeExpr, what: &str, report: bool) -> Option<Type> {
+        let resolved = self.resolve_type_checked(ty, report);
+        if let Some(found) = &resolved {
+            if matches!(found.unaliased(), Type::Transient(_)) && report {
+                self.diag(
+                    Code::TransientNotStorable,
+                    format!("an accumulator cannot be {what}, because only one owner may hold it"),
+                    type_pos(ty),
+                );
+            }
+        }
+        resolved
+    }
+
     /// Resolve a type expression. `None` means the annotation is not a type at
     /// all, so the caller must not compare a value against it.
     fn resolve_type_checked(&mut self, ty: &TypeExpr, report: bool) -> Option<Type> {
@@ -1347,17 +1601,22 @@ impl Checker {
                 None
             }
             TypeExpr::Array { inner, .. } => Some(Type::Array(Box::new(
-                self.resolve_type_checked(inner, report)
+                self.resolve_inner(inner, "a block's element", report)
                     .unwrap_or(Type::Never),
             ))),
             TypeExpr::Option { inner, .. } => Some(Type::Option(Box::new(
+                self.resolve_inner(inner, "an option", report)
+                    .unwrap_or(Type::Never),
+            ))),
+            TypeExpr::Transient { inner, .. } => Some(Type::Transient(Box::new(
                 self.resolve_type_checked(inner, report)
                     .unwrap_or(Type::Never),
             ))),
             TypeExpr::Record { fields, .. } => {
                 let mut resolved: Vec<RecordField> = Vec::new();
                 for field in fields {
-                    let field_ty = self.resolve_type_checked(&field.ty, report)?;
+                    let field_ty = self.resolve_inner(&field.ty, "a record's field", report);
+                    let field_ty = field_ty?;
                     if resolved.iter().any(|seen| seen.name == field.name) {
                         if report {
                             self.diag(
@@ -1392,7 +1651,9 @@ impl Checker {
     /// Bind a name in the innermost scope, or report that it is taken.
     fn declare(&mut self, name: &str, ty: Type, pos: Pos, claim: &str) {
         let taken = match self.scopes.last_mut() {
-            Some(scope) => scope.insert(name.to_string(), ty).is_some(),
+            Some(scope) => scope
+                .insert(name.to_string(), Bind { ty, live: true })
+                .is_some(),
             None => false,
         };
         if taken {
@@ -1406,11 +1667,58 @@ impl Checker {
 
     fn lookup(&self, name: &str) -> Option<&Type> {
         if let Some(found) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
-            return Some(found);
+            return Some(&found.ty);
         }
         // A runtime symbol answers with the signature the table carries, so a
         // program does not have to write the declaration out to call it.
         self.bridge.get(name)
+    }
+
+    /// The liveness of every accumulator, as a snapshot a branch can undo.
+    ///
+    /// The checker is not path sensitive, and the rule is deliberately not
+    /// asked to be. An accumulator spent inside one arm of an `if` is not
+    /// spent on the other arm, and it is not spent at all when the arm did
+    /// not run, so the liveness a branch ends with is the liveness it started
+    /// with. A program that hands the same accumulator on twice, once down
+    /// each of two paths, is a program the runtime's backstop stops: a push
+    /// marks the cell it was given spent, and the second hand-off reaches a
+    /// trap rather than another owner's elements.
+    fn snapshot_live(&self) -> Vec<Vec<(String, bool)>> {
+        self.scopes
+            .iter()
+            .map(|scope| {
+                scope
+                    .iter()
+                    .map(|(name, bind)| (name.clone(), bind.live))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Put back a snapshot the same scopes took, for the bindings that survive.
+    fn restore_live(&mut self, saved: &[Vec<(String, bool)>]) {
+        for (scope, entries) in self.scopes.iter_mut().zip(saved) {
+            for (name, live) in entries {
+                if let Some(bind) = scope.get_mut(name) {
+                    bind.live = *live;
+                }
+            }
+        }
+    }
+
+    /// Spend the accumulator a name holds, if the name holds one.
+    ///
+    /// The spend reaches the scope the binding is in, which is not always the
+    /// innermost one: a top-level accumulator handed to a function is spent for
+    /// the rest of the program, because the cell it named is spent.
+    fn consume(&mut self, name: &str) {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(bind) = scope.get_mut(name) {
+                bind.live = false;
+                return;
+            }
+        }
     }
 
     fn diag(&mut self, code: Code, msg: impl Into<String>, pos: Pos) {
@@ -1445,6 +1753,16 @@ fn builtin(name: &str) -> Option<Type> {
         "never" => Type::Never,
         _ => return None,
     })
+}
+
+/// The position a type expression begins at, for a diagnostic about the whole
+/// annotation.
+fn type_pos(ty: &TypeExpr) -> Pos {
+    match ty {
+        TypeExpr::Name { pos, .. } | TypeExpr::Array { pos, .. } | TypeExpr::Option { pos, .. } => *pos,
+        TypeExpr::Transient { pos, .. } => *pos,
+        TypeExpr::Record { pos, .. } | TypeExpr::Fn { pos, .. } => *pos,
+    }
 }
 
 /// The position of an expression, for a diagnostic about the whole expression.

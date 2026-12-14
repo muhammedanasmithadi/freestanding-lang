@@ -78,6 +78,12 @@ pub struct RecordField {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
+    /// The type of an accumulator a program fills one value at a time and
+    /// then freezes into an ordinary block, with the type each element holds.
+    Transient {
+        inner: Box<TypeExpr>,
+        pos: Pos,
+    },
     /// The type of a block of values, with the type each one holds.
     Array {
         inner: Box<TypeExpr>,
