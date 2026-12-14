@@ -89,12 +89,12 @@ Slices 1 to 4 are done: the syntax layer, the type checker, the freestanding
 runtime, and the x86-64 code generator.
 
 ```
-flint-lexer     ~570 lines   tokens with position and named errors
-flint-syntax    ~2080 lines  AST, parser, and canonical printer
-flint-check     ~2470 lines  type universe, diagnostic codes, checker, tests
-flint-rt        ~2640 lines  arena, serial console, guest entry point, C ABI bridge
-flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
-flintc          ~770 lines   driver, plus CLI integration tests
+flint-lexer     ~655 lines   tokens with position and named errors
+flint-syntax    ~2177 lines  AST, parser, and canonical printer
+flint-check     ~3062 lines  type universe, diagnostic codes, checker
+flint-rt        ~3025 lines  arena, serial console, guest entry point, C ABI bridge
+flint-codegen   ~5242 lines  x86-64 emitter, record layouts, codegen errors
+flintc          ~772 lines   driver, plus CLI integration tests
 ```
 
 281 tests pass, `cargo clippy` is clean across all targets, and
@@ -138,7 +138,7 @@ PASS the ELF has no dynamic interpreter
 PASS the ELF entry point is 0x400160
 ```
 
-The checker has 27 named codes, each one a `E_SNAKE_CASE` string that tests and
+The checker has 33 named codes, each one a `E_SNAKE_CASE` string that tests and
 editors match on. `crates/flint-check/tests/negative.rs` holds one row per
 banned or wrong construct, and each row names the code the rule demands plus the
 position the rule points at. The positions come from the rule, not from what the
