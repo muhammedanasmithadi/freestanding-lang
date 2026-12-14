@@ -1243,6 +1243,35 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn a_computed_float_is_compared_as_a_float() {
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\n\
+  show_b(\"lt\", (-0.5 - 10.0) < (-3.0));\n\
+  show_b(\"lt_eq\", (10.0 / 4.0) <= 2.5);\n\
+  show_b(\"gt_eq\", (10.0 / 4.0) >= 2.5);\n\
+  show_b(\"gt\", (2.0 * 3.0) > 5.0);\n\
+  show_b(\"lt_false\", (1.5 + 1.5) < (4.0 - 1.0));\n\
+  show_b(\"eq\", (10.0 / 4.0) == 2.5);\n\
+  show_b(\"ne\", (10.0 / 4.0) != 2.5);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("floatbin", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in [
+        "lt=1",
+        "lt_eq=1",
+        "gt_eq=1",
+        "gt=1",
+        "lt_false=0",
+        "eq=1",
+        "ne=0",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
 fn a_float_dividing_by_zero_reports_rather_than_answering() {
     let src = format!(
         "{PRELUDE}\

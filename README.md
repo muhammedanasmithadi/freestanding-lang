@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 117 commits, 267 tests, 30 gates, 97 programs. Five programs are ported
+Status: 118 commits, 268 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-267 tests pass, `cargo clippy` is clean across all targets, and
+268 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -834,6 +834,16 @@ buffer size`, while the debug build happened to leave that register zero and
 every gate that boots a guest uses the debug build. The two calls now pass null
 explicitly, and the port gate boots the guest with the release loader as well,
 so the difference between the two builds cannot hide again.
+
+A float's comparison was broken twice, and the two bugs were apart. The first
+was in the answer: `<=` and `>=` folded the equal case in by comparing the left
+operand against the first answer instead of against the right operand, so
+`1.5 <= 1.5` answered zero. The second was in the question: the emitter read
+the type of a float expression as `int`, so `(-0.5 - 10.0) < (-3.0)` compared
+the bits of two numbers as integers, and `-10.5 < -3.0` answered zero. The
+first bug sat in the arithmetic that built the answer, the second in the
+decision about which answer to build, and a program that used one literal and
+one computed value saw neither.
 
 ## The type matrix
 

@@ -3648,16 +3648,41 @@ impl Emitter<'_> {
             },
             // Adding two strings builds a third one, so the answer depends on
             // the operands and not only on the operator.
-            Expr::Binary { op, lhs, rhs, .. } => match op {
-                BinOp::Add
-                    if self.infer_in(lhs, scopes) == Type::Str
-                        && self.infer_in(rhs, scopes) == Type::Str =>
-                {
-                    Type::Str
+            //
+            // The left operand's type is read once and held. A walk that reads
+            // it again for every shape is exponential on a tree that leans
+            // left: a thousand additions took the shape of two thousand walks,
+            // and then two million, and then the program never ended. The
+            // right operand's type is read only when the left one says the
+            // operator may have an answer of its own.
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let left = self.infer_in(lhs, scopes);
+                match op {
+                    BinOp::Add if left == Type::Str => {
+                        if self.infer_in(rhs, scopes) == Type::Str {
+                            Type::Str
+                        } else {
+                            Type::Int
+                        }
+                    }
+                    // A float's arithmetic answers a float, so an expression
+                    // built from two floats is one. Without this the emitter
+                    // read the bits of two computed floats and compared them
+                    // as integers, which answers for the bits and not for the
+                    // numbers.
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div
+                        if left == Type::Float =>
+                    {
+                        if self.infer_in(rhs, scopes) == Type::Float {
+                            Type::Float
+                        } else {
+                            Type::Int
+                        }
+                    }
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Type::Int,
+                    _ => Type::Bool,
                 }
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Type::Int,
-                _ => Type::Bool,
-            },
+            }
             Expr::Call { callee, .. } => match signature_in(scopes, callee) {
                 Some((_, ret)) => ret,
                 None => Type::Never,
