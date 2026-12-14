@@ -4,13 +4,13 @@ A language with TypeScript-shaped syntax that compiles ahead of time to
 freestanding x86-64 machine code with no operating system and no libc under it.
 **Its specification is a test**: every rule in `docs/SPEC.md` is a program that
 compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
-all 24 of them on every commit. A rule that stops holding fails a gate instead of
+all 25 of them on every commit. A rule that stops holding fails a gate instead of
 quietly becoming false, which is the one thing no other language's spec does.
 
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 113 commits, 255 tests, 30 gates, 97 programs. Five programs are ported
+Status: 114 commits, 266 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-255 tests pass, `cargo clippy` is clean across all targets, and
+266 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -912,7 +912,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
 | `scripts/safety-audit-check.py` | 30 | Every escape the language forbids, each classified refused, trapped, or silent |
 | `scripts/arena-check.py` | 7 | The measured wall: a block built one element at a time holds 500 and cannot hold 600 |
-| `scripts/spec-check.py` | 24 | Every example in `docs/SPEC.md`, executed against the compiler |
+| `scripts/spec-check.py` | 25 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |

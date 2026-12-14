@@ -46,6 +46,20 @@ fn binary_op(kind: Tok) -> Option<(BinOp, u8)> {
     })
 }
 
+/// Read the value carried by an integer token.
+///
+/// Decimal text is read in base ten. Hexadecimal text is read in base sixteen
+/// and then checked against the signed 64-bit range, so `0x7fffffffffffffff` is
+/// the largest literal and `0x8000000000000000` is refused.
+fn integer_value(text: &str) -> Option<i64> {
+    if let Some(digits) = text.strip_prefix("0x") {
+        let value = u64::from_str_radix(digits, 16).ok()?;
+        i64::try_from(value).ok()
+    } else {
+        text.parse::<i64>().ok()
+    }
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     idx: usize,
@@ -577,12 +591,12 @@ impl Parser {
             }
             Tok::Int => {
                 self.bump();
-                match token.text.parse::<i64>() {
-                    Ok(value) => Ok(Expr::Int {
+                match integer_value(&token.text) {
+                    Some(value) => Ok(Expr::Int {
                         value,
                         pos: token.pos,
                     }),
-                    Err(_) => Err(ParseError {
+                    None => Err(ParseError {
                         pos: token.pos,
                         message: format!(
                             "integer literal '{}' does not fit in 64 bits",
@@ -823,6 +837,17 @@ mod tests {
         parse(tokenize(src).expect("lexes"))
     }
 
+    fn int_value(src: &str) -> i64 {
+        let program = parse_src(&format!("let x = {src};")).expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        let Expr::Int { value, .. } = init else {
+            panic!("expected an integer");
+        };
+        *value
+    }
+
     #[test]
     fn parses_equality_as_a_binary_operator() {
         // `=` is the binding operator, so it must never parse as equality.
@@ -972,5 +997,50 @@ mod tests {
     fn still_requires_a_semicolon_at_the_top_level() {
         let err = parse_src("let x = 1").expect_err("must fail");
         assert!(err.message.contains("expected ';'"), "{}", err.message);
+    }
+
+    #[test]
+    fn parses_decimal_and_hexadecimal_integer_values() {
+        assert_eq!(int_value("0"), 0);
+        assert_eq!(int_value("0x0"), 0);
+        assert_eq!(int_value("0x10"), 16);
+        assert_eq!(int_value("0xff"), 255);
+        assert_eq!(int_value("0xFF"), 255);
+        assert_eq!(int_value("0x7fffffffffffffff"), i64::MAX);
+    }
+
+    #[test]
+    fn rejects_a_hexadecimal_integer_that_does_not_fit() {
+        let err = parse_src("let x = 0x8000000000000000;").expect_err("must fail");
+        assert_eq!(err.pos.col, 9);
+        assert_eq!(
+            err.message,
+            "integer literal '0x8000000000000000' does not fit in 64 bits"
+        );
+
+        let decimal = parse_src("let x = 9223372036854775808;").expect_err("must fail");
+        assert_eq!(
+            decimal.message,
+            "integer literal '9223372036854775808' does not fit in 64 bits"
+        );
+    }
+
+    #[test]
+    fn parses_arithmetic_with_a_hexadecimal_integer() {
+        let program = parse_src("let x = 0x10 + 1;").expect("parses");
+        let Stmt::Let { init, .. } = &program.stmts[0] else {
+            panic!("expected a let statement");
+        };
+        let Expr::Binary {
+            op: BinOp::Add,
+            lhs,
+            rhs,
+            ..
+        } = init
+        else {
+            panic!("expected an addition");
+        };
+        assert!(matches!(**lhs, Expr::Int { value: 16, .. }));
+        assert!(matches!(**rhs, Expr::Int { value: 1, .. }));
     }
 }

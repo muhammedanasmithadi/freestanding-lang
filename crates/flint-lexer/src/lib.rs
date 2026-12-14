@@ -282,6 +282,51 @@ pub fn tokenize_stream(src: &str) -> Result<TokenStream, LexError> {
 
         if c.is_ascii_digit() {
             let start = cur.idx;
+            if c == '0' {
+                match cur.peek_at(1) {
+                    Some('x') => {
+                        cur.bump();
+                        cur.bump();
+                        let digits_start = cur.idx;
+                        while let Some(next) = cur.peek() {
+                            if next.is_ascii_hexdigit() {
+                                cur.bump();
+                            } else {
+                                break;
+                            }
+                        }
+                        if digits_start == cur.idx {
+                            // A hexadecimal literal names its digits after the
+                            // prefix, so a prefix with none is not a number and
+                            // the first non-hexadecimal character says why.
+                            let message = match cur.peek() {
+                                Some(next) if next.is_ascii_alphanumeric() || next == '_' => {
+                                    format!("invalid hexadecimal digit '{next}' in integer literal")
+                                }
+                                _ => "hexadecimal integer literal '0x' needs at least one hexadecimal digit"
+                                    .to_string(),
+                            };
+                            return Err(LexError { pos, message });
+                        }
+                        let text: String =
+                            cur.chars[start..cur.idx].iter().map(|(_, c)| *c).collect();
+                        out.push(Token {
+                            kind: Tok::Int,
+                            text,
+                            pos,
+                        });
+                        continue;
+                    }
+                    Some('X') => {
+                        return Err(LexError {
+                            pos,
+                            message: "hexadecimal integer literals begin with lowercase '0x'"
+                                .to_string(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
             while let Some(c) = cur.peek() {
                 if c.is_ascii_digit() {
                     cur.bump();
@@ -564,6 +609,45 @@ mod tests {
         let err = tokenize("/* forever").expect_err("must fail");
         assert!(
             err.message.contains("unterminated block comment"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn lexes_a_hexadecimal_integer() {
+        let tokens = tokenize("0x10 0xff 0xFF").expect("lexes");
+        assert!(tokens.iter().take(3).all(|token| token.kind == Tok::Int));
+        assert_eq!(tokens[0].text, "0x10");
+        assert_eq!(tokens[1].text, "0xff");
+        assert_eq!(tokens[2].text, "0xFF");
+    }
+
+    #[test]
+    fn rejects_a_hexadecimal_prefix_without_digits() {
+        let err = tokenize("let x = 0x;").expect_err("must fail");
+        assert_eq!(err.pos.col, 9);
+        assert!(
+            err.message.contains("hexadecimal"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("digit"), "{}", err.message);
+    }
+
+    #[test]
+    fn rejects_a_non_hexadecimal_digit() {
+        let err = tokenize("let x = 0xg;").expect_err("must fail");
+        assert_eq!(err.pos.col, 9);
+        assert_eq!(err.message, "invalid hexadecimal digit 'g' in integer literal");
+    }
+
+    #[test]
+    fn rejects_an_uppercase_hexadecimal_prefix() {
+        let err = tokenize("let x = 0X10;").expect_err("must fail");
+        assert_eq!(err.pos.col, 9);
+        assert!(
+            err.message.contains("lowercase '0x'"),
             "{}",
             err.message
         );

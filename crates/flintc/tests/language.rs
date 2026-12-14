@@ -102,6 +102,74 @@ fn arithmetic_traps_instead_of_wrapping() {
 }
 
 #[test]
+fn hexadecimal_integers_have_decimal_values() {
+    let source = format!(
+        "{PRELUDE}\
+let sixteen = 0x10;\n\
+let lower = 0xff;\n\
+let upper = 0xFF;\n\
+let decimal_zero = 0;\n\
+let hex_zero = 0x0;\n\
+let largest = 0x7fffffffffffffff;\n\
+let sum = 0x10 + 1;\n\
+flint_rt_put_i64(sixteen);\n\
+nl();\n\
+flint_rt_put_i64(lower);\n\
+nl();\n\
+flint_rt_put_i64(upper);\n\
+nl();\n\
+flint_rt_put_i64(decimal_zero);\n\
+nl();\n\
+flint_rt_put_i64(hex_zero);\n\
+nl();\n\
+flint_rt_put_i64(largest);\n\
+nl();\n\
+flint_rt_put_i64(sum);\n\
+nl();\n"
+    );
+    let (out, status) = run("hex-values", &source);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(
+        out,
+        "16\n255\n255\n0\n0\n9223372036854775807\n17\n"
+    );
+}
+
+#[test]
+fn malformed_hexadecimal_integers_are_lexer_diagnostics() {
+    for (name, body, detail) in [
+        (
+            "hex-bare",
+            "let x = 0x;",
+            "hexadecimal integer literal '0x' needs at least one hexadecimal digit",
+        ),
+        (
+            "hex-invalid",
+            "let x = 0xg;",
+            "invalid hexadecimal digit 'g' in integer literal",
+        ),
+    ] {
+        let (out, status) = check(name, body);
+        assert_ne!(status, 0, "{out}");
+        assert!(out.contains("line 1, column 9"), "{out}");
+        assert!(out.contains(detail), "{out}");
+    }
+}
+
+#[test]
+fn a_hexadecimal_integer_that_does_not_fit_is_refused() {
+    let (out, status) = check(
+        "hex-overflow",
+        "let x = 0x8000000000000000;",
+    );
+    assert_ne!(status, 0, "{out}");
+    assert!(
+        out.contains("integer literal '0x8000000000000000' does not fit in 64 bits"),
+        "{out}"
+    );
+}
+
+#[test]
 fn division_by_zero_reports() {
     let (out, status) = run(
         "divzero",

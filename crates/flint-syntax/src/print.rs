@@ -567,6 +567,11 @@ mod tests {
     }
 
     #[test]
+    fn prints_a_hexadecimal_integer_in_decimal() {
+        assert_eq!(round_trip("let x = 0x10;"), "let x = 16;\n");
+    }
+
+    #[test]
     fn drops_the_semicolon_after_a_block_expression() {
         let printed = round_trip("fn f(): int { if true { return 1; } else { return 2; } }");
         assert_eq!(

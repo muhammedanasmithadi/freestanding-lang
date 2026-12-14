@@ -17,16 +17,28 @@ executable section at a time, and the gate grows with it.
 
 ## 1. Lexical structure
 
-Source is UTF-8 text. A token is one of: an identifier, a decimal integer, a
+Source is UTF-8 text. A token is one of: an identifier, an integer, a
 floating literal, a string literal, a keyword, or punctuation. The set of
 keywords is closed and small; a program cannot name one.
 
 ```
 identifier    ::= letter (letter | digit | "_")*
-integer       ::= digit+
+integer       ::= digit+ | "0x" hex+
 float         ::= digit+ "." digit*
 string        ::= '"' (any byte except '"' and '\') '"'
 ```
+
+An integer is decimal, or hexadecimal after a lowercase `0x`. The prefix is
+lowercase only: `0X10` is refused where it stands, as is a `0x` with no
+hexadecimal digit after it and a `0x` followed by a digit that is not
+hexadecimal.
+
+A hexadecimal literal is read in base sixteen, and its value must fit in a
+signed 64-bit integer: `0x7fffffffffffffff` is the largest one, and
+`0x8000000000000000` is refused exactly as `9223372036854775808` is.
+
+The canonical form of a printed integer is decimal. A program written `0x10`
+prints `16`, so two programs that mean the same thing print the same bytes.
 
 A string is a **byte** string, and `flint_rt_str_len` answers its length in
 bytes and `flint_rt_str_at` answers a byte. The two are the same number for
@@ -59,6 +71,33 @@ main();
 ```text
 3
 3
+```
+
+### Example 1.2 — a hexadecimal literal, and the decimal it means
+
+The prefix is the only difference, and the value is the same number either
+way. The printer answers decimal, so a program that means sixteen prints
+sixteen.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    flint_rt_put_i64(0x10);
+    nl();
+    flint_rt_put_i64(0xff);
+    nl();
+    flint_rt_put_i64(0x10 + 1);
+    nl();
+}
+main();
+```
+
+```text
+16
+255
+17
 ```
 ---
 
