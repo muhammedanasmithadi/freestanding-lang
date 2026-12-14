@@ -212,31 +212,25 @@ def gen_int(rng, depth, scope):
             gen_int(rng, depth - 1, scope))
 
 
-def gen_float_leaf(rng, scope):
-    """A float literal or a float already in scope."""
-    floats = names_of(rng, scope, FLOAT)
-    if floats and rng.random() < 0.5:
-        return ("var", floats[rng.randrange(len(floats))])
-    return ("fltlit", rng.choice(FLOAT_LITS))
-
-
 def gen_float(rng, depth, scope):
     choices = ["lit"]
     floats = names_of(rng, scope, FLOAT)
     if floats:
         choices += ["var", "var"]
     if depth > 0:
-        # The operands stay leaves. The current emitter infers every binary
-        # float expression as an int, so a comparison of two computed floats
-        # would not take the runtime's float comparison path.
         choices += ["bin", "bin"]
     kind = rng.choice(choices)
     if kind == "lit":
         return ("fltlit", rng.choice(FLOAT_LITS))
     if kind == "var":
         return ("var", floats[rng.randrange(len(floats))])
+    # The operands of the arithmetic may themselves be arithmetic, so the
+    # generator reaches an expression whose type is known only by working it
+    # out. The emitter once read such an expression as an int, which made it
+    # compare the bits of two floats.
     return ("fbin", rng.choice(["+", "-", "*", "/"]),
-            gen_float_leaf(rng, scope), gen_float_leaf(rng, scope))
+            gen_float(rng, depth - 1, scope),
+            gen_float(rng, depth - 1, scope))
 
 
 def gen_bool(rng, depth, scope):
@@ -255,11 +249,11 @@ def gen_bool(rng, depth, scope):
                 gen_int(rng, depth - 1, scope),
                 gen_int(rng, depth - 1, scope))
     if kind == "fcmp":
-        # The comparisons use leaves for the same reason as the float
-        # arithmetic above.
+        # The operands may be arithmetic, so the comparison reads two numbers
+        # and not two bits.
         return ("fbin", rng.choice(["<", "<=", ">", ">=", "==", "!="]),
-                gen_float_leaf(rng, scope),
-                gen_float_leaf(rng, scope))
+                gen_float(rng, depth - 1, scope),
+                gen_float(rng, depth - 1, scope))
     if kind == "eq":
         return ("bin", rng.choice(["==", "!="]),
                 gen_int(rng, depth - 1, scope),

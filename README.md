@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 118 commits, 268 tests, 30 gates, 97 programs. Five programs are ported
+Status: 119 commits, 268 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -970,6 +970,12 @@ zero. The fuzzer found it because it compares two floats drawn from a small
 set, and the equal pair comes up often enough: with the bug back in place, 6
 of 100 programs disagreed, and with the fix in place the same 100 programs
 agree.
+
+The float arithmetic now reaches as deep as the float comparison does. A
+comparison whose two operands are arithmetic once took the integer path,
+because the emitter read a float expression as an int, so the comparison was
+over bits and not over numbers. The generator builds such an operand now, and
+with that second bug back in place 7 of 40 programs disagreed.
 
 `scripts/stray-check.py` guards the repository root. A file there that git
 does not track is either a mistake or pollution from something that ran with
