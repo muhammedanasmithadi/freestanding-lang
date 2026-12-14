@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 116 commits, 267 tests, 30 gates, 97 programs. Five programs are ported
+Status: 117 commits, 267 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -939,11 +939,27 @@ A program that traps must trap with the message the runtime prints and the
 status 134. The seeds are fixed, so a disagreement is the same disagreement on
 the next run and can be read.
 
+Every generated program also carries the language features whose edges are easy
+to miss: a terminating `while`, finite floats and float traps, a bounded
+recursive function, a `let Some` on both the present and the absent path, a
+record spread over a base record, a descending `for`, and type aliases. The
+Python side models each one from the language's rules, not from the compiler's
+output, so a program that prints the wrong bytes is a disagreement rather than a
+second opinion.
+
 The fuzzer was validated by breaking the compiler on purpose. A loop that read
 its upper bound before its lower bound, an index check one comparison short,
 and a `match` that ran the present arm's body for the absent one were each
 caught inside 120 programs. The first attempt at the bound order was caught by
 neither the corpus nor the hand-written gates, which is why the fuzzer exists.
+
+The float comparisons earned their own entry in that list. The emitter folded
+the equal case of `<=` and `>=` in by comparing the left operand against the
+first answer instead of against the right operand, so `1.5 <= 1.5` answered
+zero. The fuzzer found it because it compares two floats drawn from a small
+set, and the equal pair comes up often enough: with the bug back in place, 6
+of 100 programs disagreed, and with the fix in place the same 100 programs
+agree.
 
 `scripts/stray-check.py` guards the repository root. A file there that git
 does not track is either a mistake or pollution from something that ran with

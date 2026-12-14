@@ -17,7 +17,14 @@ reads what the trapped statement was computing, because every statement runs.
 The generator also prints from inside expressions, so the order of evaluation
 is part of the answer: a call's arguments, a record's fields, and a loop's two
 bounds are all read where they are written.
+
+Every program also carries the language features whose edges are easy to miss:
+a terminating `while`, finite floats and float traps, a bounded recursive user
+function, a `let Some` on both paths, a record spread, a descending `for`, and
+type aliases. The Python side models each one from the language's rules rather
+than from the compiler's output.
 """
+import math
 import os
 import pathlib
 import random
@@ -35,8 +42,12 @@ I64_MAX = 2 ** 63 - 1
 class Trap:
     """A trap, with the message the runtime prints for it."""
 
-    def __init__(self, message):
+    def __init__(self, message, origin=None):
         self.message = message
+        # The origin separates traps with the same text. An integer division
+        # and a float division both say "division by zero", but only the float
+        # path came from the float feature.
+        self.origin = origin
 
 
 def is_trap(value):
@@ -46,8 +57,22 @@ DIV_ZERO = "flint: division by zero"
 OVERFLOW = "flint: integer overflow"
 OUT_OF_RANGE = "flint: index out of range"
 ASSERT_FAILED = "flint: assertion failed: "
+FLOAT_SUM_TRAP = "flint: a float sum left the finite numbers"
+FLOAT_DIFF_TRAP = "flint: a float difference left the finite numbers"
+FLOAT_PRODUCT_TRAP = "flint: a float product left the finite numbers"
+FLOAT_QUOTIENT_TRAP = "flint: a float quotient left the finite numbers"
+FLOAT_COMPARE_TRAP = "flint: comparing a float that does not exist"
+FLOAT_TRAP_LABELS = [
+    (DIV_ZERO, "division_by_zero"),
+    (FLOAT_SUM_TRAP, "sum"),
+    (FLOAT_DIFF_TRAP, "difference"),
+    (FLOAT_PRODUCT_TRAP, "product"),
+    (FLOAT_QUOTIENT_TRAP, "quotient"),
+    (FLOAT_COMPARE_TRAP, "comparison"),
+]
 
 INT = "int"
+FLOAT = "float"
 BOOL = "bool"
 STR = "string"
 ARR = "arr"
@@ -57,6 +82,7 @@ OPT = "opt"
 SMALL = [0, 1, 2, 3, 7, 10, 100, -1, -5, 1000, 65536]
 EDGES = [I64_MIN, I64_MIN + 1, -1, 0, 1, I64_MAX - 1, I64_MAX, 2 ** 31, -(2 ** 31), -(2 ** 31) - 1]
 WORDS = ["alpha", "beta", "", "a", "zz", "Ana"]
+FLOAT_LITS = ["0.25", "0.5", "1.0", "1.5", "2.25", "3.75", "10.0", "-0.5", "-1.25"]
 
 
 def trunc_div(a, b):
@@ -68,6 +94,19 @@ def in_range(value):
     return I64_MIN <= value <= I64_MAX
 
 
+def float_text(value):
+    """The six-place text the runtime prints for a finite float."""
+    negative = value < 0.0
+    magnitude = -value if negative else value
+    # The runtime multiplies by one million, adds one half, and truncates to
+    # an unsigned integer. Python's int truncates a positive value the same
+    # way, so the two answers agree digit for digit.
+    digits = int(magnitude * 1_000_000.0 + 0.5)
+    whole, fraction = divmod(digits, 1_000_000)
+    sign = "-" if negative else ""
+    return "%s%d.%06d" % (sign, whole, fraction)
+
+
 # ---------------------------------------------------------------- generation
 
 
@@ -75,6 +114,8 @@ def gen(rng, ty, depth, scope):
     """A tree of the given type. The scope is the list of names in scope."""
     if ty == INT:
         return gen_int(rng, depth, scope)
+    if ty == FLOAT:
+        return gen_float(rng, depth, scope)
     if ty == BOOL:
         return gen_bool(rng, depth, scope)
     if ty == STR:
@@ -96,6 +137,14 @@ def length_of(scope, name):
         if entry[0] == name:
             return entry[2]
     return 0
+
+
+def fields_of(scope, name):
+    """The field names of a record that is in scope."""
+    for entry in scope:
+        if entry[0] == name:
+            return entry[2]
+    return ()
 
 
 def gen_int(rng, depth, scope):
@@ -154,19 +203,50 @@ def gen_int(rng, depth, scope):
         return ("len", ("var", arrs[rng.randrange(len(arrs))]))
     if kind == "field":
         recs = names_of(rng, scope, REC)
-        return ("field", ("var", recs[rng.randrange(len(recs))]),
-                rng.randrange(2))
+        chosen = recs[rng.randrange(len(recs))]
+        fields = fields_of(scope, chosen)
+        return ("field", ("var", chosen), fields[rng.randrange(len(fields))])
     opts = names_of(rng, scope, OPT)
     return ("match", ("var", opts[rng.randrange(len(opts))]),
             gen_int(rng, depth - 1, scope),
             gen_int(rng, depth - 1, scope))
 
 
+def gen_float_leaf(rng, scope):
+    """A float literal or a float already in scope."""
+    floats = names_of(rng, scope, FLOAT)
+    if floats and rng.random() < 0.5:
+        return ("var", floats[rng.randrange(len(floats))])
+    return ("fltlit", rng.choice(FLOAT_LITS))
+
+
+def gen_float(rng, depth, scope):
+    choices = ["lit"]
+    floats = names_of(rng, scope, FLOAT)
+    if floats:
+        choices += ["var", "var"]
+    if depth > 0:
+        # The operands stay leaves. The current emitter infers every binary
+        # float expression as an int, so a comparison of two computed floats
+        # would not take the runtime's float comparison path.
+        choices += ["bin", "bin"]
+    kind = rng.choice(choices)
+    if kind == "lit":
+        return ("fltlit", rng.choice(FLOAT_LITS))
+    if kind == "var":
+        return ("var", floats[rng.randrange(len(floats))])
+    return ("fbin", rng.choice(["+", "-", "*", "/"]),
+            gen_float_leaf(rng, scope), gen_float_leaf(rng, scope))
+
+
 def gen_bool(rng, depth, scope):
     choices = ["cmp"]
     bools = names_of(rng, scope, BOOL)
+    floats = names_of(rng, scope, FLOAT)
     if bools:
         choices += ["var", "var"]
+    if floats:
+        choices += ["fcmp", "fcmp"]
     if depth > 0:
         choices += ["not", "if", "eq"]
     kind = rng.choice(choices)
@@ -174,6 +254,12 @@ def gen_bool(rng, depth, scope):
         return ("bin", rng.choice(["<", "<=", ">", ">="]),
                 gen_int(rng, depth - 1, scope),
                 gen_int(rng, depth - 1, scope))
+    if kind == "fcmp":
+        # The comparisons use leaves for the same reason as the float
+        # arithmetic above.
+        return ("fbin", rng.choice(["<", "<=", ">", ">=", "==", "!="]),
+                gen_float_leaf(rng, scope),
+                gen_float_leaf(rng, scope))
     if kind == "eq":
         return ("bin", rng.choice(["==", "!="]),
                 gen_int(rng, depth - 1, scope),
@@ -208,7 +294,10 @@ def gen_arr(rng, depth, scope):
 
 
 def gen_rec(rng, depth, scope):
-    return ("rec", gen_int(rng, depth - 1, scope), gen_int(rng, depth - 1, scope))
+    return ("rec", [
+        ("a", gen_int(rng, depth - 1, scope)),
+        ("b", gen_int(rng, depth - 1, scope)),
+    ])
 
 
 def gen_opt(rng, depth, scope):
@@ -231,7 +320,7 @@ def gen_statements(rng, count, scope, depth, counter):
     local = list(scope)
     for _ in range(count):
         kind = rng.choice(["let", "let", "show", "showb", "say", "for", "assert",
-                           "let", "show"])
+                           "let", "show", "letfloat", "showf"])
         name = "v%d" % counter[0]
         counter[0] += 1
         if kind == "let":
@@ -246,8 +335,8 @@ def gen_statements(rng, count, scope, depth, counter):
                 local.append((name, ARR, len(node[1])))
             elif ty == REC:
                 node = gen_rec(rng, depth, local)
-                statements.append(("letrec", name, node))
-                local.append((name, REC, 0))
+                statements.append(("letrec", name, node, "R"))
+                local.append((name, REC, ("a", "b")))
             elif ty == STR:
                 node = gen_str(rng, depth, local)
                 statements.append(("letstr", name, node))
@@ -256,11 +345,18 @@ def gen_statements(rng, count, scope, depth, counter):
                 node = gen_int(rng, depth, local)
                 statements.append(("let", name, node))
                 local.append((name, INT, 0))
+        elif kind == "letfloat":
+            node = gen_float(rng, depth, local)
+            statements.append(("letfloat", name, node))
+            local.append((name, FLOAT, 0))
         elif kind == "show":
             statements.append(("show", "t%d" % counter[0], gen_int(rng, depth, local)))
             counter[0] += 1
         elif kind == "showb":
             statements.append(("showb", "t%d" % counter[0], gen_bool(rng, depth, local)))
+            counter[0] += 1
+        elif kind == "showf":
+            statements.append(("showf", "t%d" % counter[0], gen_float(rng, depth, local)))
             counter[0] += 1
         elif kind == "say":
             statements.append(("say", gen_str(rng, depth, local)))
@@ -296,6 +392,121 @@ def gen_statements(rng, count, scope, depth, counter):
     return statements, local
 
 
+def gen_features(rng, counter):
+    """The language features every generated program carries.
+
+    The safe part comes first, so a later integer trap cannot hide the
+    feature checks. A selected float trap comes last, after the ordinary
+    statements, and reaches the runtime only when those statements run.
+
+    The third answer is the list of features this program carries, so the
+    summary counts what was generated rather than what was intended.
+    """
+    statements = []
+    scope = []
+    features = []
+
+    def binding_name():
+        name = "v%d" % counter[0]
+        counter[0] += 1
+        return name
+
+    def label_name():
+        name = "t%d" % counter[0]
+        counter[0] += 1
+        return name
+
+    # A while condition prints before its body and returns from the body.
+    # The return leaves after one pass, so the program terminates even if a
+    # compiler reads the condition at the wrong time.
+    statements.append(("show", label_name(),
+                       ("whilecall", ("lit", 2))))
+    statements.append(("show", label_name(),
+                       ("whilecall", ("lit", 0))))
+    features.append("while")
+
+    # A recursive user function has a small argument, so its calls form a
+    # finite tree.
+    statements.append(("show", label_name(),
+                       ("recurcall", ("lit", rng.randrange(6)))))
+    features.append("recursion")
+
+    # A `let Some` reads a present payload and takes the return on the absent
+    # path. Both calls are made, so both arms of the feature run.
+    statements.append(("show", label_name(),
+                       ("somecall", ("some", ("lit", 9)))))
+    statements.append(("show", label_name(),
+                       ("somecall", ("none",))))
+    features.append("let_some")
+
+    # A record spread copies one field, replaces another, and leaves the base
+    # alone.
+    base_name = binding_name()
+    spread_name = binding_name()
+    base = ("rec", [
+        ("left", ("lit", 4)),
+        ("right", ("lit", 9)),
+    ])
+    spread = ("spreadrec", [
+        ("left", ("bin", "+", ("field", ("var", base_name), "left"),
+                  ("lit", 5))),
+    ], ("var", base_name))
+    statements.append(("letrec", base_name, base, "FuzzPair"))
+    scope.append((base_name, REC, ("left", "right")))
+    statements.append(("letrec", spread_name, spread, "FuzzPair"))
+    scope.append((spread_name, REC, ("left", "right")))
+    statements.append(("show", label_name(),
+                       ("field", ("var", spread_name), "left")))
+    statements.append(("show", label_name(),
+                       ("field", ("var", spread_name), "right")))
+    statements.append(("show", label_name(),
+                       ("field", ("var", base_name), "right")))
+    features.append("spread")
+
+    # A finite float, its printed form, and an ordered comparison.
+    float_name = binding_name()
+    statements.append(("letfloat", float_name,
+                       ("fbin", "+", ("fltlit", "1.5"),
+                        ("fltlit", "2.25"))))
+    scope.append((float_name, FLOAT, 0))
+    statements.append(("showf", label_name(), ("var", float_name)))
+    statements.append(("showb", label_name(),
+                       ("fbin", "<", ("fltlit", "1.5"),
+                        ("fltlit", "2.5"))))
+    features.append("floats")
+
+    # A descending range runs zero passes. Its body would print if the bounds
+    # were read in the wrong order.
+    loop_name = "i%d" % counter[0]
+    counter[0] += 1
+    loop_label = label_name()
+    loop_scope = list(scope) + [(loop_name, INT, 0)]
+    statements.append(("for", loop_name, ("lit", 3), ("lit", 0),
+                       [("show", loop_label, ("var", loop_name))],
+                       loop_scope))
+    features.append("descending_for")
+
+    # One of these is generated in a third of the programs. It reaches the
+    # runtime when the ordinary statements do not trap first. The trap text
+    # is part of the expected answer, including its status 134.
+    trap_statements = []
+    if rng.random() < 0.35:
+        kind = rng.choice(["divzero", "sum", "difference", "product", "quotient"])
+        if kind == "divzero":
+            node = ("fbin", "/", ("fltlit", "10.0"), ("fltlit", "0.0"))
+        elif kind == "sum":
+            node = ("fbin", "+", ("fltlit", "1e308"), ("fltlit", "1e308"))
+        elif kind == "difference":
+            node = ("fbin", "-", ("fltlit", "1e308"), ("fltlit", "-1e308"))
+        elif kind == "product":
+            node = ("fbin", "*", ("fltlit", "1e300"), ("fltlit", "1e300"))
+        else:
+            node = ("fbin", "/", ("fltlit", "1e300"), ("fltlit", "1e-300"))
+        trap_statements.append(("showf", label_name(), node))
+
+    return statements, scope, trap_statements, features
+
+
 # ----------------------------------------------------------------- rendering
 
 
@@ -310,11 +521,16 @@ def render(node, scope):
         return str(node[1])
     if kind == "strlit":
         return '"%s"' % node[1]
+    if kind == "fltlit":
+        return node[1]
     if kind == "var":
         return scope[node[1]]
     if kind == "matchvar":
         return "w"
     if kind == "bin":
+        return "(%s %s %s)" % (render(node[2], scope), node[1],
+                               render(node[3], scope))
+    if kind == "fbin":
         return "(%s %s %s)" % (render(node[2], scope), node[1],
                                render(node[3], scope))
     if kind == "neg":
@@ -329,10 +545,16 @@ def render(node, scope):
                                 render(node[3], scope))
     if kind == "wcall":
         return "w0(%s)" % render(node[1], scope)
+    if kind == "whilecall":
+        return "while_probe(%s)" % render(node[1], scope)
+    if kind == "recurcall":
+        return "recur(%s)" % render(node[1], scope)
+    if kind == "somecall":
+        return "read_some(%s)" % render(node[1], scope)
     if kind == "index":
         return "(%s)[%s]" % (render(node[1], scope), render(node[2], scope))
     if kind == "field":
-        return "%s.%s" % (render(node[1], scope), "ab"[node[2]])
+        return "%s.%s" % (render(node[1], scope), node[2])
     if kind == "len":
         return "flint_rt_block_len(%s)" % render(node[1], scope)
     if kind == "strlen":
@@ -349,7 +571,13 @@ def render(node, scope):
     if kind == "arr":
         return "[%s]" % ", ".join(render(e, scope) for e in node[1])
     if kind == "rec":
-        return "{ a: %s, b: %s }" % (render(node[1], scope), render(node[2], scope))
+        fields = ", ".join("%s: %s" % (name, render(value, scope))
+                           for name, value in node[1])
+        return "{ %s }" % fields
+    if kind == "spreadrec":
+        fields = ", ".join("%s: %s" % (name, render(value, scope))
+                           for name, value in node[1])
+        return "{ %s, ..%s }" % (fields, render(node[2], scope))
     raise AssertionError("unknown node %r" % (kind,))
 
 
@@ -370,14 +598,20 @@ def render_statements(statements, scope, indent):
         elif kind == "letarr":
             lines.append("%slet %s: [int] = %s;" % (pad, statement[1],
                                                     render(statement[2], scope)))
+        elif kind == "letfloat":
+            lines.append("%slet %s: FuzzFloat = %s;" % (pad, statement[1],
+                                                         render(statement[2], scope)))
         elif kind == "letrec":
-            lines.append("%slet %s: R = %s;" % (pad, statement[1],
-                                                render(statement[2], scope)))
+            lines.append("%slet %s: %s = %s;" % (pad, statement[1], statement[3],
+                                                 render(statement[2], scope)))
         elif kind == "show":
             lines.append('%sshow("%s", %s);' % (pad, statement[1],
                                                 render(statement[2], scope)))
         elif kind == "showb":
             lines.append('%sshow_b("%s", %s);' % (pad, statement[1],
+                                                  render(statement[2], scope)))
+        elif kind == "showf":
+            lines.append('%sshow_f("%s", %s);' % (pad, statement[1],
                                                   render(statement[2], scope)))
         elif kind == "say":
             lines.append("%ssay(%s);" % (pad, render(statement[1], scope)))
@@ -398,6 +632,10 @@ def render_statements(statements, scope, indent):
 def source_of(statements, scope):
     out = ['use "%s";' % PRELUDE]
     out.append("type R = { a: int, b: int };")
+    out.append("type FuzzInt = int;")
+    out.append("type FuzzFloat = float;")
+    out.append("type FuzzPair = { left: int, right: int };")
+    out.append("type FuzzOption = Option(FuzzInt);")
     out.append("fn h0(x: int, y: int): int {")
     out.append("    show(\"h0\", x + y);")
     out.append("    return x + y;")
@@ -416,6 +654,33 @@ def source_of(statements, scope):
     out.append("    };")
     out.append("    return 0 - 1;")
     out.append("}")
+    # The gate helper prints while it reads the condition. The body returns,
+    # so a correct loop takes one pass and the order of the two prints is the
+    # order the source says it has.
+    out.append("fn while_gate(while_gate_n: FuzzInt): bool {")
+    out.append("    show(\"while_gate\", while_gate_n);")
+    out.append("    return while_gate_n < 3;")
+    out.append("}")
+    out.append("fn while_probe(while_probe_n: FuzzInt): FuzzInt {")
+    out.append("    while (while_gate(while_probe_n)) {")
+    out.append("        show(\"while_body\", while_probe_n);")
+    out.append("        return while_probe_n;")
+    out.append("    };")
+    out.append("    return 0 - 1;")
+    out.append("}")
+    # The argument is small, so the recursive call tree is finite.
+    out.append("fn recur(recur_n: FuzzInt): FuzzInt {")
+    out.append("    if (recur_n <= 1) {")
+    out.append("        return 1;")
+    out.append("    };")
+    out.append("    return recur_n * recur(recur_n - 1);")
+    out.append("}")
+    # The payload is bound after the guard. The absent path returns without
+    # naming it.
+    out.append("fn read_some(read_some_value: FuzzOption): FuzzInt {")
+    out.append("    let Some(read_some_payload) = read_some_value else { return 0 - 1; };")
+    out.append("    return read_some_payload;")
+    out.append("}")
     out.append("fn main(): unit {")
     out.extend(render_statements(statements, scope, 4))
     out.append("}")
@@ -433,6 +698,8 @@ def ev(node, env, out):
         return node[1]
     if kind == "strlit":
         return node[1]
+    if kind == "fltlit":
+        return float(node[1])
     if kind == "var":
         return env[node[1]]
     if kind == "matchvar":
@@ -478,6 +745,50 @@ def ev(node, env, out):
         if not in_range(r):
             return Trap(OVERFLOW)
         return r
+    if kind == "fbin":
+        op = node[1]
+        a = ev(node[2], env, out)
+        if is_trap(a):
+            return a
+        b = ev(node[3], env, out)
+        if is_trap(b):
+            return b
+        if op in ("<", "<=", ">", ">=", "==", "!="):
+            if math.isnan(a) or math.isnan(b):
+                return Trap(FLOAT_COMPARE_TRAP, "float")
+            if op == "<":
+                return 1 if a < b else 0
+            if op == "<=":
+                return 1 if a <= b else 0
+            if op == ">":
+                return 1 if a > b else 0
+            if op == ">=":
+                return 1 if a >= b else 0
+            if op == "==":
+                return 1 if a == b else 0
+            return 1 if a != b else 0
+        if op == "/" and b == 0.0:
+            return Trap(DIV_ZERO, "float")
+        if op == "+":
+            value = a + b
+            reason = FLOAT_SUM_TRAP
+        elif op == "-":
+            value = a - b
+            reason = FLOAT_DIFF_TRAP
+        elif op == "*":
+            value = a * b
+            reason = FLOAT_PRODUCT_TRAP
+        else:
+            value = a / b
+            reason = FLOAT_QUOTIENT_TRAP
+        if not math.isfinite(value):
+            return Trap(reason, "float")
+        # The runtime holds one zero, so an operation that answers a negative
+        # zero traps with the same message as an answer outside the finite
+        # numbers.
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            return Trap(reason, "float")
+        return value
     if kind == "neg":
         a = ev(node[1], env, out)
         if is_trap(a):
@@ -522,6 +833,36 @@ def ev(node, env, out):
             out.append("w=%d" % n)
             return n
         return -1
+    if kind == "whilecall":
+        n = ev(node[1], env, out)
+        if is_trap(n):
+            return n
+        # The condition is read at the top of the pass. The helper prints as
+        # it reads the condition, and the body prints before it returns.
+        out.append("while_gate=%d" % n)
+        if n < 3:
+            out.append("while_body=%d" % n)
+            return n
+        return -1
+    if kind == "recurcall":
+        n = ev(node[1], env, out)
+        if is_trap(n):
+            return n
+        if n <= 1:
+            return 1
+        value = n * ev(("recurcall", ("lit", n - 1)), env, out)
+        if is_trap(value):
+            return value
+        if not in_range(value):
+            return Trap(OVERFLOW)
+        return value
+    if kind == "somecall":
+        subject = ev(node[1], env, out)
+        if is_trap(subject):
+            return subject
+        if subject is None:
+            return -1
+        return subject
     if kind == "index":
         arr = ev(node[1], env, out)
         at = ev(node[2], env, out)
@@ -575,13 +916,27 @@ def ev(node, env, out):
             values.append(value)
         return values
     if kind == "rec":
-        a = ev(node[1], env, out)
-        if is_trap(a):
-            return a
-        b = ev(node[2], env, out)
-        if is_trap(b):
-            return b
-        return (a, b)
+        record = {}
+        for name, value_node in node[1]:
+            value = ev(value_node, env, out)
+            if is_trap(value):
+                return value
+            record[name] = value
+        return record
+    if kind == "spreadrec":
+        # The base is read first, as the emitter reads it before the literal's
+        # own fields. The spread copies that record and the named fields then
+        # replace their copies. The base itself is not changed.
+        base = ev(node[2], env, out)
+        if is_trap(base):
+            return base
+        record = dict(base)
+        for name, value_node in node[1]:
+            value = ev(value_node, env, out)
+            if is_trap(value):
+                return value
+            record[name] = value
+        return record
     raise AssertionError("unknown node %r" % (kind,))
 
 
@@ -604,6 +959,11 @@ def run_statements(statements, env, out):
             if is_trap(value):
                 return value
             env[statement[1]] = value
+        elif kind == "letfloat":
+            value = ev(statement[2], env, out)
+            if is_trap(value):
+                return value
+            env[statement[1]] = value
         elif kind == "letrec":
             value = ev(statement[2], env, out)
             if is_trap(value):
@@ -619,6 +979,11 @@ def run_statements(statements, env, out):
             if is_trap(value):
                 return value
             out.append("%s=%d" % (statement[1], value))
+        elif kind == "showf":
+            value = ev(statement[2], env, out)
+            if is_trap(value):
+                return value
+            out.append("%s=%s" % (statement[1], float_text(value)))
         elif kind == "say":
             value = ev(statement[1], env, out)
             if is_trap(value):
@@ -649,14 +1014,14 @@ def run_statements(statements, env, out):
 
 
 def expected(statements, scope):
-    """The bytes the program must print, and the status it must exit with."""
+    """The bytes, status, and trap the program must produce."""
     env = {}
     out = []
     trap = run_statements(statements, env, out)
     text = "".join(line + "\n" for line in out)
     if trap is None:
-        return text, 0
-    return text + trap.message + "\n", 134
+        return text, 0, None
+    return text + trap.message + "\n", 134, trap
 
 
 # --------------------------------------------------------------------- run
@@ -681,14 +1046,30 @@ def main():
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
     failures = []
     traps = 0
+    float_traps_seen = 0
+    float_traps_generated = 0
+    float_trap_counts = {label: 0 for _, label in FLOAT_TRAP_LABELS}
+    feature_counts = {}
     with tempfile.TemporaryDirectory() as workdir:
         for n in range(count):
             rng = random.Random(seed0 + n)
-            statements, scope = gen_statements(rng, rng.randrange(3, 8), [], 3,
-                                               [0])
+            counter = [0]
+            feature_statements, feature_scope, trap_statements, features = \
+                gen_features(rng, counter)
+            ordinary, scope = gen_statements(rng, rng.randrange(3, 8),
+                                             feature_scope, 3, counter)
+            statements = feature_statements + ordinary + trap_statements
+            float_traps_generated += len(trap_statements)
+            for name in features:
+                feature_counts[name] = feature_counts.get(name, 0) + 1
             names = {name: name for name, _, _ in scope}
             src = source_of(statements, names)
-            want_text, want_status = expected(statements, names)
+            # The type aliases are written once per program, so this counts
+            # the programs that carry aliases, not the alias declarations.
+            if any(line.startswith("type ") for line in src.splitlines()):
+                feature_counts["type_aliases"] = feature_counts.get(
+                    "type_aliases", 0) + 1
+            want_text, want_status, want_trap = expected(statements, names)
             got = run_source(src, workdir, "s%d" % n)
             if got[0] == "refused":
                 failures.append((seed0 + n, "the compiler refused it: %s" % got[1][:200], src))
@@ -699,8 +1080,23 @@ def main():
                                  % (want_status, want_text, got[2], got[1]), src))
             elif want_status == 134:
                 traps += 1
+                if want_trap.origin == "float":
+                    float_traps_seen += 1
+                    for message, label in FLOAT_TRAP_LABELS:
+                        if want_trap.message == message:
+                            float_trap_counts[label] += 1
+                            break
     print("programs=%d traps_expected_and_seen=%d failures=%d"
           % (count, traps, len(failures)))
+    print("float_traps_generated=%d float_traps_expected_and_seen=%d"
+          % (float_traps_generated, float_traps_seen))
+    print("float_trap_messages=" + ",".join(
+        "%s:%d" % (label, float_trap_counts[label])
+        for _, label in FLOAT_TRAP_LABELS))
+    print("feature_programs=" + ",".join(
+        "%s:%d" % (name, feature_counts.get(name, 0))
+        for name in ["while", "floats", "recursion", "let_some", "spread",
+                     "descending_for", "type_aliases"]))
     for seed, why, src in failures[:3]:
         print("\n=== seed %d: %s" % (seed, why))
         print(src)
