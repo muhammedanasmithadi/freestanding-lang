@@ -293,9 +293,15 @@ impl Device {
     /// The call takes no argument at all, and the kernel refuses the ioctl
     /// when one arrives, so nothing but the number travels.
     fn api_version(&self) -> Result<i32, String> {
-        // SAFETY: the call names a descriptor this device owns, and takes no
-        // third argument.
-        let got = unsafe { sys::ioctl(self.fd, sys::KVM_GET_API_VERSION) };
+        // SAFETY: the call names a descriptor this device owns, and passes the
+        // null pointer the kernel insists on.
+        let got = unsafe {
+            sys::ioctl(
+                self.fd,
+                sys::KVM_GET_API_VERSION,
+                std::ptr::null::<u8>(),
+            )
+        };
         if got == sys::IOCTL_ERROR {
             return Err(format!(
                 "cannot read the KVM ABI version (errno {})",
@@ -418,9 +424,15 @@ impl Vcpu {
     /// call that reads it goes to the device descriptor and takes no
     /// argument.
     fn map_run(&mut self) -> Result<sys::RunBuffer, String> {
-        // SAFETY: the call names the machine this vcpu runs in, and takes no
-        // third argument.
-        let got = unsafe { sys::ioctl(self.dev_fd, sys::KVM_GET_VCPU_MMAP_SIZE) };
+        // SAFETY: the call names a descriptor this device owns, and passes the
+        // null pointer the kernel insists on.
+        let got = unsafe {
+            sys::ioctl(
+                self.dev_fd,
+                sys::KVM_GET_VCPU_MMAP_SIZE,
+                std::ptr::null::<u8>(),
+            )
+        };
         if got == sys::IOCTL_ERROR {
             return Err(format!(
                 "cannot read the vcpu run buffer size (errno {})",

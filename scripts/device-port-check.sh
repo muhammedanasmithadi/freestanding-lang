@@ -74,7 +74,32 @@ if [ "$(tr -d '\\n' < "$WORK/guest")" != "$WANT" ]; then
 fi
 echo "PASS the guest's serial port carries $WANT, written by the program"
 
-step "check 4: the workspace suite still passes"
+step "check 4: the release build of the loader boots the same guest"
+# The loader asks the kernel for two numbers with ioctls that take no argument,
+# and the kernel refuses a request whose argument is not null. A call that
+# leaves that register undefined therefore works in a debug build and fails in
+# a release one, and every other gate uses the debug build. The release loader
+# is booted here so that a difference between the two cannot hide again.
+cargo build --release -q -p flint-kvm 2>"$WORK/loader.err" || {
+    echo "FAIL the release loader did not build"
+    sed 's/^/     /' "$WORK/loader.err"
+    exit 1
+}
+./target/release/flint-kvm "$IMAGE" >"$WORK/guest_release" 2>"$WORK/guest_release.err"
+status=$?
+if [ "$status" != 0 ]; then
+    echo "FAIL the release loader exits $status"
+    sed 's/^/     /' "$WORK/guest_release.err" | head -6
+    exit 1
+fi
+if [ "$(tr -d '\\n' < "$WORK/guest_release")" != "$WANT" ]; then
+    echo "FAIL the release loader's guest carries different bytes"
+    printf '     want %q\\n     have %q\\n' "$WANT" "$(cat "$WORK/guest_release")"
+    exit 1
+fi
+echo "PASS the release loader boots the guest and the bytes agree"
+
+step "check 5: the workspace suite still passes"
 if cargo test --workspace --quiet >"$WORK/test.log" 2>&1; then
     echo "PASS the workspace tests pass"
 else

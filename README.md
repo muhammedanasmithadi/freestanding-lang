@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 114 commits, 266 tests, 30 gates, 97 programs. Five programs are ported
+Status: 115 commits, 266 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -826,6 +826,15 @@ named at the wrong scope. A feature tested alone answers correctly beside nothin
 and wrongly beside everything, which is why the program that combines them is the
 one that finds things.
 
+The loader's release build was broken, and every gate missed it. The loader asks
+the kernel for two numbers with ioctls that take no argument, and it left the
+register that carries the argument undefined. The kernel refuses a request whose
+argument is not null, so the release build died with `cannot read the vcpu run
+buffer size`, while the debug build happened to leave that register zero and
+every gate that boots a guest uses the debug build. The two calls now pass null
+explicitly, and the port gate boots the guest with the release loader as well,
+so the difference between the two builds cannot hide again.
+
 ## The type matrix
 
 `scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
@@ -914,7 +923,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/arena-check.py` | 7 | The measured wall: a block built one element at a time holds 500 and cannot hold 600 |
 | `scripts/spec-check.py` | 25 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
-| `scripts/device-port-check.sh` | 1 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016 |
+| `scripts/device-port-check.sh` | 2 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016, booted by the debug loader and by the release one |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |
 | `scripts/stray-check.py` | 1 | The repository root holds only what the repository says it holds |
 
