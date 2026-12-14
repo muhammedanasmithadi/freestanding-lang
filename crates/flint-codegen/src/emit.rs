@@ -2717,13 +2717,26 @@ impl Emitter<'_> {
             BinOp::Gt | BinOp::GtEq => "flint_rt_fgt",
             _ => "flint_rt_feq",
         };
+        // `<=` and `>=` compare a second time, and the second comparison
+        // needs the right operand again. A call does not leave a register
+        // alone, so the right operand waits in a word of the frame before the
+        // first call. The word is the one the generic binary path uses for
+        // its right operand, and the right operand's own scratch is dead by
+        // the time it is written.
+        let folds_equal = matches!(op, BinOp::LtEq | BinOp::GtEq);
+        let right = self.temp_slot(depth + 1);
+        if folds_equal {
+            self.line(&format!("movq %r13, {right}"));
+        }
         self.line(&format!("call {callee}"));
         // The comparisons answer one or zero, and `<=` and `>=` are the
-        // strict ones with the equal case folded in.
-        if matches!(op, BinOp::LtEq | BinOp::GtEq) {
+        // strict ones with the equal case folded in. The equal case reads the
+        // two operands again, from the words they waited in, because the
+        // register that held the right operand now holds the first answer.
+        if folds_equal {
             self.line("movq %rax, %r13");
             self.line(&format!("movq {left}, %rdi"));
-            self.line("movq %r13, %rsi");
+            self.line(&format!("movq {right}, %rsi"));
             self.line("call flint_rt_feq");
             self.line("movq %rax, %rcx");
             self.line("movq %r13, %rax");

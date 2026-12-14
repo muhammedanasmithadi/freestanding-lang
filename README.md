@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 115 commits, 266 tests, 30 gates, 97 programs. Five programs are ported
+Status: 116 commits, 267 tests, 30 gates, 97 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-266 tests pass, `cargo clippy` is clean across all targets, and
+267 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:

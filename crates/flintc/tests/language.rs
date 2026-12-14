@@ -1196,6 +1196,53 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn a_float_comparison_folds_the_equal_case_in() {
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\n\
+  show_b(\"le_eq\", 1.5 <= 1.5);\n\
+  show_b(\"ge_eq\", 1.5 >= 1.5);\n\
+  show_b(\"le_two\", 2.0 <= 2.0);\n\
+  show_b(\"ge_two\", 2.0 >= 2.0);\n\
+  show_b(\"le_neg\", -1.5 <= -1.5);\n\
+  show_b(\"ge_neg\", -1.5 >= -1.5);\n\
+  show_b(\"le_zero\", 0.0 <= 0.0);\n\
+  show_b(\"ge_zero\", 0.0 >= 0.0);\n\
+  show_b(\"le_less\", 1.0 <= 2.0);\n\
+  show_b(\"le_more\", 2.0 <= 1.0);\n\
+  show_b(\"ge_less\", 1.0 >= 2.0);\n\
+  show_b(\"ge_more\", 2.0 >= 1.0);\n\
+  show_b(\"lt_eq\", 1.5 < 1.5);\n\
+  show_b(\"gt_eq\", 1.5 > 1.5);\n\
+  show_b(\"eq_eq\", 1.5 == 1.5);\n\
+  show_b(\"ne_eq\", 1.5 != 1.5);\n\
+}}\nmain();\n"
+    );
+    let (out, status) = run("floatcmp", &src);
+    assert_eq!(status, 0, "{out}");
+    for line in [
+        "le_eq=1",
+        "ge_eq=1",
+        "le_two=1",
+        "ge_two=1",
+        "le_neg=1",
+        "ge_neg=1",
+        "le_zero=1",
+        "ge_zero=1",
+        "le_less=1",
+        "le_more=0",
+        "ge_less=0",
+        "ge_more=1",
+        "lt_eq=0",
+        "gt_eq=0",
+        "eq_eq=1",
+        "ne_eq=0",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
+#[test]
 fn a_float_dividing_by_zero_reports_rather_than_answering() {
     let src = format!(
         "{PRELUDE}\
