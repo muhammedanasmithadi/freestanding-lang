@@ -40,12 +40,12 @@ recognise. Five ports exist, and a sixth port is still open.
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 277 workspace tests, 30 gates | done |
+| 2 | Type checker, negative table | 281 workspace tests, 32 gates | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
 | 6 | Port TypeScript modules | Five ports, each gated byte-for-byte against its original | done |
-| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 27 examples | done |
+| 7 | A normative specification whose examples are executed | `scripts/spec-check.py`, 29 examples | done |
 | 8 | A bare-metal program a stranger wants to run | `examples/bare/scheduler.fl`, gated host and guest | done |
 | 9 | The adoption documents | Promise, continuity, spec, all counted and gated | done |
 
@@ -176,17 +176,24 @@ These are named so nobody has to find them by reading the code.
   `scripts/matrix-check.sh` grew from 156 to 182 pairs, all 26 of the new ones
   closed. The corpus does not move: the assembly for all 96 corpus programs that
   compile is byte for byte the same before and after.
-- **A typed volatile word at a fixed address.**
-  This is the door into freestanding machine programming: Rust for Linux, Zephyr,
-  FreeRTOS, and 554 Zig OS repos all need it before line ten.
+- **A typed volatile word at a fixed address.** Landed in the shape authorized on
+  2026-12-14 and no other: `volatile`, one 64-bit register, named by a literal
+  address the compiler holds on a closed list. The address is `0x4000000`, the
+  first byte past guest RAM, so a load or a store there reaches the kernel as
+  an MMIO exit rather than a memory access, which is what lets the loader
+  emulate the register.
 
-  **Authorized on 2026-12-14**: a guest-only typed volatile word at
-  compiler-approved fixed MMIO addresses, starting with one 64-bit register.
-  The checker refuses a conversion to `int`, refuses ordinary equality, and
-  refuses an address that is not on the approved list. Every access is a fresh
-  load or store and is never folded, because a register can change while the
-  program does not. A hosted build refuses the program rather than pretending
-  the write happened, and a guest fault becomes Flint's status 134 instead of
-  the loader's own error.
+  The register is not an int, so no position that wants one takes it. `==` and
+  `!=` are refused with `E_VOLATILE_COMPARED`, because two reads of one register
+  are two moments rather than two values. It cannot be a function's answer, a
+  record's field, or a block's element, which is
+  `E_VOLATILE_NOT_STORABLE`. An address that is not a literal on the list is
+  `E_VOLATILE_ADDRESS`.
+
+  Every access is a fresh load or store. A hosted build answers with
+  `flint: a device register was reached on a machine with no device` and status
+  134 rather than with a default, and a guest reads and writes the emulated
+  register: `scripts/device-volatile-check.sh` boots the same program on both
+  and compares what each one says.
 - **A sixth port.** The ports are what find the bugs the unit tests certify
   green.

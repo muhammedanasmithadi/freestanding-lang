@@ -1243,6 +1243,131 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn a_register_traps_on_a_machine_with_no_device() {
+    // A hosted build answers with a trap rather than a default, because a
+    // hosted process has no such memory and an answer for a read that never
+    // happened is a claim nobody made. The guest half of the same program is
+    // gated by scripts/device-volatile-check.sh.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\
+  let reg: volatile = flint_rt_volatile_u64(67108864);\
+  flint_rt_volatile_write(reg, 305419896);\
+  flint_rt_put_i64(flint_rt_volatile_read(reg));\
+  nl();\
+}}\
+main();\n"
+    );
+    let (out, status) = run("register_host", &src);
+    assert_eq!(status, 134, "{out}");
+    assert_eq!(out, "flint: a device register was reached on a machine with no device\n");
+}
+
+#[test]
+fn a_register_address_is_a_literal_on_a_closed_list() {
+    let refused = vec![
+        (
+            "register_address",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\n  let reg: volatile = flint_rt_volatile_u64(83886080);\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_ADDRESS",
+        ),
+        (
+            "register_computed",
+            format!(
+                "{PRELUDE}\
+fn pick(): int {{ return 67108864; }}\
+fn main(): unit {{\n  let reg: volatile = flint_rt_volatile_u64(pick());\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_ADDRESS",
+        ),
+    ];
+    for (name, src, code) in refused {
+        let (out, status) = check(name, &src);
+        assert_eq!(status, 1, "{out}");
+        assert!(out.contains(code), "{name} must refuse the address: {out}");
+    }
+}
+
+#[test]
+fn a_register_is_not_an_int_and_cannot_be_stored() {
+    let refused = vec![
+        (
+            "register_as_int",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let reg: volatile = flint_rt_volatile_u64(67108864);\
+  let n: int = reg;\
+}}\
+main();\n"
+            ),
+            "E_ANNOTATION_MISMATCH",
+        ),
+        (
+            "register_compared",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let a: volatile = flint_rt_volatile_u64(67108864);\
+  let b: volatile = flint_rt_volatile_u64(67108864);\
+  flint_rt_put_bool(a == b);\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_COMPARED",
+        ),
+        (
+            "register_field",
+            format!(
+                "{PRELUDE}\
+type Box = {{ reg: volatile }};\
+fn main(): unit {{\
+  let reg: volatile = flint_rt_volatile_u64(67108864);\
+  let b: Box = {{ reg: reg }};\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_NOT_STORABLE",
+        ),
+        (
+            "register_answer",
+            format!(
+                "{PRELUDE}\
+fn make(): volatile {{ return flint_rt_volatile_u64(67108864); }}\
+fn main(): unit {{\n  let reg: volatile = make();\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_NOT_STORABLE",
+        ),
+        (
+            "register_element",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let reg: volatile = flint_rt_volatile_u64(67108864);\
+  let xs: [volatile] = [reg];\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_NOT_STORABLE",
+        ),
+    ];
+    for (name, src, code) in refused {
+        let (out, status) = check(name, &src);
+        assert_eq!(status, 1, "{out}");
+        assert!(out.contains(code), "{name} must refuse the register: {out}");
+    }
+}
+
+#[test]
 fn an_accumulator_builds_a_block_the_wall_used_to_refuse() {
     // The measured wall is between 500 and 600 for a block built one element
     // at a time. This is the same build through the accumulator.

@@ -25,7 +25,7 @@ is a 1.0 and not a 0.x.
 
 | Rule | Why it is load-bearing |
 |---|---|
-| Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 43 bridge symbols assume it |
+| Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 46 bridge symbols assume it |
 | Values are immutable; a counted loop's counter is the only mutation, and a `while` adds none, since assignment is still absent | it is why there is no collector and no reference count. The one exception that will arrive is a counted-loop accumulator in Clojure's `transient` shape, and it arrives as a capacity-carrying block rather than as assignment |
 | A program that runs has no operating system under it | the KVM gate and every port depend on it |
 | `flint_rt_` is the runtime bridge, and its table is fixed by the compiler | a second implementation reads the table, not the source |

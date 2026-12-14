@@ -181,7 +181,28 @@ const BRIDGE: &[(&str, Bridge)] = &[
             ret: "int",
         },
     ),
-(
+    (
+        "flint_rt_volatile_u64",
+        Bridge {
+            params: &["int"],
+            ret: "volatile",
+        },
+    ),
+    (
+        "flint_rt_volatile_read",
+        Bridge {
+            params: &["volatile"],
+            ret: "int",
+        },
+    ),
+    (
+        "flint_rt_volatile_write",
+        Bridge {
+            params: &["volatile", "int"],
+            ret: "unit",
+        },
+    ),
+    (
         "flint_rt_transient_new",
         Bridge {
             params: &[],
@@ -1587,6 +1608,10 @@ fn builtin_type(name: &str) -> Option<Type> {
         "unit" => Type::Unit,
         "float" => Type::Float,
         "never" => Type::Never,
+        // The name a program spells a device register with. It is a name and
+        // nothing else: a program cannot spell its address, only a literal the
+        // compiler approved.
+        "volatile" => Type::Volatile,
         _ => return None,
     })
 }
@@ -3906,6 +3931,10 @@ impl Emitter<'_> {
             "unit" => Type::Unit,
             "float" => Type::Float,
             "never" => Type::Never,
+        // The name a program spells a device register with. It is a name and
+        // nothing else: a program cannot spell its address, only a literal the
+        // compiler approved.
+        "volatile" => Type::Volatile,
             _ => return None,
         })
     }

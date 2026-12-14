@@ -263,6 +263,26 @@ pub const RUNTIME: &[Runtime] = &[
         params: &["transient(never)"],
         ret: "[never]",
     },
+    // The one device register a program may name. The address is a literal the
+    // compiler holds on a closed list, the register is not an int, and a read
+    // answers one: two reads of a register are two answers, which is what makes
+    // the type worth having. The table spells the shape; the checker reads the
+    // literal and refuses everything the list does not hold.
+    Runtime {
+        symbol: "flint_rt_volatile_u64",
+        params: &["int"],
+        ret: "volatile",
+    },
+    Runtime {
+        symbol: "flint_rt_volatile_read",
+        params: &["volatile"],
+        ret: "int",
+    },
+    Runtime {
+        symbol: "flint_rt_volatile_write",
+        params: &["volatile", "int"],
+        ret: "unit",
+    },
     Runtime {
         symbol: "flint_rt_str_split",
         params: &["string", "string"],
@@ -284,6 +304,10 @@ fn type_name(name: &str) -> Option<Type> {
         "unit" => Type::Unit,
         "float" => Type::Float,
         "never" => Type::Never,
+        // The name a program spells a device register with. It is a name and
+        // nothing else: a program cannot spell its address, only a literal the
+        // compiler approved.
+        "volatile" => Type::Volatile,
         _ => return None,
     })
 }

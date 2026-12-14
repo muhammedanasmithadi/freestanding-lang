@@ -1,0 +1,23 @@
+// The one device register a program may name, and the only shape it is written
+// in: a name holds it, a write puts a value in it, and a read takes the value
+// back out. Every read is a fresh load, so the two reads below answer two
+// different numbers and the write between them is the whole difference.
+//
+// A hosted build answers with a trap, because a hosted process has no such
+// memory: a read that answers zero would tell the program the device said
+// nothing, which is a claim nobody made. A guest answers the register, and
+// scripts/device-volatile-check.sh boots this file there.
+//
+// The address is written 67108864, which is 0x4000000, because the canonical
+// printed form of an integer is decimal and a corpus program is written in the
+// form the printer writes it back in.
+
+use "../design/prelude.fl";
+fn main(): unit {
+    let reg: volatile = flint_rt_volatile_u64(67108864);
+    flint_rt_volatile_write(reg, 305419896);
+    show("write_one", flint_rt_volatile_read(reg));
+    flint_rt_volatile_write(reg, 0);
+    show("write_zero", flint_rt_volatile_read(reg));
+}
+main();

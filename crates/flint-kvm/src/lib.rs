@@ -19,6 +19,25 @@ use std::path::Path;
 /// guest writes is the address it reads.
 pub const GUEST_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Bytes the loader adds to the guest's tables for the device page, which holds
+/// no RAM. The page tables already round up to two megabytes, so this is the
+/// first whole step past the guest's own memory.
+pub const DEVICE_PAGE: u64 = 2 * 1024 * 1024;
+
+/// The one device register the loader emulates, and the only address a program
+/// may name. It is the first byte past the guest's RAM, so a load or a store
+/// there is a device access and not a memory access.
+pub const DEVICE_ADDRESS: u64 = 0x4000000;
+
+/// Bytes in the register the loader emulates.
+const DEVICE_WORD_BYTES: u32 = 8;
+
+/// The status a guest leaves with when the loader stops it for reaching a device
+/// the loader does not model. The compiler refuses any address that is not on
+/// the approved list, so this is the loader's answer to a compiler bug rather
+/// than a program's, and it is Flint's own status rather than the loader's error.
+pub const FLINT_TRAP_STATUS: u8 = 134;
+
 /// How long a guest may run before the loader gives up on it.
 pub const DEFAULT_DEADLINE_MS: u64 = 2000;
 
@@ -74,7 +93,11 @@ pub fn run_image(path: &Path, deadline_ms: u64) -> Result<Run, String> {
 pub fn run_image_fed(path: &Path, deadline_ms: u64, input: Vec<u8>) -> Result<Run, String> {
     let mut guest = GuestMemory::new()?;
     let (image, _segments) = elf::load(path, guest.bytes())?;
-    let pml4 = machine::write_page_tables(guest.bytes(), GUEST_MEMORY_BYTES)?;
+    // One page past the guest's RAM is mapped in the guest's own tables and
+    // held outside the memory region the kernel gives the guest, so a load or a
+    // store there is an MMIO exit the loader answers rather than a page fault
+    // the guest cannot handle. The device register lives at the start of it.
+    let pml4 = machine::write_page_tables(guest.bytes(), GUEST_MEMORY_BYTES + DEVICE_PAGE)?;
     let gdt_base = machine::write_gdt(guest.bytes())?;
     machine::write_trampoline(guest.bytes())?;
 
@@ -97,6 +120,9 @@ pub fn run_image_fed(path: &Path, deadline_ms: u64, input: Vec<u8>) -> Result<Ru
     // starts with is never read.
     #[allow(unused_assignments)]
     let mut status: Option<u8> = None;
+    // The one device register the loader emulates, which a program reads and
+    // writes through the address the compiler approved.
+    let mut device_register: u64 = 0;
     loop {
         if start.elapsed_ms() >= deadline_ms {
             return Ok(Run {
@@ -123,7 +149,35 @@ pub fn run_image_fed(path: &Path, deadline_ms: u64, input: Vec<u8>) -> Result<Ru
                 sys::sleep_ms(1);
             }
             sys::EXIT_MMIO => {
-                return Err("the guest reached for a device the loader did not map".to_string());
+                let access = run.mmio();
+                if access.phys_addr() == DEVICE_ADDRESS
+                    && access.len() == DEVICE_WORD_BYTES
+                {
+                    // The one register the loader emulates. A write leaves its
+                    // value in the loader, and a read answers with what the
+                    // loader holds, so a program sees a register that remembers
+                    // what it was last written.
+                    if access.is_write() {
+                        device_register = access.data();
+                    } else {
+                        access.set_data(device_register);
+                    }
+                    continue;
+                }
+                // The checker refuses any address that is not the one it
+                // approved, so a guest that reaches another device reached one
+                // the compiler should have stopped. The loader reports it as
+                // Flint's own status rather than as its own error, because the
+                // program is what a caller runs and 134 is what Flint says a
+                // trap is.
+                return Ok(Run {
+                    bytes: output.bytes,
+                    status: Some(FLINT_TRAP_STATUS),
+                    note: Some(format!(
+                        "the guest reached 0x{:x}, which is not a device this loader models",
+                        access.phys_addr()
+                    )),
+                });
             }
             sys::EXIT_FAIL_ENTRY => {
                 return Err("the kernel refused to enter the guest".to_string());

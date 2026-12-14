@@ -498,15 +498,7 @@ impl Checker {
         // have to hold is that the caller owns it, which is a rule no one
         // checks at the boundary: the callee spent it and the caller still
         // holds the name.
-        if matches!(ret_ty.unaliased(), Type::Transient(_)) {
-            self.diag(
-                Code::TransientNotStorable,
-                format!(
-                    "`{name}` answers an accumulator, and an accumulator cannot leave the function that built it"
-                ),
-                expr_pos(body),
-            );
-        }
+        let _ = self.refuse_where_unownable(&ret_ty, "the answer of a function", expr_pos(body));
         // A declaration the program itself defines spells the types it holds.
         // `never` and a block of `never` are the shapes a runtime table uses
         // for a word it moves without reading, and they accept any type at a
@@ -838,6 +830,106 @@ impl Checker {
     /// it from the annotation its position carries, from the accumulator the
     /// program built, or from the value the push carries, which is what lets
     /// the checker refuse a string being pushed into an accumulator of ints.
+    /// The device register's three symbols, typed here rather than by the
+    /// bridge table.
+    ///
+    /// A register is named by a literal address the compiler approved, and the
+    /// list is the whole way a program reaches hardware: an address outside it
+    /// is refused rather than dereferenced, and a name that is not a literal is
+    /// refused because a value a program computed cannot be shown to be one.
+    ///
+    /// The register itself is not an int. A read answers an int, a write takes
+    /// one, and holding the register under a name is the only thing a program
+    /// may do with one, because two names for a register is two names for state
+    /// nobody can say.
+    fn volatile_call(
+        &mut self,
+        symbol: &str,
+        args: &[Expr],
+        pos: Pos,
+        ctx: Ctx<'_>,
+    ) -> Type {
+        let wanted = match symbol {
+            "flint_rt_volatile_u64" => 1,
+            "flint_rt_volatile_read" => 1,
+            _ => 2,
+        };
+        if args.len() != wanted {
+            self.diag(
+                Code::ArgumentCountMismatch,
+                format!("the call takes {wanted} arguments, found {}", args.len()),
+                pos,
+            );
+            for arg in args {
+                let _ = self.check_expr(arg, Ctx::new());
+            }
+            return Type::Never;
+        }
+        if symbol == "flint_rt_volatile_u64" {
+            // The address is a literal the compiler holds on its list, and the
+            // list has exactly one entry: the first byte past guest RAM.
+            let Expr::Int { value, .. } = &args[0] else {
+                self.diag(
+                    Code::VolatileAddressUnapproved,
+                    "a device register is named by a literal address the compiler approved, and this argument is not a literal",
+                    pos,
+                );
+                return Type::Never;
+            };
+            if *value as u64 != crate::volatile::DEVICE_ADDRESS {
+                self.diag(
+                    Code::VolatileAddressUnapproved,
+                    format!(
+                        "the address 0x{:x} is not one the compiler approved, and the only one is 0x{:x}",
+                        *value as u64, crate::volatile::DEVICE_ADDRESS
+                    ),
+                    pos,
+                );
+                return Type::Never;
+            }
+            return Type::Volatile;
+        }
+        // A read and a write both take the register itself, which the only
+        // other symbol answers. The value a write carries is an int, because
+        // that is what a register holds.
+        let (found, ok) = self.volatile_argument(&args[0], pos);
+        if !ok {
+            return Type::Never;
+        }
+        let _ = found;
+        if symbol == "flint_rt_volatile_write" {
+            let value = self.check_expr(&args[1], ctx.untyped());
+            if !Type::assignable(&value, &Type::Int) {
+                self.diag(
+                    Code::ArgumentTypeMismatch,
+                    format!("argument 2 must be int, found {value}"),
+                    expr_pos(&args[1]),
+                );
+                return Type::Never;
+            }
+            return Type::Unit;
+        }
+        Type::Int
+    }
+
+    /// Check the argument that names a device register. An accumulator is spent
+    /// by the call that reads it, and a register is not: two reads of one
+    /// register are two answers, which is the whole reason it exists.
+    fn volatile_argument(&mut self, arg: &Expr, pos: Pos) -> (Type, bool) {
+        let got = self.check_expr(arg, Ctx::new());
+        match got.unaliased() {
+            Type::Volatile => (Type::Volatile, true),
+            other => {
+                self.diag(
+                    Code::ArgumentTypeMismatch,
+                    format!("argument 1 must be a device register, found {other}"),
+                    pos,
+                );
+                (Type::Never, false)
+            }
+        }
+    }
+
     fn transient_call(
         &mut self,
         symbol: &str,
@@ -1006,6 +1098,23 @@ impl Checker {
                 }
                 Type::Bool
             }
+            // Two registers compare two moments, and two reads of one register
+            // are two answers, so a comparison is refused rather than answered
+            // with a number that changes under the program.
+            BinOp::Eq | BinOp::NotEq
+                if matches!(lhs_ty.unaliased(), Type::Volatile)
+                    || matches!(rhs_ty.unaliased(), Type::Volatile) =>
+            {
+                self.diag(
+                    Code::VolatileCompared,
+                    format!(
+                        "`{}` compares two values a device register does not hold, because two reads of it are two different answers",
+                        op.symbol()
+                    ),
+                    pos,
+                );
+                Type::Never
+            }
             BinOp::Eq | BinOp::NotEq => {
                 if lhs_ty != Type::Never && rhs_ty != Type::Never && lhs_ty != rhs_ty {
                     self.diag(
@@ -1082,6 +1191,9 @@ impl Checker {
                     | "flint_rt_transient_freeze"
             ) {
                 return self.transient_call(name, args, pos, ctx);
+            }
+            if name.starts_with("flint_rt_volatile") {
+                return self.volatile_call(name, args, pos, ctx);
             }
         }
         let callee_ty = self.check_expr(callee, ctx.untyped());
@@ -1555,15 +1667,41 @@ impl Checker {
     fn resolve_inner(&mut self, ty: &TypeExpr, what: &str, report: bool) -> Option<Type> {
         let resolved = self.resolve_type_checked(ty, report);
         if let Some(found) = &resolved {
-            if matches!(found.unaliased(), Type::Transient(_)) && report {
-                self.diag(
-                    Code::TransientNotStorable,
-                    format!("an accumulator cannot be {what}, because only one owner may hold it"),
-                    type_pos(ty),
-                );
+            if report {
+                let _ = self.refuse_where_unownable(found, what, type_pos(ty));
             }
         }
         resolved
+    }
+
+    /// Refuse a value a program may hold under a name and nowhere else, in a
+    /// position whose owner is nobody's. Answers true when it reported.
+    ///
+    /// An accumulator is one owner's, and a register is the device's, so
+    /// neither travels into a position that stores it. Both are refused in the
+    /// same places -- a function's answer, a record's field, and a block's
+    /// element -- and for the same reason: the position holds a second name for
+    /// state one owner was supposed to hold.
+    fn refuse_where_unownable(&mut self, ty: &Type, what: &str, pos: Pos) -> bool {
+        match ty.unaliased() {
+            Type::Transient(_) => {
+                self.diag(
+                    Code::TransientNotStorable,
+                    format!("an accumulator cannot be {what}, because only one owner may hold it"),
+                    pos,
+                );
+                true
+            }
+            Type::Volatile => {
+                self.diag(
+                    Code::VolatileNotStorable,
+                    format!("a device register cannot be {what}, because the register is the device's and not the program's"),
+                    pos,
+                );
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Resolve a type expression. `None` means the annotation is not a type at
@@ -1751,6 +1889,10 @@ fn builtin(name: &str) -> Option<Type> {
         "unit" => Type::Unit,
         "float" => Type::Float,
         "never" => Type::Never,
+        // The name a program spells a device register with. It is a name and
+        // nothing else: a program cannot spell its address, only a literal the
+        // compiler approved.
+        "volatile" => Type::Volatile,
         _ => return None,
     })
 }

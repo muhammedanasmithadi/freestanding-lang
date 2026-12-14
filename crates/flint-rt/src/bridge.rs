@@ -1376,6 +1376,98 @@ pub unsafe extern "C" fn flint_rt_char_text(byte: i64) -> *mut u8 {
     unsafe { str_pair(bytes.as_ptr(), 1) }
 }
 
+/// The one device register a program may name.
+///
+/// The first byte past the guest's RAM, so a load or a store there reaches the
+/// kernel as an MMIO exit rather than a memory access, which is what lets the
+/// loader emulate the register. The number is duplicated in `flint-check`, which
+/// refuses an address that is not this one, and in `flint-kvm`, which models it;
+/// `scripts/volatile-check.sh` says the three agree.
+const DEVICE_ADDRESS: u64 = 0x4000000;
+
+/// A word of device state, named by an address the compiler approved.
+///
+/// The word itself is the address, and a register is one word wide on the
+/// machine this targets. Nothing here dereferences anything on the host, because
+/// a hosted process has no such memory and an answer for a read that never
+/// happened would be a lie about the device.
+///
+/// # Safety
+///
+/// Always safe; the answer is the word the compiler approved an address for.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_volatile_u64(address: i64) -> u64 {
+    // The address is checked by the compiler, and the runtime checks it again
+    // because the runtime is the last line before the load happens.
+    if address as u64 != DEVICE_ADDRESS {
+        device_trap();
+    }
+    DEVICE_ADDRESS
+}
+
+/// The word the register holds right now.
+///
+/// Every call is a fresh load. The word is not cached, not folded, and not
+/// guessed at, because a register can change while the program does not and the
+/// whole reason a program reads one is to learn what it holds now.
+///
+/// # Safety
+///
+/// `word` names an address the compiler approved, which on this build is the
+/// only address the runtime will load from.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_volatile_read(word: u64) -> i64 {
+    if word != DEVICE_ADDRESS {
+        device_trap();
+    }
+    #[cfg(target_os = "none")]
+    {
+        // SAFETY: the address is the one device register the compiler
+        // approves, and the loader maps a page there the kernel answers with
+        // an MMIO exit rather than a guest fault.
+        unsafe { *(word as *const u64) as i64 }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        // A hosted build answers with a trap rather than a zero: a program
+        // that reads a register is a guest, and a guest is where the read
+        // happens. Answering zero on the host would tell the program the
+        // device said nothing, which is a claim nobody made.
+        let _ = word;
+        device_trap()
+    }
+}
+
+/// Write `value` into the register.
+///
+/// # Safety
+///
+/// `word` names an address the compiler approved, which on this build is the
+/// only address the runtime will store to.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_volatile_write(word: u64, value: i64) {
+    if word != DEVICE_ADDRESS {
+        device_trap();
+    }
+    #[cfg(target_os = "none")]
+    {
+        // SAFETY: the address is the one device register the compiler
+        // approves, and the loader maps a page there the kernel answers with
+        // an MMIO exit rather than a guest fault.
+        unsafe { *(word as *mut u64) = value as u64 }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (word, value);
+        device_trap()
+    }
+}
+
+/// A read or a write of a device this machine does not have.
+fn device_trap() -> ! {
+    trap("flint: a device register was reached on a machine with no device\n", TRAP_STATUS)
+}
+
 /// The capacity the first push allocates.
 ///
 /// Four words is a small block a program builds by hand. A push that outgrows

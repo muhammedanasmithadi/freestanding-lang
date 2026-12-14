@@ -479,6 +479,25 @@ mod tests {
     }
 
     #[test]
+    fn the_device_page_is_mapped_and_points_at_the_register() {
+        // The one device register lives at the first byte past the guest's RAM,
+        // and a load or a store there is only an MMIO exit when the guest's own
+        // page tables name the page. A page the guest does not have is a page
+        // fault, and a guest with no handler for one stops the whole machine.
+        let mut guest = vec![0u8; 64 * 1024 * 1024];
+        write_page_tables(&mut guest, 64 * 1024 * 1024 + 2 * 1024 * 1024)
+            .expect("writes tables");
+        let at = PD_BASE as usize + 32 * 8;
+        let entry = u64::from_le_bytes(guest[at..at + 8].try_into().unwrap());
+        assert_eq!(entry & PTE_HUGE, PTE_HUGE, "the page is a 2 MiB page");
+        assert_eq!(
+            entry & !PTE_HUGE & !PTE_PRESENT_RW,
+            32 * 2 * 1024 * 1024,
+            "the page names the physical address the register sits at"
+        );
+    }
+
+    #[test]
     fn the_gdt_carries_five_descriptors() {
         let mut guest = vec![0u8; 64 * 1024 * 1024];
         write_gdt(&mut guest).expect("writes the GDT");

@@ -4,13 +4,13 @@ A language with TypeScript-shaped syntax that compiles ahead of time to
 freestanding x86-64 machine code with no operating system and no libc under it.
 **Its specification is a test**: every rule in `docs/SPEC.md` is a program that
 compiles and prints the bytes the spec claims, and `scripts/spec-check.py` runs
-all 27 of them on every commit. A rule that stops holding fails a gate instead of
+all 29 of them on every commit. A rule that stops holding fails a gate instead of
 quietly becoming false, which is the one thing no other language's spec does.
 
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 120 commits, 277 tests, 30 gates, 97 programs. Five programs are ported
+Status: 122 commits, 281 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5170 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~770 lines   driver, plus CLI integration tests
 ```
 
-277 tests pass, `cargo clippy` is clean across all targets, and
+281 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -945,11 +945,42 @@ capacity, so a push that fits writes into the buffer it already has and one that
 does not takes a buffer of twice the capacity and copies. A build of 600 costs
 35,600 bytes of the megabyte, where the append build cannot reach 600 at all.
 
+## The door into hardware
+
+The language reaches for a device register through one shape, and the shape is a
+name rather than a value. A program writes the literal address the compiler
+holds on a closed list, holds the register under a name, writes it, and reads it
+back:
+
+```flint
+let reg: volatile = flint_rt_volatile_u64(67108864);
+flint_rt_volatile_write(reg, 305419896);
+show("write_one", flint_rt_volatile_read(reg));
+```
+
+The register is not an int, so no position that wants one takes it, and `==` on
+two registers is refused because two reads of one register are two moments
+rather than two values. It cannot be stored in a function's answer, a record's
+field, or a block's element, for the same reason the accumulator cannot: the
+register is the device's, and a stored copy is a second name for state nobody
+can say.
+
+Every access is a fresh load or store, never folded. The emitter emits a call for
+each one, the runtime answers each one, and nothing between them remembers the
+answer, because a register can change while the program does not and the whole
+reason a program reads one is to learn what it holds now.
+
+A hosted build answers with a trap, not with a default: a hosted process has no
+such memory, and an answer for a read that never happened is a claim about a
+device nobody owns. `scripts/device-volatile-check.sh` gates both halves — the
+same program traps on the host with status 134, and boots on a guest where the
+two reads answer 305419896 and then 0.
+
 ## The printer's own bar
 
 `scripts/roundtrip-check.sh` prints every Flint program in the corpus, prints the
 result again, and requires the two to be identical. It then runs both and requires
-them to answer the same bytes. 97 programs, and a printed copy lives beside its
+them to answer the same bytes. 98 programs, and a printed copy lives beside its
 original so a relative `use` path still resolves.
 
 `scripts/adversarial-check.py` writes the text no program should write —
@@ -964,14 +995,16 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/nesting-check.py` | 22 | Depth: loops, parens, calls, evaluates at every level |
 | `scripts/frames-check.py` | 46 | The frame allocator against deep right-operand chains, and a while nested in each of them |
 | `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
-| `scripts/corpus-check.py` | 97 | Print, reparse, print; run both; the source stays canonical |
+| `scripts/corpus-check.py` | 98 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
-| `scripts/safety-audit-check.py` | 39 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/safety-audit-check.py` | 48 | Every escape the language forbids, each classified refused, trapped, or silent |
 | `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 500 and cannot hold 600, and the accumulator holds what it cannot |
-| `scripts/spec-check.py` | 27 | Every example in `docs/SPEC.md`, executed against the compiler |
+| `scripts/spec-check.py` | 29 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 2 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016, booted by the debug loader and by the release one |
+| `scripts/device-volatile-check.sh` | 4 | A Flint program that writes a device register and reads it back, trapped on the host and booted by the loader |
+| `scripts/volatile-check.py` | 3 | The device address, spelled three times in three crates, agreeing |
 | `scripts/fuzz-check.sh` | 600 | Two generators, one interpreter, byte-for-byte comparison |
 | `scripts/stray-check.py` | 1 | The repository root holds only what the repository says it holds |
 

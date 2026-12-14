@@ -31,6 +31,12 @@ pub enum Type {
     /// ordinary block. It is not a value a program can store: no return type,
     /// no record field, and no block element is one.
     Transient(Box<Type>),
+    /// A word of device state, at an address the compiler approved. It is not a
+    /// value a program holds: a read is a load the program cannot know the answer
+    /// to in advance, and a write is a store it cannot read back, so the name is
+    /// the only place a program may hold one. No return type, no record field,
+    /// and no block element is one.
+    Volatile,
     /// An exact record. Two record types are equal when they name the same
     /// fields with the same types, in any order.
     Record(Vec<RecordField>),
@@ -283,6 +289,9 @@ impl Type {
             // block's wildcard exists for words the runtime moves without
             // reading rather than for values it hands on.
             (Type::Transient(a), Type::Transient(b)) => a == b,
+            // A register is the same register or it is not a register at all,
+            // so the two are equal or the position is refused.
+            (Type::Volatile, Type::Volatile) => true,
             (Type::Fn(params_a, ret_a), Type::Fn(params_b, ret_b)) => {
                 params_a.len() == params_b.len()
                     && params_a
@@ -330,6 +339,7 @@ impl fmt::Display for Type {
             Type::Option(inner) => write!(f, "Option({inner})"),
             Type::Array(inner) => write!(f, "[{inner}]"),
             Type::Transient(inner) => write!(f, "transient({inner})"),
+            Type::Volatile => write!(f, "volatile"),
             // A diagnostic that names an alias prints the name the program
             // wrote, so the message can be copied back into the source.
             Type::Alias { name, .. } => write!(f, "{name}"),

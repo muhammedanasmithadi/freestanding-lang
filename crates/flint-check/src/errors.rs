@@ -81,6 +81,18 @@ pub enum Code {
     /// type, a record's field, or a block's element. The one-owner rule cannot
     /// hold across those, so the type is refused where it would travel.
     TransientNotStorable,
+    /// A device register named at an address the compiler did not approve. The
+    /// list is the whole way a program reaches hardware, so an address outside
+    /// it is refused rather than dereferenced.
+    VolatileAddressUnapproved,
+    /// A device register compared or ordered. Two reads of one register are two
+    /// moments rather than two values, so a comparison answers a number that
+    /// changes under the program.
+    VolatileCompared,
+    /// A device register where a program cannot hold one: a function's return
+    /// type, a record's field, or a block's element. The register is the
+    /// device's, and a stored copy is a second name for state nobody can say.
+    VolatileNotStorable,
 }
 
 impl Code {
@@ -117,6 +129,9 @@ impl Code {
             Code::TransientAliased => "E_TRANSIENT_ALIASED",
             Code::TransientConsumed => "E_TRANSIENT_CONSUMED",
             Code::TransientNotStorable => "E_TRANSIENT_NOT_STORABLE",
+            Code::VolatileAddressUnapproved => "E_VOLATILE_ADDRESS",
+            Code::VolatileCompared => "E_VOLATILE_COMPARED",
+            Code::VolatileNotStorable => "E_VOLATILE_NOT_STORABLE",
         }
     }
 }

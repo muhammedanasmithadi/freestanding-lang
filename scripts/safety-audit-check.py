@@ -177,6 +177,42 @@ PROBES = [
      '};\n'
      'let acc3 = flint_rt_transient_push(acc, 7);',
      "trap"),
+    # --- the device register -----------------------------------------------
+    ("name a register at an address that is not approved",
+     "let reg: volatile = flint_rt_volatile_u64(0x5000000);",
+     "refused"),
+    ("name a register at an address the program computed",
+     "fn pick(): int { return 67108864; }\n"
+     'let reg: volatile = flint_rt_volatile_u64(pick());',
+     "refused"),
+    ("compare two registers",
+     "let a: volatile = flint_rt_volatile_u64(67108864);\n"
+     "let b: volatile = flint_rt_volatile_u64(67108864);\n"
+     'flint_rt_put_i64(if a == b { 1 } else { 0 });',
+     "refused"),
+    ("read a register where an int is required",
+     "let reg: volatile = flint_rt_volatile_u64(67108864);\n"
+     "flint_rt_put_i64(reg);",
+     "refused"),
+    ("hold a register in a record field",
+     "type Box = { reg: volatile };\n"
+     "let reg: volatile = flint_rt_volatile_u64(67108864);\n"
+     'let r: Box = { reg: reg };',
+     "refused"),
+    ("answer with a register",
+     "fn make(): volatile { return flint_rt_volatile_u64(67108864); }\n"
+     "let reg: volatile = make();",
+     "refused"),
+    ("hold a register in a block element",
+     "let reg: volatile = flint_rt_volatile_u64(67108864);\n"
+     'let xs: [volatile] = [reg];',
+     "refused"),
+    # A register on a machine with no device is a trap and not a default: the
+    # read never happened, so an answer for it would be a claim nobody made.
+    ("read a register on the machine this gate runs on",
+     "let reg: volatile = flint_rt_volatile_u64(67108864);\n"
+     "flint_rt_put_i64(flint_rt_volatile_read(reg));",
+     "trap"),
     # The runtime is the backstop for the rule above. The checker refuses a
     # second name in one straight path; two paths that each hand the same
     # accumulator on reach the runtime, and the runtime stops them.

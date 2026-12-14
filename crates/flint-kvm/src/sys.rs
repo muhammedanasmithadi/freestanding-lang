@@ -266,6 +266,15 @@ pub const RUN_IO_COUNT_OFFSET: usize = 36;
 pub const RUN_IO_DATA_OFFSET_OFFSET: usize = 40;
 /// The byte offset `exit_reason` sits at inside `kvm_run`.
 pub const RUN_EXIT_REASON_OFFSET: usize = 8;
+/// The byte offset `phys_addr` sits at inside `kvm_run`. The mmio struct sits
+/// in the same union as the io struct, so it starts at the same offset.
+pub const RUN_MMIO_PHYS_ADDR_OFFSET: usize = 32;
+/// The byte offset the mmio data bytes sit at inside `kvm_run`.
+pub const RUN_MMIO_DATA_OFFSET: usize = 40;
+/// The byte offset `len` sits at inside `kvm_run`.
+pub const RUN_MMIO_LEN_OFFSET: usize = 48;
+/// The byte offset `is_write` sits at inside `kvm_run`.
+pub const RUN_MMIO_IS_WRITE_OFFSET: usize = 52;
 
 /// Read the exit reason out of a `kvm_run` buffer.
 ///
@@ -433,6 +442,11 @@ impl RunBuffer {
         IoAccess::new(self.run)
     }
 
+    /// The mmio access that exit describes.
+    pub fn mmio(&self) -> MmioAccess {
+        MmioAccess::new(self.run)
+    }
+
     /// Clear the flag that asks the kernel to stop at the next instruction.
     ///
     /// The kernel sets it while the guest is halted with an interrupt pending,
@@ -444,6 +458,77 @@ impl RunBuffer {
         // which the kernel documents as the immediate exit flag.
         unsafe {
             *(self.run as *mut u8).add(1) = 0;
+        }
+    }
+}
+
+/// One mmio access the guest made, read out of the `kvm_run` buffer.
+///
+/// The kernel copies the guest's value into the buffer before it reports a
+/// write, and copies the loader's value out of the buffer after a read, so the
+/// view reads and writes the buffer itself rather than a copy of it.
+pub struct MmioAccess {
+    /// The `kvm_run` buffer the kernel wrote this exit into.
+    run: usize,
+}
+
+impl MmioAccess {
+    /// The access at `run`, which the kernel just reported.
+    pub fn new(run: usize) -> Self {
+        Self { run }
+    }
+
+    /// False. An mmio access always carries the bytes the guest moved, and the
+    /// only length this loader answers is the eight of a register, so the
+    /// method that says so exists because a public `len` demands its pair.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// The guest physical address the access went to.
+    pub fn phys_addr(&self) -> u64 {
+        // SAFETY: the buffer is mapped and the field sits inside it.
+        unsafe { *((self.run + RUN_MMIO_PHYS_ADDR_OFFSET) as *const u64) }
+    }
+
+    /// How many bytes the access moved. A register access is eight of them,
+    /// which is the whole set this loader answers.
+    pub fn len(&self) -> u32 {
+        // SAFETY: the buffer is mapped and the field sits inside it.
+        unsafe { *((self.run + RUN_MMIO_LEN_OFFSET) as *const u32) }
+    }
+
+    /// True when the guest wrote the device.
+    pub fn is_write(&self) -> bool {
+        // SAFETY: the buffer is mapped and the field sits inside it.
+        unsafe { *((self.run + RUN_MMIO_IS_WRITE_OFFSET) as *const u8) != 0 }
+    }
+
+    /// The eight bytes the access carried, as a number.
+    pub fn data(&self) -> u64 {
+        // SAFETY: the buffer is mapped and the eight bytes sit inside it.
+        unsafe {
+            let mut bytes = [0u8; 8];
+            core::ptr::copy_nonoverlapping(
+                (self.run + RUN_MMIO_DATA_OFFSET) as *const u8,
+                bytes.as_mut_ptr(),
+                8,
+            );
+            u64::from_le_bytes(bytes)
+        }
+    }
+
+    /// Answer a read with `value`.
+    pub fn set_data(&self, value: u64) {
+        // SAFETY: the buffer is mapped and writable, and the eight bytes sit
+        // inside it.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                value.to_le_bytes().as_ptr(),
+                (self.run + RUN_MMIO_DATA_OFFSET) as *mut u8,
+                8,
+            );
         }
     }
 }

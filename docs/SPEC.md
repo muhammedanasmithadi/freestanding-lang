@@ -128,6 +128,25 @@ linear types. The runtime holds the second line: a push answers a new cell and
 marks the one it was given spent, so a hand-off that reached the runtime twice
 traps rather than writing into another owner's elements.
 
+`volatile` is a **device register**: a word of state the hardware holds, at an
+address the compiler approved. It is not a value. A program names one, reads it,
+and writes it, and every read is a fresh load and every write a fresh store,
+never folded, because a register can change while the program does not and the
+whole reason a program reads one is to learn what it holds *now*.
+
+The address is a **literal** on a closed list, and the list has exactly one
+entry: `0x4000000`, the first byte past guest RAM. An argument that is not a
+literal is refused with `E_VOLATILE_ADDRESS`, and so is a literal that is not
+on the list. A register is not an int, so every position that requires one
+refuses it; an ordinary `==` or `!=` is refused with `E_VOLATILE_COMPARED`,
+because two reads of one register are two moments rather than two values; and a
+register cannot be a function's answer, a record's field, or a block's
+element, which is `E_VOLATILE_NOT_STORABLE`.
+
+A hosted build answers a read or a write with a trap rather than with a
+default, because a hosted process has no such memory and an answer for a read
+that never happened is a claim about a device nobody owns.
+
 `never` is the bottom type. It arises in an unreachable branch and in a
 subexpression that failed to check. A program may not write it in a signature;
 the runtime table uses it for a parameter it moves without reading, and a user
@@ -348,6 +367,57 @@ main();
 599
 ```
 
+### Example 3.6 — a register traps on a machine that has no device
+
+The register is at a literal address the compiler approved, and every read is a
+fresh load. This program runs on the host, which has no such memory, so the
+first access traps rather than answering a default. On a guest the same program
+answers `305419896` and then `0`, because the write between the two reads
+happened, and `scripts/device-volatile-check.sh` boots it there and compares the
+two bytes.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn nl(): unit { flint_rt_put_byte(10); }
+fn main(): unit {
+    let reg: volatile = flint_rt_volatile_u64(0x4000000);
+    flint_rt_volatile_write(reg, 305419896);
+    flint_rt_put_i64(flint_rt_volatile_read(reg));
+    nl();
+    flint_rt_volatile_write(reg, 0);
+    flint_rt_put_i64(flint_rt_volatile_read(reg));
+    nl();
+}
+main();
+```
+
+```traps
+flint: a device register was reached on a machine with no device
+```
+
+---
+
+### Example 3.7 — a register cannot be stored, and the code names the position
+
+The register is the device's, so the position a program would otherwise keep one
+in is refused. The block's element type is the position here, and the code is
+the one that names it.
+
+```flint
+fn flint_rt_put_byte(b: int): unit {}
+fn flint_rt_put_i64(v: int): unit {}
+fn main(): unit {
+    let reg: volatile = flint_rt_volatile_u64(0x4000000);
+    let xs: [volatile] = [reg];
+}
+main();
+```
+
+```refused
+E_VOLATILE_NOT_STORABLE main.fl:5,14: a device register cannot be a block's element, because the register is the device's and not the program's
+```
+
 ---
 
 ### Example 3.5 — a second name for one accumulator is refused
@@ -492,6 +562,7 @@ refusals — which is how `spec-check.py` lost a cycle's diagnostic for one run.
 | A string index outside the string | `flint: index out of range` |
 | An arena allocation that does not fit | `flint: the arena is exhausted` |
 | A recursion deeper than the stack floor | `flint: the stack is exhausted` |
+| A read or a write of a device register on a machine with no device | `flint: a device register was reached on a machine with no device` |
 | A hand-off to an accumulator that is not live | `flint: the accumulator was already handed on` |
 | An assert whose condition is false | `flint: assertion failed: <message>` |
 
@@ -813,6 +884,11 @@ accumulator it was given, or from the value it pushes. A *declaration* of one of
 the three is refused: no shape a program spells can disagree with a shape the
 checker computed.
 
+**The device register.** `volatile_u64`, `volatile_read`, `volatile_write`.
+The first names the register by a literal address the compiler holds on a
+closed list, the second reads it, and the third writes it. The register itself
+is not an int and cannot be stored anywhere.
+
 ### Example 7.1 — a bridge symbol needs no declaration, and a declaration is checked
 
 The first call compiles without a declaration. The second declares the same
@@ -973,6 +1049,7 @@ so a body that reads the payload in the absent arm does not compile.
 
 ```
 type        ::= "int" | "float" | "bool" | "string" | "unit" | "never"
+              | "volatile"
               | "transient" "(" type ")"
               | name                                    a declared alias
               | "Option" "(" type ")"
