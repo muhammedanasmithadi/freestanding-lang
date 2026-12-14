@@ -983,6 +983,12 @@ impl Checker {
             );
             return Type::Never;
         }
+        // An accumulator's element is a position like a block's, for the
+        // same reason: the freeze answers one block with those elements,
+        // and two owners of a block of state is the shape both the
+        // accumulator and the register refuse.
+        let _ =
+            self.refuse_where_unownable(&element, "an accumulator's element", pos);
         Type::Transient(Box::new(element))
     }
 
@@ -1746,10 +1752,17 @@ impl Checker {
                 self.resolve_inner(inner, "an option", report)
                     .unwrap_or(Type::Never),
             ))),
-            TypeExpr::Transient { inner, .. } => Some(Type::Transient(Box::new(
-                self.resolve_type_checked(inner, report)
-                    .unwrap_or(Type::Never),
-            ))),
+            TypeExpr::Transient { inner, .. } => {
+                let element = self.resolve_type_checked(inner, report);
+                let element = element.unwrap_or(Type::Never);
+                // An accumulator's element is a position like a block's, for
+                // the same reason: the freeze answers one block with those
+                // elements, and two owners of a block of state is the shape
+                // both the accumulator and the register refuse.
+                let _ =
+                    self.refuse_where_unownable(&element, "an accumulator's element", type_pos(ty));
+                Some(Type::Transient(Box::new(element)))
+            }
             TypeExpr::Record { fields, .. } => {
                 let mut resolved: Vec<RecordField> = Vec::new();
                 for field in fields {

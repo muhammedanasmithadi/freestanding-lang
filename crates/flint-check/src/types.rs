@@ -99,6 +99,10 @@ impl PartialEq for Type {
             (Type::Option(a), Type::Option(b)) => a == b,
             (Type::Array(a), Type::Array(b)) => a == b,
             (Type::Transient(a), Type::Transient(b)) => a == b,
+            // A register is the same register or it is not a register at all.
+            // Without this arm two names for one register compared unequal,
+            // which made the accumulator's own element type refuse itself.
+            (Type::Volatile, Type::Volatile) => true,
             (Type::Fn(params_a, ret_a), Type::Fn(params_b, ret_b)) => {
                 params_a == params_b && ret_a == ret_b
             }

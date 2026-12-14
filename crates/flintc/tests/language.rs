@@ -1243,6 +1243,61 @@ fn main(): unit {{\n\
 }
 
 #[test]
+fn a_register_is_the_same_register_as_itself() {
+    // Two names for one register are two names for one device, so they are the
+    // same type. An `==` is still refused, but the type is not: a spurious
+    // mismatch here refused an accumulator of registers with a message that
+    // named the same type twice.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_volatile_read(word: volatile): int {{}}\
+fn flint_rt_volatile_write(word: volatile, value: int): unit {{}}\
+fn main(): unit {{\
+  let a: volatile = flint_rt_volatile_u64(67108864);\
+  let b: volatile = flint_rt_volatile_u64(67108864);\
+  flint_rt_volatile_write(a, 1);\
+  flint_rt_put_i64(flint_rt_volatile_read(b));\
+}}
+main();\n"
+    );
+    // A hosted build answers with the register's trap, which is what this test
+    // wants: the program checked, so the only diagnostic is the device's own.
+    let (out, _status) = check("register_same", &src);
+    assert!(
+        !out.contains("E_ANNOTATION_MISMATCH") && !out.contains("E_ARGUMENT_TYPE_MISMATCH"),
+        "two names for one register must be the same type: {out}"
+    );
+    let (out, status) = run("register_same", &src);
+    assert_eq!(status, 134, "{out}");
+}
+
+#[test]
+fn an_accumulator_of_an_accumulator_is_refused() {
+    // The freeze answers one block with those elements, and a block of
+    // accumulators is a block of blocks somebody else may hand on.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\
+  let acc: transient(transient(int)) = flint_rt_transient_new();\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_nested", &src);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("E_TRANSIENT_NOT_STORABLE"), "{out}");
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\
+  let acc: transient(volatile) = flint_rt_transient_new();\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_registers", &src);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("E_VOLATILE_NOT_STORABLE"), "{out}");
+}
+
+#[test]
 fn a_register_traps_on_a_machine_with_no_device() {
     // A hosted build answers with a trap rather than a default, because a
     // hosted process has no such memory and an answer for a read that never
