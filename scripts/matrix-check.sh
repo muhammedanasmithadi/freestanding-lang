@@ -8,7 +8,7 @@
 # operating system, because a strictness claim that holds on one machine and not
 # the other is the one that matters.
 #
-#   PASS 182 pairs probed, N refused, M ran, guest agreed M
+#   PASS 210 pairs probed, N refused, M ran, guest agreed M
 #   FAIL <pair> ran on the host but the guest differed
 #
 # Exits nonzero on any break.
@@ -72,6 +72,10 @@ VALUES = {
     # is not a hand-off is refused, and no value of any other type is an
     # accumulator.
     "transient(int)": "flint_rt_transient_new()",
+    # A register is named by a literal on a closed list, and the literal is
+    # written in decimal because that is the canonical form the printer would
+    # write it back in.
+    "volatile": "flint_rt_volatile_u64(67108864)",
 }
 
 PRELUDE = "\n".join([

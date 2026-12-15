@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 132 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 133 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -856,12 +856,12 @@ one computed value saw neither.
 ## The type matrix
 
 `scripts/matrix-check.sh` probes every ordered pair of types, once each, asking
-one question: can a value of the first be used where the second belongs? 182
+one question: can a value of the first be used where the second belongs? 210
 pairs, and each probe runs on the host *and* boots on a guest.
 
 | Result | Count |
 |---|---|
-| Refused at compile time | 171 |
+| Refused at compile time | 199 |
 | Ran, host and guest agreeing | 11 |
 
 The eleven are `never`, and they are deliberate. A value whose type failed to

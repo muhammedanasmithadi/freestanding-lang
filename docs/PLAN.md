@@ -173,7 +173,7 @@ These are named so nobody has to find them by reading the code.
   2000 answer). A build of 600 costs 35,600 bytes of the megabyte -- one cell of
   thirty-two bytes, 600 of them for the pushes, the buffers the doublings
   allocated, and the pair the freeze answers -- and a build of 1000 costs 48,400.
-  `scripts/matrix-check.sh` grew from 156 to 182 pairs, all 26 of the new ones
+  `scripts/matrix-check.sh` grew from 156 to 210 pairs, all 54 of the new ones
   closed. The corpus does not move: the assembly for all 96 corpus programs that
   compile is byte for byte the same before and after.
 - **A typed volatile word at a fixed address.** Landed in the shape authorized on
