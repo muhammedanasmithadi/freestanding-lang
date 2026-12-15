@@ -1248,10 +1248,11 @@ fn a_register_is_the_same_register_as_itself() {
     // same type. An `==` is still refused, but the type is not: a spurious
     // mismatch here refused an accumulator of registers with a message that
     // named the same type twice.
+    // The register's three symbols need no declaration, and a declaration of
+    // one is refused, which is the rule under test's neighbour: the type these
+    // two names hold is the compiler's to compute and not a program's to spell.
     let src = format!(
         "{PRELUDE}\
-fn flint_rt_volatile_read(word: volatile): int {{}}\
-fn flint_rt_volatile_write(word: volatile, value: int): unit {{}}\
 fn main(): unit {{\
   let a: volatile = flint_rt_volatile_u64(67108864);\
   let b: volatile = flint_rt_volatile_u64(67108864);\
@@ -1381,6 +1382,72 @@ main();\n"
             "{name} must refuse the position the value was inferred into: {out}"
         );
     }
+}
+
+#[test]
+fn a_program_name_that_begins_like_a_bridge_symbol_is_its_own() {
+    // The spec is plain: an identifier beginning `flint_rt_` which the table
+    // does not hold is a user name and not a bridge name. The register's three
+    // symbols were matched by a prefix, so `flint_rt_volatile_helper` was
+    // hijacked and refused with the arity of a symbol nobody called.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_volatile_helper(n: int): int {{ return n + 1; }}\
+fn main(): unit {{\
+  show(\"mine\", flint_rt_volatile_helper(41));\
+}}\
+main();\n"
+    );
+    let (out, status) = run("register_own_name", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "mine=42\n");
+}
+
+#[test]
+fn a_declaration_of_one_of_the_six_is_refused() {
+    // The table spells their shapes with an element type of `never`, because
+    // the element type is the program's, so no shape a program writes can agree
+    // with the one the checker computes.
+    let refused = vec![
+        (
+            "declare_transient_new",
+            format!(
+                "{PRELUDE}\
+fn flint_rt_transient_new(): transient(never) {{}}\
+fn main(): unit {{}}\
+main();\n"
+            ),
+        ),
+        (
+            "declare_volatile_read",
+            format!(
+                "{PRELUDE}\
+fn flint_rt_volatile_read(word: volatile): int {{}}\
+fn main(): unit {{}}\
+main();\n"
+            ),
+        ),
+    ];
+    for (name, src) in refused {
+        let (out, status) = check(name, &src);
+        assert_eq!(status, 1, "{out}");
+        assert!(
+            out.contains("E_RUNTIME_SIGNATURE_MISMATCH"),
+            "{name} must refuse the declaration: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_program_function_may_not_spell_an_accumulator_of_never() {
+    // An accumulator whose elements nothing reads is the same leak a `never`
+    // parameter is: a caller hands an accumulator of any element type to a body
+    // that pushes values of its own into it.
+    let src = "fn f(t: transient(never)): unit { return; }\
+fn main(): unit { }\n";
+    let (out, status) = check("wildcard_transient", src);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("E_WILDCARD_IN_USER_SIGNATURE"), "{out}");
 }
 
 #[test]

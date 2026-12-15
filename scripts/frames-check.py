@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Battle test 3: the frame allocator.
 
 The class of bug that has recurred five times in this project is a slot or a

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Battle test 5: mutation.
 
 The language says nothing changes except a loop counter, which the program cannot

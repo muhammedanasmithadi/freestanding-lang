@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Battle test 7: the `use` graph.
 
 Seventy-nine of the ninety-one programs in the corpus import a module, and

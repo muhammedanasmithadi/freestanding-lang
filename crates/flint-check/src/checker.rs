@@ -184,6 +184,12 @@ fn spells_wildcard(ty: &TypeExpr) -> bool {
         TypeExpr::Array { inner, .. } => {
             matches!(&**inner, TypeExpr::Name { name, .. } if name == "never")
         }
+        // An accumulator whose elements nothing reads is the same leak: a
+        // caller hands an accumulator of any element type to a body that
+        // pushes values of its own into it.
+        TypeExpr::Transient { inner, .. } => {
+            matches!(&**inner, TypeExpr::Name { name, .. } if name == "never")
+        }
         _ => false,
     }
 }
@@ -447,6 +453,30 @@ impl Checker {
         // that check the declaration is the only place a signature can drift.
         let empty = matches!(body, Expr::Block { stmts, .. } if stmts.is_empty());
         if empty {
+            // The six symbols the checker types itself cannot be declared. The
+            // table spells their shapes with an element type of `never`, because
+            // the element type is the program's, so no shape a program writes
+            // can agree with the one the checker computes: the comparison would
+            // either pass a type the checker never answers or refuse a
+            // declaration the spec promises is refused.
+            if matches!(
+                name,
+                "flint_rt_transient_new"
+                    | "flint_rt_transient_push"
+                    | "flint_rt_transient_freeze"
+                    | "flint_rt_volatile_u64"
+                    | "flint_rt_volatile_read"
+                    | "flint_rt_volatile_write"
+            ) {
+                self.diag(
+                    Code::RuntimeSignatureMismatch,
+                    format!(
+                        "`{name}` is one of the six the compiler types itself, and a declaration of one cannot agree with a shape the checker computes"
+                    ),
+                    expr_pos(body),
+                );
+                return;
+            }
             if let Some(entry) = runtime::find(name) {
                 let (wanted_params, wanted_ret) = runtime::signature(entry);
                 let (found_params, found_ret) = self.signature(params, ret, false);
@@ -1228,7 +1258,16 @@ impl Checker {
             ) {
                 return self.transient_call(name, args, pos, ctx);
             }
-            if name.starts_with("flint_rt_volatile") {
+            // The three names the checker types itself, matched exactly. A
+            // prefix here would hijack a name a program wrote of its own, and
+            // the spec is plain that an identifier beginning `flint_rt_` which
+            // the table does not hold is a user name.
+            if matches!(
+                name.as_str(),
+                "flint_rt_volatile_u64"
+                    | "flint_rt_volatile_read"
+                    | "flint_rt_volatile_write"
+            ) {
                 return self.volatile_call(name, args, pos, ctx);
             }
         }

@@ -881,8 +881,10 @@ table spells their shapes with an element type of `never`, because the element
 type is the program's and the runtime moves the words without looking, so the
 checker answers a call from the annotation its position carries, from the
 accumulator it was given, or from the value it pushes. A *declaration* of one of
-the three is refused: no shape a program spells can disagree with a shape the
-checker computed.
+the three is refused, which is the same rule the device register carries: no shape
+a program spells can agree with a shape the checker computes, and a shape that
+does not agree is a caller reading one element type where the program means
+another.
 
 **The device register.** `volatile_u64`, `volatile_read`, `volatile_write`.
 The first names the register by a literal address the compiler holds on a

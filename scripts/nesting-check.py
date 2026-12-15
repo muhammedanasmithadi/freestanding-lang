@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Battle test 1: nesting depth."""
 import subprocess
 import pathlib
