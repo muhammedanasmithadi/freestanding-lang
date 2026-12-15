@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 124 commits, 283 tests, 32 gates, 98 programs. Five programs are ported
+Status: 126 commits, 287 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5242 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~772 lines   driver, plus CLI integration tests
 ```
 
-281 tests pass, `cargo clippy` is clean across all targets, and
+287 tests pass, `cargo clippy` is clean across all targets, and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
 A Flint program runs as a native binary:
@@ -106,7 +106,7 @@ A Flint program runs as a native binary:
 cargo run --quiet --bin flintc -- examples/codegen/if_chain.fl --run
 ```
 
-40 example pairs under `examples/codegen` each pair a program with its exact
+42 example pairs under `examples/bare` and `examples/codegen` each pair a program with its exact
 expected stdout bytes. `scripts/codegen-check.sh` builds and runs every pair
 and compares them byte for byte and status for status.
 
@@ -167,7 +167,7 @@ silently stopped parsing at `n`.
 boots it in a KVM virtual machine, and reads the guest serial port:
 
 ```
-PASS 40 example pairs boot byte for byte and status for status
+PASS 42 example pairs boot byte for byte and status for status
 PASS the booted image has no dynamic interpreter
 PASS a never returning recursion is stopped by the stack guard at 134
 ```
@@ -276,8 +276,9 @@ cargo run --bin flintc -- examples/codegen/if_chain.fl --run
 
 ## Design examples
 
-`examples/design/` holds four programs that each exercise one decision. Each one
-is runnable with `flintc examples/design/<name>.fl --run`.
+`examples/design/` holds five programs that each exercise one decision, and a
+prelude they share. Each one is runnable with
+`flintc examples/design/<name>.fl --run`.
 
 | Program | Decision it exercises |
 |---|---|
@@ -285,6 +286,7 @@ is runnable with `flintc examples/design/<name>.fl --run`.
 | `truthiness.fl` | A condition must be a bool. Every comparison is written out |
 | `arena.fl` | Nothing is freed, because nothing needs to be |
 | `errors.fl` | A failure travels in the return type |
+| `device.fl` | A device register is a name, and the register is the device''s |
 
 ## The three documents that are not the language
 
@@ -577,7 +579,7 @@ the declaration down is checked against the same table.
 
 `examples/design/prelude.fl` is the shared file that refusal makes a contract.
 It holds eight output helpers -- `nl`, `sp`, `say`, `label`, `show`, `yes`,
-`show_b`, `show_f` -- and seventy-nine of the ninety-one programs in the corpus
+`show_b`, `show_f` -- and eighty-four of the ninety-eight programs in the corpus
 import them. It held five until the corpus measured what it still rewrote:
 thirty-one files spelled `nl` out, twenty-nine spelled `label`, twenty-seven
 spelled `show` and `yes`, and one name blocked most of them. The four files
@@ -696,7 +698,7 @@ $ flintc --format examples/stress/conformance.fl
 
 `scripts/fmt-check.sh` runs the check over every Flint file in the repository, so
 a corpus that drifts from its own printer fails a gate rather than waiting for a
-tool to read it wrong. Seventy-seven files are canonical, and the check keeps them
+tool to read it wrong. Ninety-eight files are canonical, and the check keeps them
 so.
 
 A comment is prose a program carries, so the printer puts it back. Eleven lines of
@@ -998,7 +1000,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/corpus-check.py` | 98 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
-| `scripts/safety-audit-check.py` | 48 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/safety-audit-check.py` | 53 | Every escape the language forbids, each classified refused, trapped, or silent |
 | `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 500 and cannot hold 600, and the accumulator holds what it cannot |
 | `scripts/spec-check.py` | 29 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |

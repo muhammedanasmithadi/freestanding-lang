@@ -8,7 +8,7 @@
 # operating system, because a strictness claim that holds on one machine and not
 # the other is the one that matters.
 #
-#   PASS 156 pairs probed, N refused, M ran, guest agreed M
+#   PASS 182 pairs probed, N refused, M ran, guest agreed M
 #   FAIL <pair> ran on the host but the guest differed
 #
 # Exits nonzero on any break.

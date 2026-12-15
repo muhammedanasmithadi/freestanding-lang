@@ -53,23 +53,32 @@ fi
 
 step "check 2: every example pair boots and agrees"
 pairs=0
-missing=0
 # The bare-metal programs are in their own directory, and a program that boots on
 # one machine and not the other is the failure this gate exists to catch, so the
 # directory is walked with the same rule rather than left to its own gate.
+# The one program in the bare directory whose answer is a guest's. It names a
+# port, a hosted process has no such port, and the host's own answer is the stack
+# exhaustion of a million polls; the guest's is two bytes on the wire. The two
+# machines cannot agree, which is why that pair is gated by
+# scripts/device-port-check.sh and not by a gate whose rule is agreement.
+GUEST_ONLY="ports"
 for source in examples/bare/*.fl examples/codegen/*.fl; do
     name=$(basename "$source" .fl)
-    expected="examples/codegen/$name.expected"
+    case " $GUEST_ONLY " in *" $name "*) continue ;; esac
+    # The answer file sits beside its source, because the bare programs and the
+    # codegen ones are two directories and one of each kind has an answer named
+    # after it. Looking in one directory for both named three programs as having
+    # no answer at all, and the gate then reported FAIL and passed anyway.
+    expected="$(dirname "$source")/$name.expected"
     if [ ! -f "$expected" ]; then
-        printf 'FAIL %s has no .expected file\n' "$name"
-        missing=$((missing + 1))
+        report bad "$name has no .expected file beside it"
         continue
     fi
     image="$WORK/$name.elf"
     # An input file, when the example has one, is fed to both machines. The
     # host reads it on standard input and the guest finds it waiting on its
     # serial port, so the two are given the same bytes.
-    input="examples/codegen/$name.input"
+    input="$(dirname "$source")/$name.input"
     feeds=""
     if [ -f "$input" ]; then
         feeds="--input $input"

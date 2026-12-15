@@ -1382,7 +1382,7 @@ pub unsafe extern "C" fn flint_rt_char_text(byte: i64) -> *mut u8 {
 /// kernel as an MMIO exit rather than a memory access, which is what lets the
 /// loader emulate the register. The number is duplicated in `flint-check`, which
 /// refuses an address that is not this one, and in `flint-kvm`, which models it;
-/// `scripts/volatile-check.sh` says the three agree.
+/// `scripts/volatile-check.py` says the three agree.
 const DEVICE_ADDRESS: u64 = 0x4000000;
 
 /// A word of device state, named by an address the compiler approved.

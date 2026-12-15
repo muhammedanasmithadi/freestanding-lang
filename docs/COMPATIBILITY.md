@@ -29,22 +29,28 @@ is a 1.0 and not a 0.x.
 | Values are immutable; a counted loop's counter is the only mutation, and a `while` adds none, since assignment is still absent | it is why there is no collector and no reference count. The one exception that will arrive is a counted-loop accumulator in Clojure's `transient` shape, and it arrives as a capacity-carrying block rather than as assignment |
 | A program that runs has no operating system under it | the KVM gate and every port depend on it |
 | `flint_rt_` is the runtime bridge, and its table is fixed by the compiler | a second implementation reads the table, not the source |
-| A trap reports and exits 134; it is never a wrapped value | 7 of the corpus's 26 trapping programs assert on the status |
+| A trap reports and exits 134; it is never a wrapped value | 6 of the corpus's 17 trapping programs carry the trap line in their expected answer |
 
 ## What may change, and is expected to
 
-Anything else. Specifically, and each is on the roadmap:
+Anything else. Two were named here and have landed, so they are measured rather
+than promised:
 
-- **A counted-loop accumulator** — locally mutable, returned once, in Clojure's
-  `transient`/`conj!`/`persistent!` shape. An O(1) same-shaped hatch, not a break:
-  existing programs compile unchanged.
-- **A typed volatile word at a fixed address** — Zig's `*volatile T` plus
-  `@ptrFromInt`, or Rust's `read_volatile` on a cast pointer.
+- **A counted-loop accumulator**, as `transient(T)`. Locally mutable in the one
+  place the language allows, and frozen into an ordinary block by the call that
+  consumes it. Ordinary `let` bindings, records, and blocks stay immutable and
+  there is no assignment expression. `scripts/arena-check.py` prices it: a build
+  of 600 costs 35,600 bytes of the arena, where `block_append` cannot reach 600
+  at all, and the corpus's assembly did not move.
+- **A typed volatile word at a fixed address**, as `volatile`. One register at
+  one address the compiler holds on a closed list, and nothing else: no pointer,
+  no cast, no general raw memory. `scripts/device-volatile-check.sh` gates both
+  halves, a hosted trap and a guest that reads and writes the register.
 
-Each is added as a hatch rather than a change, because the evidence for that shape
-is measured and the evidence for the alternative is not: Clojure's transients are
-O(1) in and O(1) out, support *"the same code structure"* as the functional code
-they replace, and *"are not persistent. Thus you cannot accidentally leak a
+Each was added as a hatch rather than a change, because the evidence for that shape
+was measured and the evidence for the alternative was not: Clojure's transients
+are O(1) in and O(1) out, support *"the same code structure"* as the functional
+code they replace, and *"are not persistent. Thus you cannot accidentally leak a
 transient."*
 
 ## What a break looks like, when one comes

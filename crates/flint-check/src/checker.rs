@@ -638,7 +638,7 @@ impl Checker {
                     Type::Never
                 }
             },
-            Expr::Some { value, .. } => {
+            Expr::Some { value, pos } => {
                 // The payload answers to the type the option is expected to
                 // hold, for the mirror of the reason `None` names its payload:
                 // a tree written as one expression holds its leaves as `None`
@@ -649,6 +649,7 @@ impl Checker {
                     Some(Type::Option(want)) => self.check_expr(value, ctx.expecting(want)),
                     _ => self.check_expr(value, ctx.untyped()),
                 };
+                self.refuse_inferred(&inner, "an option's payload", *pos);
                 Type::Option(Box::new(inner))
             }
             Expr::Str { .. } => Type::Str,
@@ -955,13 +956,16 @@ impl Checker {
             return Type::Never;
         }
         if wanted == 0 {
-            // The element type comes from the annotation, and from nowhere
-            // else: an accumulator a program builds without one holds nothing
-            // yet, and the first push says what it holds.
+            // The element type comes from the annotation, and only from the
+            // annotation: a program that spells none gets `never`, which is the
+            // one spelling the checker is allowed to leave open. The open one
+            // closes at the first push, which is where it says what the
+            // accumulator holds, and after that the type is fixed.
             let element = match ctx.expected {
                 Some(Type::Transient(inner)) => (**inner).clone(),
                 _ => Type::Never,
             };
+            let _ = self.refuse_where_unownable(&element, "an accumulator's element", pos);
             return Type::Transient(Box::new(element));
         }
         let (element, ok) = self.transient_argument(&args[0], pos);
@@ -975,6 +979,15 @@ impl Checker {
             return Type::Array(Box::new(element));
         }
         let value = self.check_expr(&args[1], ctx.expecting(&element));
+        // An accumulator a program left open takes the type of its first push,
+        // so the element is the value's type and not `never`. The wildcard the
+        // table spells is a parameter the runtime moves without reading, and
+        // this is not that: a program that pushed an int and then a string
+        // would freeze a block of strings that a reader takes for ints.
+        let element = match &element {
+            Type::Never if !matches!(value, Type::Never) => value.clone(),
+            _ => element,
+        };
         if !Type::assignable(&value, &element) {
             self.diag(
                 Code::ArgumentTypeMismatch,
@@ -1121,6 +1134,23 @@ impl Checker {
                 );
                 Type::Never
             }
+            // Two accumulators compare two addresses. The emitter refuses that
+            // for a block, a record, and an option, because comparing two
+            // immutable copies by address would be a lie, and a block under
+            // construction is the same lie one word smaller.
+            BinOp::Eq | BinOp::NotEq
+                if matches!(lhs_ty.unaliased(), Type::Transient(_))
+                    || matches!(rhs_ty.unaliased(), Type::Transient(_)) =>
+            {
+                self.diag(
+                    Code::TransientAliased,
+                    format!(
+                        "`{}` compares two accumulators, and two blocks under construction are two addresses rather than two values",
+                        op.symbol()
+                    ),
+                    pos,
+                );
+                Type::Never            }
             BinOp::Eq | BinOp::NotEq => {
                 if lhs_ty != Type::Never && rhs_ty != Type::Never && lhs_ty != rhs_ty {
                     self.diag(
@@ -1397,7 +1427,10 @@ impl Checker {
             }
         }
         let inner = match element {
-            Some(found) => found,
+            Some(found) => {
+                self.refuse_inferred(&found, "a block's element", pos);
+                found
+            }
             // An empty block is only a shape until an annotation fills it.
             None => match ctx.expected {
                 Some(Type::Array(inner)) => (**inner).clone(),
@@ -1564,6 +1597,13 @@ impl Checker {
             unique.retain(|seen| seen.name != field.name);
             unique.push(field);
         }
+        // Every field of the literal is a position, and a position is where a
+        // value that must have one owner cannot travel. The literal's own
+        // fields and the base's both count, because a spread copies the base,
+        // so the literal's own position is the one a base field reports with.
+        for field in &unique {
+            self.refuse_inferred(&field.ty, "a record's field", pos);
+        }
         record(unique)
     }
 
@@ -1680,6 +1720,17 @@ impl Checker {
         resolved
     }
 
+    /// The same refusal, at a position a type was *inferred* into.
+    ///
+    /// An annotation is not the only way a type reaches a stored position: a
+    /// record literal's unnamed field, a block literal's element, and an
+    /// option's payload all carry whatever their expression answered with, and
+    /// that value is a position the program did not have to write. The rule is
+    /// the same for both, so it is applied in both places.
+    fn refuse_inferred(&mut self, ty: &Type, what: &str, pos: Pos) {
+        let _ = self.refuse_where_unownable(ty, what, pos);
+    }
+
     /// Refuse a value a program may hold under a name and nowhere else, in a
     /// position whose owner is nobody's. Answers true when it reported.
     ///
@@ -1758,9 +1809,15 @@ impl Checker {
                 // An accumulator's element is a position like a block's, for
                 // the same reason: the freeze answers one block with those
                 // elements, and two owners of a block of state is the shape
-                // both the accumulator and the register refuse.
-                let _ =
-                    self.refuse_where_unownable(&element, "an accumulator's element", type_pos(ty));
+                // both the accumulator and the register refuse. Pass one is
+                // quiet, because it only collects the shape.
+                if report {
+                    let _ = self.refuse_where_unownable(
+                        &element,
+                        "an accumulator's element",
+                        type_pos(ty),
+                    );
+                }
                 Some(Type::Transient(Box::new(element)))
             }
             TypeExpr::Record { fields, .. } => {

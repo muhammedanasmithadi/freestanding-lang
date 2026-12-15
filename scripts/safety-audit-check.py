@@ -177,6 +177,38 @@ PROBES = [
      '};\n'
      'let acc3 = flint_rt_transient_push(acc, 7);',
      "trap"),
+    # An accumulator a program left open takes the type of its first push,
+    # which is what stops the wildcard becoming a read of one type as another.
+    ("push a string into an accumulator the first push fixed as int",
+     "let acc = flint_rt_transient_new();\n"
+     "let grown = flint_rt_transient_push(acc, 1);\n"
+     'let mixed = flint_rt_transient_push(grown, "one");\n'
+     'let xs: [int] = flint_rt_transient_freeze(mixed);',
+     "refused"),
+    ("hold an accumulator in a record field the program did not annotate",
+     "let r = { t: flint_rt_transient_new() };\n"
+     "let q = flint_rt_transient_push(r.t, 1);",
+     "refused"),
+    ("hold an accumulator in a block the program did not annotate",
+     "let xs = [flint_rt_transient_new()];\n"
+     "let q = flint_rt_transient_push(xs[0], 1);",
+     "refused"),
+    ("hold an accumulator in an option payload the program did not annotate",
+     "let o = Some(flint_rt_transient_new());\n"
+     "let v = match o { None => 0, Some(t) => { let q = flint_rt_transient_push(t, 1); let ys: [int] = flint_rt_transient_freeze(q); ys[0]; } };",
+     "refused"),
+    ("hold a register in a record field the program did not annotate",
+     "let r = { reg: flint_rt_volatile_u64(67108864) };\n"
+     "let x = flint_rt_volatile_read(r.reg);",
+     "refused"),
+    ("hold a register in a block the program did not annotate",
+     "let xs = [flint_rt_volatile_u64(67108864)];",
+     "refused"),
+    # Two accumulators are two addresses, and the emitter's own policy refuses
+    # that for a block, a record, and an option.
+    ("compare two accumulators",
+     "flint_rt_put_bool(flint_rt_transient_new() == flint_rt_transient_new());",
+     "refused"),
     # --- the device register -----------------------------------------------
     ("name a register at an address that is not approved",
      "let reg: volatile = flint_rt_volatile_u64(0x5000000);",

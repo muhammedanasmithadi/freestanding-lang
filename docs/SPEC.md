@@ -367,7 +367,7 @@ main();
 599
 ```
 
-### Example 3.6 — a register traps on a machine that has no device
+### Example 3.5 — a register traps on a machine that has no device
 
 The register is at a literal address the compiler approved, and every read is a
 fresh load. This program runs on the host, which has no such memory, so the
@@ -398,7 +398,7 @@ flint: a device register was reached on a machine with no device
 
 ---
 
-### Example 3.7 — a register cannot be stored, and the code names the position
+### Example 3.6 — a register cannot be stored, and the code names the position
 
 The register is the device's, so the position a program would otherwise keep one
 in is refused. The block's element type is the position here, and the code is
@@ -420,7 +420,7 @@ E_VOLATILE_NOT_STORABLE main.fl:5,14: a device register cannot be a block's elem
 
 ---
 
-### Example 3.5 — a second name for one accumulator is refused
+### Example 3.7 — a second name for one accumulator is refused
 
 The one-owner rule, and the code it reports. The program below reads the
 accumulator in a position that is not a hand-off, which is a second name for a

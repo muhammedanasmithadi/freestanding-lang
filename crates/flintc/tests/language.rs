@@ -1272,6 +1272,148 @@ main();\n"
 }
 
 #[test]
+fn an_untyped_accumulator_takes_the_type_of_its_first_push() {
+    // An accumulator a program left open takes the type of its first push, so
+    // a second push of another type is refused rather than frozen into a block
+    // whose elements a reader names as ints. The wildcard the table spells is a
+    // move the runtime performs without reading, and this is not that.
+    let src = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}\
+fn main(): unit {{\
+  let acc = flint_rt_transient_new();\
+  let grown = flint_rt_transient_push(acc, 1);\
+  let xs: [int] = flint_rt_transient_freeze(grown);\
+  flint_rt_put_i64(flint_rt_block_len(xs));\
+  nl();\
+}}\
+main();\n"
+    );
+    let (out, status) = run("accumulate_inferred", &src);
+    assert_eq!(status, 0, "{out}");
+    assert_eq!(out, "1\n");
+    let mixed = format!(
+        "{PRELUDE}\
+fn flint_rt_block_len(b: [never]): int {{}}\
+fn main(): unit {{\
+  let acc = flint_rt_transient_new();\
+  let grown = flint_rt_transient_push(acc, 1);\
+  let mixed = flint_rt_transient_push(grown, \"one\");\
+  let xs: [int] = flint_rt_transient_freeze(mixed);\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_mixed_untyped", &mixed);
+    assert_eq!(status, 1, "{out}");
+    assert!(
+        out.contains("E_ARGUMENT_TYPE_MISMATCH"),
+        "a string into an accumulator the first push fixed as int is refused: {out}"
+    );
+}
+
+#[test]
+fn an_accumulator_and_a_register_cannot_be_inferred_into_a_stored_position() {
+    // The rule is the same for an annotation and for a value a program did not
+    // have to write: a record literal's field, a block literal's element, and
+    // an option's payload are all positions.
+    let refused = vec![
+        (
+            "inferred_field",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let r = {{ t: flint_rt_transient_new() }};\
+}}\
+main();\n"
+            ),
+            "E_TRANSIENT_NOT_STORABLE",
+        ),
+        (
+            "inferred_element",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let xs = [flint_rt_transient_new()];\
+}}\
+main();\n"
+            ),
+            "E_TRANSIENT_NOT_STORABLE",
+        ),
+        (
+            "inferred_payload",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let o = Some(flint_rt_transient_new());\
+}}\
+main();\n"
+            ),
+            "E_TRANSIENT_NOT_STORABLE",
+        ),
+        (
+            "inferred_register_field",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let r = {{ reg: flint_rt_volatile_u64(67108864) }};\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_NOT_STORABLE",
+        ),
+        (
+            "inferred_register_element",
+            format!(
+                "{PRELUDE}\
+fn main(): unit {{\
+  let xs = [flint_rt_volatile_u64(67108864)];\
+}}\
+main();\n"
+            ),
+            "E_VOLATILE_NOT_STORABLE",
+        ),
+    ];
+    for (name, src, code) in refused {
+        let (out, status) = check(name, &src);
+        assert_eq!(status, 1, "{out}");
+        assert!(
+            out.contains(code),
+            "{name} must refuse the position the value was inferred into: {out}"
+        );
+    }
+}
+
+#[test]
+fn two_accumulators_do_not_compare_equal() {
+    // Two blocks under construction are two addresses, and the emitter's own
+    // policy refuses that for a block, a record, and an option.
+    let src = format!(
+        "{PRELUDE}\
+fn main(): unit {{\
+  flint_rt_put_bool(flint_rt_transient_new() == flint_rt_transient_new());\
+}}\
+main();\n"
+    );
+    let (out, status) = check("accumulate_equality", &src);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("E_TRANSIENT_ALIASED"), "{out}");
+}
+
+#[test]
+fn a_nested_accumulator_is_diagnosed_once_and_not_twice() {
+    // Pass one collects shapes quietly, so one failure reports one diagnostic.
+    let src = "type T = transient(volatile);\
+fn main(): unit { }\n";
+    let (out, status) = check("nested_once", src);
+    assert_eq!(status, 1, "{out}");
+    assert_eq!(
+        out.matches("E_VOLATILE_NOT_STORABLE").count(),
+        1,
+        "one failure, one diagnostic: {out}"
+    );
+}
+
+#[test]
 fn an_accumulator_of_an_accumulator_is_refused() {
     // The freeze answers one block with those elements, and a block of
     // accumulators is a block of blocks somebody else may hand on.

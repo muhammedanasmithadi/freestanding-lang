@@ -8,7 +8,7 @@
 //! The number is duplicated in the two other crates that need it, for the same
 //! reason the bridge table is: `flint-rt` and `flint-kvm` carry no dependency
 //! on this one, and a shared module that three crates cannot all reach is a
-//! module that would drift. `scripts/volatile-check.sh` says the three agree.
+//! module that would drift. `scripts/volatile-check.py` says the three agree.
 
 /// The one device register a program may name: the first byte past the guest's
 /// RAM.

@@ -11,7 +11,7 @@ the lets, which is the path the frame and the argument-spill changes went
 through: live values across a call are what force a spill at all.
 
 Regehr's Csmith found more than four hundred compiler bugs by generating
-programs rather than writing them. Flint's gates cover ninety-seven programs
+programs rather than writing them. Flint's gates cover ninety-eight programs
 written by hand; this covers the space between them.
 """
 import os

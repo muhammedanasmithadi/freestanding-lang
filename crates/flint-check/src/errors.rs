@@ -188,6 +188,12 @@ mod tests {
         Code::IndexNotAnInt,
         Code::ArrayElementTypeMismatch,
         Code::MatchArmsMismatch,
+        Code::TransientAliased,
+        Code::TransientConsumed,
+        Code::TransientNotStorable,
+        Code::VolatileAddressUnapproved,
+        Code::VolatileCompared,
+        Code::VolatileNotStorable,
     ];
 
     #[test]

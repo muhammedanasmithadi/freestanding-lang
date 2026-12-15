@@ -528,11 +528,14 @@ in a subdirectory names its neighbour without a prefix. The used file may use
 a file of its own, and the expansion runs all the way down.
 
 Three rules follow, and each is a refusal rather than a rule to remember. A
-chain of files that comes back to one it already visited is refused with
-`E_USE_CYCLE`, because the expansion would never end. A file that names one
-that is not there is refused with `E_USE_MISSING`, naming the path. And a name
-both files declare is refused, because two declarations of one name leave it
-undecided which one a call reaches.
+chain of files that comes back to one it already visited is refused, because the
+expansion would never end, and the message names the file that closed the chain
+and not the one the driver was handed. A file that names one that is not there
+is refused, naming the path and what the read answered. And a name both files
+declare is refused, because two declarations of one name leave it undecided
+which one a call reaches. The three are not `E_` codes: a `use` failure happens
+while the tree is still being built, and it reports itself as a message on
+standard error rather than as a diagnostic a position owns.
 
 The runtime bridge is in scope, so a program does not write the declarations
 out to call it. `flint_rt_put_str` answers with the signature the runtime table
@@ -753,10 +756,35 @@ ambient globals, `&&`, `||`, `switch`, `try`, `class`, and inheritance.
 
 ## Error codes
 
-The checker reports 24 codes, and the emitter nine more. Each is stable, so a
+The checker reports 33 codes, and the emitter nine more. Each is stable, so a
 test or an editor matches on the string rather than on a message. The full list:
 
 ```
+E_UNKNOWN_NAME                    E_DUPLICATE_LET
+E_UNKNOWN_TYPE_NAME               E_CONDITION_NOT_BOOL
+E_WILDCARD_IN_USER_SIGNATURE      E_USE_NOT_AT_TOP_LEVEL
+E_NOT_OPERAND_NOT_BOOL            E_ARITHMETIC_OPERAND_NOT_INT
+E_COMPARISON_OPERAND_NOT_INT      E_EQUALITY_OPERAND_MISMATCH
+E_RECORD_FIELD_MISMATCH           E_RECORD_EXTRA_FIELD
+E_RECORD_MISSING_FIELD            E_DUPLICATE_RECORD_FIELD
+E_FIELD_ACCESS_NOT_RECORD         E_UNKNOWN_FIELD
+E_CALL_NOT_FUNCTION               E_ARGUMENT_COUNT_MISMATCH
+E_ARGUMENT_TYPE_MISMATCH          E_RETURN_TYPE_MISMATCH
+E_ANNOTATION_MISMATCH             E_RUNTIME_SIGNATURE_MISMATCH
+E_MATCH_ARMS_MISMATCH             E_INDEX_NOT_ON_ARRAY
+E_INDEX_NOT_AN_INT                E_ARRAY_ELEMENT_TYPE_MISMATCH
+E_BRANCH_TYPE_MISMATCH
+E_TRANSIENT_ALIASED               E_TRANSIENT_CONSUMED
+E_TRANSIENT_NOT_STORABLE
+E_VOLATILE_ADDRESS                E_VOLATILE_COMPARED
+E_VOLATILE_NOT_STORABLE
+E_CODEGEN_TOO_MANY_PARAMETERS     E_CODEGEN_TOO_MANY_ARGUMENTS
+E_CODEGEN_EQUALITY_ON_AGGREGATE   E_CODEGEN_RECORD_ALIAS_UNRESOLVED
+E_CODEGEN_KEYED_BLOCK_NEEDS_A_KEY
+E_CODEGEN_UNKNOWN_TYPE_NAME       E_CODEGEN_UNKNOWN_RECORD_FIELD
+E_CODEGEN_UNKNOWN_NAME            E_CODEGEN_UNKNOWN_BRIDGE
+```
+
 E_UNKNOWN_NAME                    E_DUPLICATE_LET
 E_UNKNOWN_TYPE_NAME               E_CONDITION_NOT_BOOL
 E_NOT_OPERAND_NOT_BOOL            E_ARITHMETIC_OPERAND_NOT_INT
@@ -772,9 +800,9 @@ E_ARRAY_ELEMENT_TYPE_MISMATCH
 E_BRANCH_TYPE_MISMATCH
 E_CODEGEN_TOO_MANY_PARAMETERS     E_CODEGEN_TOO_MANY_ARGUMENTS
 E_CODEGEN_EQUALITY_ON_AGGREGATE   E_CODEGEN_RECORD_ALIAS_UNRESOLVED
+E_CODEGEN_KEYED_BLOCK_NEEDS_A_KEY
 E_CODEGEN_UNKNOWN_TYPE_NAME       E_CODEGEN_UNKNOWN_RECORD_FIELD
 E_CODEGEN_UNKNOWN_NAME            E_CODEGEN_UNKNOWN_BRIDGE
-E_CODEGEN_BRIDGE_ARITY
 ```
 
 ## Memory, as the language shows it

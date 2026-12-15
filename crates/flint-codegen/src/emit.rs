@@ -1692,8 +1692,13 @@ fn function_type(binding: Binding) -> Option<(Vec<Type>, Type)> {
 /// word would compare addresses.
 fn is_aggregate(ty: &Type) -> bool {
     // A block is an aggregate too, so comparing one against an int is refused
-    // rather than comparing two addresses as numbers.
-    matches!(ty, Type::Record(_) | Type::Option(_) | Type::Array(_))
+    // rather than comparing two addresses as numbers. An accumulator is a
+    // pointer to a cell of more than one word, so it is the same lie one word
+    // smaller.
+    matches!(
+        ty,
+        Type::Record(_) | Type::Option(_) | Type::Array(_) | Type::Transient(_)
+    )
 }
 
 impl Emitter<'_> {
