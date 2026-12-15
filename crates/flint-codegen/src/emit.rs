@@ -625,8 +625,8 @@ impl<'a> Emitter<'a> {
     /// The entry symbol the driver links against.
     fn emit_main(&mut self) {
         self.slots = 0;
-        self.temps = need_block(&self.inlinable, &self.program, &self.program.stmts);
-        self.frame_chain = program_needs_frame_chain(&self.program);
+        self.temps = need_block(&self.inlinable, self.program, &self.program.stmts);
+        self.frame_chain = program_needs_frame_chain(self.program);
         let frame = self.measure_stmts(&self.program.stmts);
         self.frame = frame;
         let saved = std::mem::take(&mut self.out);
@@ -934,7 +934,7 @@ fn peephole_once(text: &str) -> String {
             i += take;
             continue;
         }
-        if let Some(_) = first.strip_prefix("set") {
+        if first.strip_prefix("set").is_some() {
             if let Some(rewritten) = widen_test(&lines, i) {
                 out.extend(rewritten);
                 i += 4;
@@ -2150,7 +2150,7 @@ impl Emitter<'_> {
         self.frames = frames;
         // The scratch words come first, because the parameters take their
         // offsets from the count of scratch words the body needs.
-        self.temps = need_expr(&self.inlinable, &self.program, &declaration.body);
+        self.temps = need_expr(&self.inlinable, self.program, &declaration.body);
         self.frame_chain = program_needs_frame_chain(self.program);
         self.slots = declaration.params.len();
         let frame = self.measure_frame(&declaration.body, Some(&ret_ty));
@@ -2320,7 +2320,7 @@ impl Emitter<'_> {
                     );
                     return Type::Never;
                 };
-                let subject_need = need_expr(&self.inlinable, &self.program, subject);
+                let subject_need = need_expr(&self.inlinable, self.program, subject);
                 let slot = self.temp_slot(depth + subject_need);
                 let _ = self.expr(subject, None, depth);
                 self.line(&format!("movq %rax, {slot}"));
@@ -3543,7 +3543,7 @@ impl Emitter<'_> {
                         ),
                     );
                 }
-                let inlined = inline_body(&self.inlinable, &self.program, callee);
+                let inlined = inline_body(&self.inlinable, self.program, callee);
                 let answer_is_the_body = inlined
                     .as_ref()
                     .map(|(params, _, _)| params.len() == args.len())
@@ -3602,8 +3602,7 @@ impl Emitter<'_> {
                             // returns are aimed at the end of this region rather
                             // than at the frame of the function they sit in.
                             let end = self.label("inlineend");
-                            let previous =
-                                std::mem::replace(&mut self.inline_end, Some(end.clone()));
+                            let previous = self.inline_end.replace(end.clone());
                             let _ = self.expr(body, Some(&answer_ty), depth + args.len());
                             self.inline_end = previous;
                             self.line(&format!("{end}:"));
@@ -4111,177 +4110,6 @@ fn built_layout(fields: &[Field], typed: &dyn Fn(&Field) -> Type) -> RecordLayou
     RecordLayout {
         size: slots.len() * WORD,
         fields: slots,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use flint_syntax::parse_source;
-
-    fn assembly(src: &str) -> Result<String, Vec<CodegenError>> {
-        let program = parse_source(src).expect("the source parses");
-        emit(&program)
-    }
-
-    #[test]
-    fn the_same_source_emits_the_same_bytes_twice() {
-        let src = "let x = 1 + 2 * 3;\nlet y = { a: x, b: true };\n";
-        let first = assembly(src).expect("it emits");
-        let second = assembly(src).expect("it emits again");
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn an_int_lands_in_rax() {
-        let text = assembly("let x = 7;\n").expect("it emits");
-        assert!(text.contains("movq $7, %rax"), "{text}");
-        assert!(text.contains("flint_main:"), "{text}");
-        assert!(text.contains("xorl %eax, %eax"), "{text}");
-    }
-
-    #[test]
-    fn an_int_program_reports_its_value_as_the_status() {
-        let text = assembly("42;\n").expect("it emits");
-        assert!(!text.contains("xorl %eax, %eax"), "{text}");
-    }
-
-    #[test]
-    fn a_string_becomes_a_static_pair() {
-        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nflint_rt_put_str(\"hi\");\n")
-            .expect("it emits");
-        assert!(text.contains(".quad"), "{text}");
-        assert!(text.contains("call flint_rt_put_str"), "{text}");
-    }
-
-    #[test]
-    fn seven_parameters_are_a_codegen_error() {
-        let src =
-            "fn f(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int { return 1; }\n";
-        let errors = assembly(src).expect_err("seven parameters do not fit");
-        assert_eq!(errors[0].code.name(), "E_CODEGEN_TOO_MANY_PARAMETERS");
-    }
-
-    #[test]
-    fn equality_on_two_records_walks_a_descriptor() {
-        // The record comparison is a call into the runtime with a descriptor in
-        // read-only memory, and the descriptor names each field's offset and
-        // its kind, which is the shape the runtime walks.
-        let src = "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 3, y: 4 };\nlet c = a == b;\n";
-        let text = assembly(src).expect("the record comparison lowers");
-        assert!(text.contains("call flint_rt_record_eq"), "{text}");
-        assert!(text.contains("leaq .Lrec_0(%rip), %rdx"), "{text}");
-        // Two fields, each a word, three words to an entry.
-        assert!(
-            text.contains(".quad 2\n    .quad 0, 1, 0\n    .quad 8, 1, 0"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn equality_on_two_records_with_a_string_field_compares_bytes() {
-        let src = "type Card = { name: string };\nlet a: Card = { name: \"Ana\" };\nlet b: Card = { name: \"Ana\" };\nlet c = a == b;\n";
-        let text = assembly(src).expect("the record comparison lowers");
-        assert!(text.contains("call flint_rt_record_eq"), "{text}");
-        // The string field carries kind two, and the comparison itself is the
-        // runtime call, not a pointer comparison.
-        assert!(text.contains(".quad 0, 2, 0"), "{text}");
-    }
-
-    #[test]
-    fn equality_on_two_strings_calls_the_byte_comparator() {
-        let src = "let a = \"Ana\";\nlet b = \"Ana\";\nlet c = a == b;\n";
-        let text = assembly(src).expect("the string comparison lowers");
-        assert!(text.contains("call flint_rt_str_eq"), "{text}");
-    }
-
-    #[test]
-    fn six_parameters_are_allowed() {
-        // Six arguments fill the six argument registers. The callee calls, so
-        // it does not inline and the register path is the one under test; a
-        // seventh word would be refused rather than spilled.
-        let src = "fn g(): int { return 1; }\nfn f(a: int, b: int, c: int, d: int, e: int, h: int): int { g(); return a; }\nlet x = f(1, 2, 3, 4, 5, 6);\n";
-        let text = assembly(src).expect("six parameters fit");
-        assert!(text.contains("call f"), "{text}");
-        assert!(text.contains("%r9"), "{text}");
-    }
-
-    #[test]
-    fn a_function_may_call_one_declared_later() {
-        let src = "fn a(): int { return b(); }\nfn b(): int { return 3; }\nlet x = a();\n";
-        assert!(assembly(src).is_ok());
-    }
-
-    #[test]
-    fn a_nested_function_reads_a_let_of_the_function_that_holds_it() {
-        let src = "fn outer(): int { let x = 5; fn inner(): int { return x; } return inner(); }\nlet y = outer();\n";
-        assert!(assembly(src).is_ok(), "{:?}", assembly(src).err());
-    }
-
-    #[test]
-    fn an_empty_body_names_a_bridge_or_errors() {
-        let ok = "fn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(1);\n";
-        assert!(assembly(ok).is_ok());
-        let bad = "fn nothing(v: int): unit {}\nnothing(1);\n";
-        let errors = assembly(bad).expect_err("no such bridge");
-        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_BRIDGE");
-    }
-
-    #[test]
-    fn an_unknown_type_name_is_a_codegen_error() {
-        let src = "let x: Nope = 1;\n";
-        let errors = assembly(src).expect_err("no such type");
-        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_TYPE_NAME");
-    }
-
-    #[test]
-    fn a_field_type_that_names_no_alias_is_a_codegen_error() {
-        let src = "type Bad = { v: Nope };\nlet x: Bad = { v: 1 };\n";
-        let errors = assembly(src).expect_err("no such alias");
-        assert_eq!(errors[0].code.name(), "E_CODEGEN_RECORD_ALIAS_UNRESOLVED");
-    }
-
-    #[test]
-    fn a_parameter_sits_below_the_scratch_words_of_its_function() {
-        // `label` holds one parameter, and its body parks one word while it
-        // evaluates a call. The frame therefore reserves two words, the
-        // parameter's below the scratch word's, and this program declares no
-        // nested function so the words are addressed from `rsp` with no frame
-        // link. Neither word's store survives here: the parameter is consumed
-        // from the register it arrived in, and the scratch load folds into the
-        // register the call reads.
-        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
-            .expect("it emits");
-        let body = text
-            .split("label:")
-            .nth(1)
-            .expect("the function is emitted")
-            .to_string();
-        assert!(body.contains("subq $24, %rsp"), "{body}");
-        assert!(!body.contains("%rbp"), "{body}");
-    }
-
-    #[test]
-    fn a_top_level_binding_is_read_through_a_global_slot() {
-        // A top-level binding lives in a slot of its own. A frame chain cannot
-        // reach it, because the caller of a function need not be the function
-        // whose frame held the binding, so the read is one load.
-        let src = "let base = 1;\nfn get(): int { return base; }\nfn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(get(1));\n";
-        let text = assembly(src).expect("it emits");
-        let get = text
-            .split("get:")
-            .nth(1)
-            .expect("the function is emitted")
-            .to_string();
-        assert!(get.contains("movq flint_g_0(%rip), %rax"), "{get}");
-        assert!(text.contains(".bss"), "{text}");
-    }
-
-    #[test]
-    fn an_alias_declared_later_resolves() {
-        let src =
-            "fn f(p: Point): int { return p.x; }\ntype Point = { x: int };\nlet y = f({ x: 2 });\n";
-        assert!(assembly(src).is_ok());
     }
 }
 
@@ -4930,3 +4758,173 @@ fn byte_register_read_later(lines: &[&str], from: usize) -> bool {
     false
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flint_syntax::parse_source;
+
+    fn assembly(src: &str) -> Result<String, Vec<CodegenError>> {
+        let program = parse_source(src).expect("the source parses");
+        emit(&program)
+    }
+
+    #[test]
+    fn the_same_source_emits_the_same_bytes_twice() {
+        let src = "let x = 1 + 2 * 3;\nlet y = { a: x, b: true };\n";
+        let first = assembly(src).expect("it emits");
+        let second = assembly(src).expect("it emits again");
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn an_int_lands_in_rax() {
+        let text = assembly("let x = 7;\n").expect("it emits");
+        assert!(text.contains("movq $7, %rax"), "{text}");
+        assert!(text.contains("flint_main:"), "{text}");
+        assert!(text.contains("xorl %eax, %eax"), "{text}");
+    }
+
+    #[test]
+    fn an_int_program_reports_its_value_as_the_status() {
+        let text = assembly("42;\n").expect("it emits");
+        assert!(!text.contains("xorl %eax, %eax"), "{text}");
+    }
+
+    #[test]
+    fn a_string_becomes_a_static_pair() {
+        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nflint_rt_put_str(\"hi\");\n")
+            .expect("it emits");
+        assert!(text.contains(".quad"), "{text}");
+        assert!(text.contains("call flint_rt_put_str"), "{text}");
+    }
+
+    #[test]
+    fn seven_parameters_are_a_codegen_error() {
+        let src =
+            "fn f(a: int, b: int, c: int, d: int, e: int, f: int, g: int): int { return 1; }\n";
+        let errors = assembly(src).expect_err("seven parameters do not fit");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_TOO_MANY_PARAMETERS");
+    }
+
+    #[test]
+    fn equality_on_two_records_walks_a_descriptor() {
+        // The record comparison is a call into the runtime with a descriptor in
+        // read-only memory, and the descriptor names each field's offset and
+        // its kind, which is the shape the runtime walks.
+        let src = "type P = { x: int, y: int };\nlet a: P = { x: 1, y: 2 };\nlet b: P = { x: 3, y: 4 };\nlet c = a == b;\n";
+        let text = assembly(src).expect("the record comparison lowers");
+        assert!(text.contains("call flint_rt_record_eq"), "{text}");
+        assert!(text.contains("leaq .Lrec_0(%rip), %rdx"), "{text}");
+        // Two fields, each a word, three words to an entry.
+        assert!(
+            text.contains(".quad 2\n    .quad 0, 1, 0\n    .quad 8, 1, 0"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn equality_on_two_records_with_a_string_field_compares_bytes() {
+        let src = "type Card = { name: string };\nlet a: Card = { name: \"Ana\" };\nlet b: Card = { name: \"Ana\" };\nlet c = a == b;\n";
+        let text = assembly(src).expect("the record comparison lowers");
+        assert!(text.contains("call flint_rt_record_eq"), "{text}");
+        // The string field carries kind two, and the comparison itself is the
+        // runtime call, not a pointer comparison.
+        assert!(text.contains(".quad 0, 2, 0"), "{text}");
+    }
+
+    #[test]
+    fn equality_on_two_strings_calls_the_byte_comparator() {
+        let src = "let a = \"Ana\";\nlet b = \"Ana\";\nlet c = a == b;\n";
+        let text = assembly(src).expect("the string comparison lowers");
+        assert!(text.contains("call flint_rt_str_eq"), "{text}");
+    }
+
+    #[test]
+    fn six_parameters_are_allowed() {
+        // Six arguments fill the six argument registers. The callee calls, so
+        // it does not inline and the register path is the one under test; a
+        // seventh word would be refused rather than spilled.
+        let src = "fn g(): int { return 1; }\nfn f(a: int, b: int, c: int, d: int, e: int, h: int): int { g(); return a; }\nlet x = f(1, 2, 3, 4, 5, 6);\n";
+        let text = assembly(src).expect("six parameters fit");
+        assert!(text.contains("call f"), "{text}");
+        assert!(text.contains("%r9"), "{text}");
+    }
+
+    #[test]
+    fn a_function_may_call_one_declared_later() {
+        let src = "fn a(): int { return b(); }\nfn b(): int { return 3; }\nlet x = a();\n";
+        assert!(assembly(src).is_ok());
+    }
+
+    #[test]
+    fn a_nested_function_reads_a_let_of_the_function_that_holds_it() {
+        let src = "fn outer(): int { let x = 5; fn inner(): int { return x; } return inner(); }\nlet y = outer();\n";
+        assert!(assembly(src).is_ok(), "{:?}", assembly(src).err());
+    }
+
+    #[test]
+    fn an_empty_body_names_a_bridge_or_errors() {
+        let ok = "fn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(1);\n";
+        assert!(assembly(ok).is_ok());
+        let bad = "fn nothing(v: int): unit {}\nnothing(1);\n";
+        let errors = assembly(bad).expect_err("no such bridge");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_BRIDGE");
+    }
+
+    #[test]
+    fn an_unknown_type_name_is_a_codegen_error() {
+        let src = "let x: Nope = 1;\n";
+        let errors = assembly(src).expect_err("no such type");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_UNKNOWN_TYPE_NAME");
+    }
+
+    #[test]
+    fn a_field_type_that_names_no_alias_is_a_codegen_error() {
+        let src = "type Bad = { v: Nope };\nlet x: Bad = { v: 1 };\n";
+        let errors = assembly(src).expect_err("no such alias");
+        assert_eq!(errors[0].code.name(), "E_CODEGEN_RECORD_ALIAS_UNRESOLVED");
+    }
+
+    #[test]
+    fn a_parameter_sits_below_the_scratch_words_of_its_function() {
+        // `label` holds one parameter, and its body parks one word while it
+        // evaluates a call. The frame therefore reserves two words, the
+        // parameter's below the scratch word's, and this program declares no
+        // nested function so the words are addressed from `rsp` with no frame
+        // link. Neither word's store survives here: the parameter is consumed
+        // from the register it arrived in, and the scratch load folds into the
+        // register the call reads.
+        let text = assembly("fn flint_rt_put_str(s: string): unit {}\nfn label(s: string): unit { flint_rt_put_str(s); }\nlabel(\"x\");\n")
+            .expect("it emits");
+        let body = text
+            .split("label:")
+            .nth(1)
+            .expect("the function is emitted")
+            .to_string();
+        assert!(body.contains("subq $24, %rsp"), "{body}");
+        assert!(!body.contains("%rbp"), "{body}");
+    }
+
+    #[test]
+    fn a_top_level_binding_is_read_through_a_global_slot() {
+        // A top-level binding lives in a slot of its own. A frame chain cannot
+        // reach it, because the caller of a function need not be the function
+        // whose frame held the binding, so the read is one load.
+        let src = "let base = 1;\nfn get(): int { return base; }\nfn flint_rt_put_i64(v: int): unit {}\nflint_rt_put_i64(get(1));\n";
+        let text = assembly(src).expect("it emits");
+        let get = text
+            .split("get:")
+            .nth(1)
+            .expect("the function is emitted")
+            .to_string();
+        assert!(get.contains("movq flint_g_0(%rip), %rax"), "{get}");
+        assert!(text.contains(".bss"), "{text}");
+    }
+
+    #[test]
+    fn an_alias_declared_later_resolves() {
+        let src =
+            "fn f(p: Point): int { return p.x; }\ntype Point = { x: int };\nlet y = f({ x: 2 });\n";
+        assert!(assembly(src).is_ok());
+    }
+}
