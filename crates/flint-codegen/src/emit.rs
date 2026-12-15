@@ -579,25 +579,21 @@ impl<'a> Emitter<'a> {
                         // that symbol rather than to code this file emits. A
                         // plain function binding would emit a call to a symbol
                         // no archive defines.
-                        if let Some((symbol, bridge)) =
-                            BRIDGE.iter().find(|(symbol, _)| symbol == name)
-                        {
-                            let params_ty: Vec<Type> = bridge
-                                .params
-                                .iter()
-                                .map(|name| self.builtin(name).unwrap_or(Type::Unit))
-                                .collect();
-                            let ret_ty = self.builtin(bridge.ret).unwrap_or(Type::Unit);
-                            let string_params = string_params(bridge.params);
-                            self.scopes[0].insert(
-                                name.clone(),
-                                Binding::Extern {
-                                    name: symbol.to_string(),
-                                    ty: Type::function(params_ty, ret_ty),
-                                    string_params,
-                                },
-                            );
-                            continue;
+                        //
+                        // The signature comes from the same resolver the
+                        // free-function walk uses, which reads the table's
+                        // spelling as source. A builtin lookup here answered
+                        // `unit` for every entry whose spelling is not a plain
+                        // name -- `[string]`, `Option(string)`,
+                        // `transient(never)`, `volatile`, `block` -- so a
+                        // declaration of one of those bound every call to a type
+                        // the checker never answers, and the two stages read one
+                        // program two ways.
+                        if BRIDGE.iter().any(|(symbol, _)| symbol == name) {
+                            if let Some(binding) = bridge_of(name) {
+                                self.scopes[0].insert(name.clone(), binding);
+                                continue;
+                            }
                         }
                     }
                     let symbol = self.fresh_symbol(name);

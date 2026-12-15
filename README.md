@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 128 commits, 290 tests, 32 gates, 98 programs. Five programs are ported
+Status: 129 commits, 290 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -286,7 +286,7 @@ prelude they share. Each one is runnable with
 | `truthiness.fl` | A condition must be a bool. Every comparison is written out |
 | `arena.fl` | Nothing is freed, because nothing needs to be |
 | `errors.fl` | A failure travels in the return type |
-| `device.fl` | A device register is a name, and the register is the device''s |
+| `device.fl` | A device register is a name, and the register is the device's |
 
 ## The three documents that are not the language
 
@@ -295,6 +295,11 @@ prelude they share. Each one is runnable with
 | `docs/SPEC.md` | the normative rules, each one executed by a gate |
 | `docs/COMPATIBILITY.md` | what will not change before 1.0, and what a break looks like |
 | `docs/CONTINUITY.md` | the licence, the fork right, and what happens if the author stops |
+
+Five more documents sit beside them and are not the language:
+`docs/LANGUAGE.md` is the reference a reader programs from, `docs/PLAN.md` is
+what is still open and what it cost, `docs/memory-models.md` is the measurement
+that picked the arena, and `docs/io-contract.md` is the byte-level port contract.
 
 ## Stress corpus
 
