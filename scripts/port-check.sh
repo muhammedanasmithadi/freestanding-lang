@@ -96,6 +96,13 @@ if [ -f "$WORK/gstin.elf" ]; then
         report bad "the port and the module disagree on the machine"
         diff -u "$WORK/reference.out" "$WORK/guest.out" | sed 's/^/     /' | head -12
     fi
+else
+    # The image did not build, so the guest comparison never happened. Silently
+    # dropping it leaves the gate's summary claiming a check it could not have
+    # made, which is the shape of the two "Skipped, and exit 0" defects fixed
+    # elsewhere in this suite.
+    report bad "the image did not build, so the guest comparison never ran"
+    echo "     nothing to compare on the machine with no OS"
 fi
 
 step "check 5: the port is covered by the workspace suite"

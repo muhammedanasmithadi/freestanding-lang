@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The documents' counts, checked against the repository.
 
 `spec-check.py` keeps `docs/SPEC.md` honest by executing its examples. This gate

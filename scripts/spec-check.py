@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The spec's own gate: every example in docs/SPEC.md must hold.
 
 A specification is prose until the day prose and implementation disagree, and

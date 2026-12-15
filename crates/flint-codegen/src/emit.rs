@@ -2339,7 +2339,7 @@ impl Emitter<'_> {
                 let mut keep = self.scopes.clone();
                 keep.push(HashMap::new());
                 let outer0 = std::mem::replace(&mut self.scopes, keep);
-                let _ = self.expr(&absent.body, None, depth + subject_need + 1);
+                let absent_ty = self.expr(&absent.body, None, depth + subject_need + 1);
                 self.scopes = outer0;
                 self.line(&format!("jmp {done}"));
                 self.line(&format!("{present_label}:"));
@@ -2364,10 +2364,19 @@ impl Emitter<'_> {
                     .last_mut()
                     .expect("a scope is open")
                     .insert(name, binding);
-                let _ = self.expr(&present.body, None, depth + 2);
+                let present_ty = self.expr(&present.body, None, depth + 2);
                 self.scopes = outer;
                 self.line(&format!("{done}:"));
-                Type::Never
+                // The match answers what its arms answer, exactly as an `if`
+                // does: one arm holding `never` leaves the other's type, two
+                // arms of one type answer it, and two arms that disagree leave
+                // `never` for whoever reads the value to refuse.
+                match (absent_ty, present_ty) {
+                    (absent, Type::Never) => absent,
+                    (Type::Never, present) => present,
+                    (absent, present) if absent == present => absent,
+                    _ => Type::Never,
+                }
             }
             Expr::Bool { value, .. } => {
                 self.line(&format!("movq ${}, %rax", i64::from(*value)));

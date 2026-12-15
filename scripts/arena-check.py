@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The arena wall, measured and gated.
 
 A block built one element at a time is rebuilt at every step, so building one of
@@ -23,6 +24,13 @@ representation change is a 1.0 by this project's own promise.
 The gate also proves the other half: a block built with `block_append` answers a
 new block and leaves the one it was given alone. When the hatch lands, that
 property must survive it.
+
+The one thing this gate does not measure is what a build costs, because a
+program cannot ask the arena how many bytes it has handed out. Sharing and
+copying answer the same bytes either way, so the differential fuzzer cannot tell
+them apart and neither can this gate: the only witness is the byte count itself,
+and that is asserted where it is measured, in `crates/flint-rt`'s own tests --
+35,600 bytes for 600 elements, 48,400 for a thousand, one pair for the freeze.
 
 The hatch is the counted-loop accumulator: a capacity-carrying block a program
 pushes into and freezes. The wall moves because an accumulator widens by

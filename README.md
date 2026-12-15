@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 131 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 132 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -1006,7 +1006,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/corpus-check.py` | 98 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
-| `scripts/safety-audit-check.py` | 53 | Every escape the language forbids, each classified refused, trapped, or silent |
+| `scripts/safety-audit-check.py` | 56 | Every escape the language forbids, each classified refused, trapped, or silent |
 | `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 500 and cannot hold 600, and the accumulator holds what it cannot |
 | `scripts/spec-check.py` | 29 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |

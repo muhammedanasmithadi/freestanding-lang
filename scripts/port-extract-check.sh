@@ -55,8 +55,13 @@ report ok "the driver and the guest archive build"
 
 step "check 2: the original answers on the machine that owns it"
 if ! command -v bun >/dev/null 2>&1; then
-    echo "FAIL bun is not on the path, and the oracle cannot run"
-    exit 1
+    # This suite's code for "this machine cannot run it" is two, the same code
+    # `port-args` and `port-normalize` answer for the same condition. A gate
+    # that calls an absent runtime a failure reports a broken port on a machine
+    # that never ran the original, and a runner cannot tell that from a port
+    # that genuinely disagrees.
+    echo "Skipped, because bun is not on the path and the oracle cannot run"
+    exit 2
 fi
 if [ ! -f "$ORACLE" ]; then
     echo "FAIL $ORACLE is not there"

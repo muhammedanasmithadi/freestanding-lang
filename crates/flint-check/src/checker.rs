@@ -112,6 +112,11 @@ struct Ctx<'a> {
     /// an accumulator there is the one read the language allows: the call that
     /// pushes it or freezes it, or the function that takes it over.
     consumes: bool,
+    /// Some when an operand of `==` or `!=` is being checked, carrying the
+    /// operator's position. A register named there is refused with the
+    /// comparison's own code and at the operator, because the mistake is the
+    /// comparison rather than the name it happens to sit beside.
+    compared: Option<Pos>,
 }
 
 impl<'a> Ctx<'a> {
@@ -121,6 +126,7 @@ impl<'a> Ctx<'a> {
             expected: None,
             ret: None,
             consumes: false,
+            compared: None,
         }
     }
 
@@ -130,6 +136,7 @@ impl<'a> Ctx<'a> {
             expected: None,
             ret: Some(ret),
             consumes: false,
+            compared: None,
         }
     }
 
@@ -154,6 +161,16 @@ impl<'a> Ctx<'a> {
     fn consuming(self, hands_over: bool) -> Self {
         Self {
             consumes: hands_over,
+            ..self
+        }
+    }
+
+    /// The same context, marking the expression as an operand of a comparison,
+    /// at the operator the program wrote.
+    fn compared(self, op: BinOp, pos: Pos) -> Self {
+        let _ = op;
+        Self {
+            compared: Some(pos),
             ..self
         }
     }
@@ -686,7 +703,7 @@ impl Checker {
             Expr::Var { name, pos } => match self.lookup(name) {
                 Some(ty) => {
                     let ty = ty.clone();
-                    self.read_transient(name, &ty, *pos, ctx);
+                    self.read_unownable(name, &ty, *pos, ctx);
                     ty
                 }
                 None => {
@@ -790,6 +807,39 @@ impl Checker {
     /// past it reaches the runtime's own backstop: a push answers a new cell
     /// and marks the one it was given spent, so a read of a spent cell traps
     /// instead of reading someone else's elements.
+    fn read_unownable(&mut self, name: &str, ty: &Type, pos: Pos, ctx: Ctx<'_>) {
+        match ty.unaliased() {
+            Type::Transient(_) => self.read_transient(name, ty, pos, ctx),
+            // A register is the device's, so the two calls that read it are the
+            // only positions its name may appear in. A register is not spent by
+            // a read -- two reads are two answers, which is the whole reason
+            // the type exists -- so the rule carries no state here: a second
+            // read is still a read, and a read anywhere else is refused. Without
+            // it a register travels into a block through the `never` wildcard a
+            // runtime table spells, which is the same leak the accumulator is
+            // already closed to.
+            Type::Volatile if !ctx.consumes => {
+                if let Some(op_pos) = ctx.compared {
+                    self.diag(
+                        Code::VolatileCompared,
+                        "`==` compares two values a device register does not hold, because two reads of it are two different answers",
+                        op_pos,
+                    );
+                } else {
+                    self.diag(
+                        Code::VolatileNotStorable,
+                        format!(
+                            "`{name}` holds a device register, and only the two calls that read it may name it"
+                        ),
+                        pos,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The accumulator's own one-owner rule, read where a name is read.
     fn read_transient(&mut self, name: &str, ty: &Type, pos: Pos, ctx: Ctx<'_>) {
         if !matches!(ty.unaliased(), Type::Transient(_)) {
             return;
@@ -947,7 +997,7 @@ impl Checker {
     /// by the call that reads it, and a register is not: two reads of one
     /// register are two answers, which is the whole reason it exists.
     fn volatile_argument(&mut self, arg: &Expr, pos: Pos) -> (Type, bool) {
-        let got = self.check_expr(arg, Ctx::new());
+        let got = self.check_expr(arg, Ctx::new().consuming(true));
         match got.unaliased() {
             Type::Volatile => (Type::Volatile, true),
             other => {
@@ -1081,11 +1131,15 @@ impl Checker {
         } else {
             (lhs, rhs)
         };
-        let first_ty = self.check_expr(first, ctx.untyped());
+        let first_ty = if equality {
+            self.check_expr(first, ctx.untyped().compared(op, pos))
+        } else {
+            self.check_expr(first, ctx.untyped())
+        };
         let second_ty = match equality {
             true if !lhs_none || !rhs_none => match &first_ty {
                 Type::Option(_) => self.check_expr(second, ctx.expecting(&first_ty)),
-                _ => self.check_expr(second, ctx.untyped()),
+                _ => self.check_expr(second, ctx.untyped().compared(op, pos)),
             },
             _ => self.check_expr(second, ctx.untyped()),
         };

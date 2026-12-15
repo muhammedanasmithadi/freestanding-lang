@@ -22,11 +22,22 @@ floating literal, a string literal, a keyword, or punctuation. The set of
 keywords is closed and small; a program cannot name one.
 
 ```
-identifier    ::= letter (letter | digit | "_")*
+identifier    ::= ("_" | letter) (letter | digit | "_")*
 integer       ::= digit+ | "0x" hex+
-float         ::= digit+ "." digit*
-string        ::= '"' (any byte except '"' and '\') '"'
+float         ::= digit+ "." digit+ exponent?
+               | digit+ exponent
+exponent      ::= ("e" | "E") ("+" | "-")? digit+
+string        ::= '"' ((any byte except '"' and '\') | escape)* '"'
+escape        ::= "\\" ("n" | "t" | "r" | "\\" | '"' | octal)
+octal         ::= ("0".."7") ("0".."7")? ("0".."7")?
 ```
+
+An identifier may begin with an underscore. A float carries digits after its
+point, and an exponent with an optional sign: `0.5`, `1e5`, and `2.5e-2` are
+three floats, and `1.` is not one, because the dot is a decimal point only when
+a digit follows it. A string holds the six escapes above and no others; an
+unknown one, and an unterminated literal, are refused. Everything else between
+the quotes is its own bytes.
 
 An integer is decimal, or hexadecimal after a lowercase `0x`. The prefix is
 lowercase only: `0X10` is refused where it stands, as is a `0x` with no
@@ -104,9 +115,9 @@ main();
 ## 2. Types
 
 A type is one of: `int`, `float`, `bool`, `string`, `unit`, `never`,
-`Option(T)`, `[T]`, `transient(T)`, `{ ... }`, a function type `(T, ...) => T`,
-or a declared alias. There is no `any`, no union except `Option`, no
-intersection, and no implicit conversion between any two of them.
+`volatile`, `Option(T)`, `[T]`, `transient(T)`, `{ ... }`, a function type
+`(T, ...) => T`, or a declared alias. There is no `any`, no union except
+`Option`, no intersection, and no implicit conversion between any two of them.
 
 `transient(T)` is an **accumulator**: a block under construction, with a length
 that grows and a capacity it grows into. It is created empty, filled one value
@@ -834,9 +845,10 @@ disagreement is refused, which is what lets a program and the runtime agree
 without either of them reading the other's source.
 
 An identifier beginning `flint_rt_` that the table does **not** hold is a user
-name and not a bridge name. An empty-bodied function whose name begins
-`flint_rt_` is a bridge declaration, and the emitter refuses it with
-`E_CODEGEN_UNKNOWN_BRIDGE` when the name is not in the table. That is a late
+name and not a bridge name. An empty-bodied function is a bridge declaration
+whatever its name, and the emitter refuses it with `E_CODEGEN_UNKNOWN_BRIDGE`
+when the name is not in the table: a function with no body defines nothing, so
+the only thing it can mean is that the runtime answers it. That is a late
 refusal — the checker passes it — and it is stated here so nobody designs around
 it.
 
@@ -844,7 +856,8 @@ The table has three parts.
 
 **Output and input.** `flint_rt_put_byte`, `flint_rt_get_byte`,
 `flint_rt_read_line`, `flint_rt_put_i64`, `flint_rt_put_bool`,
-`flint_rt_put_str`, `flint_rt_exit_with`.
+`flint_rt_put_str`, `flint_rt_exit_with`, and the two that name an I/O port,
+`flint_rt_port_out` and `flint_rt_port_in`.
 
 `flint_rt_read_line` answers `Option(string)`: `Some` of the bytes with the
 terminator consumed, or `None` at the end of the input. That is the whole absence
@@ -866,9 +879,9 @@ string from parts spends arena and gets a new string.
 | `char_text(b)` | the one-byte string for the byte `b` |
 
 **Blocks and scalars.** `block_len`, `block_append`, `block_put`, `keyed_index`,
-`keyed_put`, `wrap_mul`, `int_to_base`, and the float set `fadd`, `fsub`, `fmul`,
-`fdiv`, `flt`, `fgt`, `feq`, `fneg`, `f_of_int`, `int_of_f`, `text_of_f`,
-`f_of_text`.
+`keyed_put`, `wrap_mul`, `int_to_base`, `int_to_text`, and the float set `fadd`,
+`fsub`, `fmul`, `fdiv`, `flt`, `fgt`, `feq`, `fneg`, `f_of_int`, `int_of_f`,
+`text_of_f`, `f_of_text`.
 
 `block_put(b, i, v)` answers a **new** block with element `i` replaced and the
 block it was given untouched. The index is the runtime's to hold rather than the
@@ -973,7 +986,7 @@ has, and a construct that does not is absent from the grammar rather than
 forbidden by a rule.
 
 **Keywords**, and the complete set: `fn`, `let`, `type`, `use`, `assert`,
-`for`, `while`, `return`, `match`, `if`, `else`, `Some`, `None`, `true`,
+`for`, `while`, `in`, `return`, `match`, `if`, `else`, `Some`, `None`, `true`,
 `false`. A program cannot name one.
 
 **Precedence**, from loosest to tightest.
@@ -998,8 +1011,9 @@ operator on one is meaningless.
 statement   ::= binding | alias | fn | use | assert | for | while | block-read
               | expr ";" | "return" expr? ";"
 binding     ::= "let" name (":" type)? "=" expr ";"
-              | "let" "Some" "(" name ")" "=" expr "else" "{" block "}" ";"
+              | "let" "Some" "(" name ")" "=" expr "else" "{" statement* "}" ";"
 alias       ::= "type" name "=" type ";"
+params      ::= (name ":" type ("," name ":" type)*)?
 fn          ::= "fn" name "(" params ")" (":" type)? block
 assert      ::= "assert" expr "," expr ";"
 for         ::= "for" name "in" expr ".." expr block
@@ -1024,13 +1038,17 @@ absence of assignment, and neither loop carries one.
 expr        ::= "if" expr block ("else" (block | if))?
               | block | match | call | literal | name | "(" expr ")"
 block       ::= "{" statement* "}"
-match       ::= "match" expr "{" ("None" "=>" block
-                                  | "Some" "(" name ")" "=>" block) "," "}"
+call        ::= expr "(" (expr ("," expr)*)? ")"
+index       ::= expr "[" expr "]"
+field       ::= expr "." name
+match       ::= "match" expr "{" (match-arm ",")* match-arm ","? "}"
+match-arm   ::= "None" "=>" expr | "Some" "(" name ")" "=>" expr
 literal     ::= integer | float | string | "true" | "false"
               | "Some" "(" expr ")" | "None" | "()"
-              | "[" (expr ("," expr)*)? "]" | record
-record      ::= "{" (name ":" expr ("," name ":" expr)*)? "}"
-              | name "(" field-inits ")"           a spread's base
+              | "[" (expr ("," expr)* ","?)? "]" | record
+record      ::= "{" (field-init | ".." expr)
+                    ("," (field-init | ".." expr))* ","? "}"
+field-init  ::= name ":" expr
 ```
 
 An `if` is an expression, so it answers a value, and every branch must answer the
@@ -1038,14 +1056,22 @@ same type. A block's value is the value of its last statement, and a block whose
 last statement is a `return` has type `never`. A `{` at the start of an
 expression is a record literal and not a block, so a `let` initialiser that
 begins with a brace is read as a record and the parser expects a field name;
-an `if` is the way an expression answers a choice.
+an `if` is the way an expression answers a choice. The one position that reads a
+brace both ways is a `match` arm body: a brace that opens with a name and a colon
+is a record, and any other brace is a block of statements.
+
+A record literal may spread one base, written `..` before the expression it
+names, and it may sit anywhere among the fields. A field the literal names wins
+over whatever the base holds for it, and a second spread is refused.
 
 A `match` has one absent arm and one present arm, and the order they are
 written in does not matter. A match without both of them answers for half the
 values of its subject, so it is refused: a program that writes one arm has
 written half a match, and the compiler says so instead of guessing which half
 it meant. The present arm binds the payload, and the absent arm binds nothing,
-so a body that reads the payload in the absent arm does not compile.
+so a body that reads the payload in the absent arm does not compile. An arm body
+is an expression, so a match answers a value and can sit where one is wanted:
+`let x = match o { None => 0, Some(v) => v + 1 };` binds an `int`.
 
 **Types.**
 

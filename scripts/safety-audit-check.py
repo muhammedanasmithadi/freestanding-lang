@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Safety audit: attempt every escape, and classify the outcome.
 
 A program is safe when an attempt to do something the language forbids is either
@@ -210,8 +211,26 @@ PROBES = [
      "flint_rt_put_bool(flint_rt_transient_new() == flint_rt_transient_new());",
      "refused"),
     # --- the device register -----------------------------------------------
+    # The register is the device's, so neither comparison is a value
+    # comparison: `==` and `!=` are the same refusal, and a register compared
+    # with itself is still two moments rather than two values.
     ("name a register at an address that is not approved",
      "let reg: volatile = flint_rt_volatile_u64(0x5000000);",
+     "refused"),
+    ("compare two registers with `!=`",
+     "let a: volatile = flint_rt_volatile_u64(67108864);\n"
+     "let b: volatile = flint_rt_volatile_u64(67108864);\n"
+     'let c = a != b;',
+     "refused"),
+    ("compare a register with itself",
+     "let a: volatile = flint_rt_volatile_u64(67108864);\n"
+     'let c = a == a;',
+     "refused"),
+    # The register cannot be stored, and an option's payload is a position a
+    # program would otherwise keep one in. The accumulator's payload is probed
+    # above; this is the register's.
+    ("hold a register in an option payload",
+     "let o = Some(flint_rt_volatile_u64(67108864));",
      "refused"),
     ("name a register at an address the program computed",
      "fn pick(): int { return 67108864; }\n"

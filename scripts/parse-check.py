@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Stress the expression parser: depth, length, and adversarial input.
 
 Two constructs here recurse per unit of input. `tokenize` recurses once per

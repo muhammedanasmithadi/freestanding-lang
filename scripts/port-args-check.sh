@@ -133,6 +133,11 @@ else
     if ! command -v ld >/dev/null 2>&1; then printf 'ld is not on PATH. '
     fi
     printf '\n'
+    # The guest half is the half that matters -- a claim that holds on the host
+    # and not on the machine with no operating system is exactly the bug this
+    # gate exists to catch -- so a machine that cannot run it reports a skip
+    # rather than a pass.
+    exit 2
 fi
 
 printf '\n== summary\n'

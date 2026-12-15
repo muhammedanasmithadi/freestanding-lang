@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Battle test 6: the printer over the whole corpus, and purity.
 
 Three claims, each checked over every program in the corpus rather than over the

@@ -11,9 +11,17 @@
 # the interpretation says it prints.
 #
 # Two generators run. The statement one covers loops, records, arrays,
-# strings, `match`, asserts, and the order things are evaluated in. The
-# expression one covers arithmetic trees with traps in every corner, and the
-# two of them find different things.
+# strings, `match`, asserts, the accumulator and its one-owner backstop, and
+# the order things are evaluated in. The expression one covers arithmetic trees
+# with traps in every corner, and the two of them find different things.
+#
+# The device register is deliberately not generated. A register read is a
+# guest-only behaviour, so a hosted build answers with the device's own trap
+# and a generated program would compare that trap against the same trap without
+# ever reaching the load. The register's fuzz-equivalent is
+# scripts/safety-audit-check.py, which classifies every refusal, and
+# scripts/device-volatile-check.sh, which boots the program on a guest and reads
+# the two answers back.
 #
 # The seeds are fixed, so a failure is the same failure on the next run and
 # can be read. A wider sweep is the same command with other seeds and more

@@ -59,8 +59,12 @@ report ok "the program runs on the host"
 
 step "check 3: the same program boots on a guest with no operating system"
 if [ ! -e /dev/kvm ] || ! command -v as >/dev/null 2>&1 || ! command -v ld >/dev/null 2>&1; then
+    # A skipped check is not a passed check. Exiting zero here would let the
+    # gate print "all checks pass" on a machine that never booted the program,
+    # which is the one outcome the reader relies on it not to produce. Two is
+    # this suite's code for "this machine cannot run it".
     echo "Skipped, because no guest can run here"
-    exit 0
+    exit 2
 fi
 ./target/debug/flintc --emit "$PROGRAM" -o "$WORK/combined.s" 2>"$WORK/emit.err" \
     && as --64 "$WORK/combined.s" -o "$WORK/combined.o" 2>"$WORK/as.err" \

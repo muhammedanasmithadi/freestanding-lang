@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The device address, spelled three times, agreeing.
 
 One program may reach hardware through exactly one address, and three crates

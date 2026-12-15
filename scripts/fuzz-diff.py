@@ -20,9 +20,11 @@ bounds are all read where they are written.
 
 Every program also carries the language features whose edges are easy to miss:
 a terminating `while`, finite floats and float traps, a bounded recursive user
-function, a `let Some` on both paths, a record spread, a descending `for`, and
-type aliases. The Python side models each one from the language's rules rather
-than from the compiler's output.
+function, a `let Some` on both paths, a record spread, a descending `for`, an
+accumulator built through a small recursion and frozen into an ordinary block,
+and the second hand-off of one accumulator down two paths, which is the one
+read the checker accepts and the runtime has to stop. The Python side models
+each one from the language's rules rather than from the compiler's output.
 """
 import math
 import os
@@ -62,6 +64,7 @@ FLOAT_DIFF_TRAP = "flint: a float difference left the finite numbers"
 FLOAT_PRODUCT_TRAP = "flint: a float product left the finite numbers"
 FLOAT_QUOTIENT_TRAP = "flint: a float quotient left the finite numbers"
 FLOAT_COMPARE_TRAP = "flint: comparing a float that does not exist"
+TRANSIENT_TRAP = "flint: the accumulator was already handed on"
 FLOAT_TRAP_LABELS = [
     (DIV_ZERO, "division_by_zero"),
     (FLOAT_SUM_TRAP, "sum"),
@@ -83,6 +86,13 @@ SMALL = [0, 1, 2, 3, 7, 10, 100, -1, -5, 1000, 65536]
 EDGES = [I64_MIN, I64_MIN + 1, -1, 0, 1, I64_MAX - 1, I64_MAX, 2 ** 31, -(2 ** 31), -(2 ** 31) - 1]
 WORDS = ["alpha", "beta", "", "a", "zz", "Ana"]
 FLOAT_LITS = ["0.25", "0.5", "1.0", "1.5", "2.25", "3.75", "10.0", "-0.5", "-1.25"]
+# The sizes an accumulator is built with. The first capacity is four words, so
+# these are the empty accumulator, the one that fits it exactly, the one that
+# makes the next push widen, and two further doublings. A build is a recursion
+# and one frame is a few dozen bytes, so the sizes stay small on purpose: the
+# wall an accumulator opens is gated by scripts/arena-check.py, and the bytes a
+# build costs are gated by the runtime's own tests.
+ACCUMULATOR_SIZES = [0, 1, 2, 4, 5, 9, 17, 33]
 
 
 def trunc_div(a, b):
@@ -105,6 +115,65 @@ def float_text(value):
     whole, fraction = divmod(digits, 1_000_000)
     sign = "-" if negative else ""
     return "%s%d.%06d" % (sign, whole, fraction)
+
+
+# ------------------------------------------------------- the one-owner accumulator
+
+# The three states one cell can be in. A push answers a new cell and leaves the
+# one it was given spent, a freeze shares the elements with an ordinary block,
+# and a read of a cell that was already handed on is the trap the runtime
+# answers with. The model holds the same rule, so a program that slips a second
+# name past the checker is read the same way here as it is run there.
+LIVE = "live"
+SPENT = "spent"
+FROZEN = "frozen"
+
+
+class Accumulator:
+    """One accumulator under construction, and the one-owner rule it answers to.
+
+    A push answers a new cell holding one more element and spends the cell it
+    was given, which is what stops a second hand-off from writing into another
+    owner's elements. A freeze answers an ordinary block sharing the elements,
+    because the cell it consumed is spent and nothing can write them again.
+    """
+
+    def __init__(self):
+        self.elements = []
+        self.state = LIVE
+
+    def push(self, value):
+        if self.state != LIVE:
+            return Trap(TRANSIENT_TRAP, "accumulator")
+        grown = Accumulator()
+        grown.elements = self.elements + [value]
+        self.state = SPENT
+        return grown
+
+    def freeze(self):
+        if self.state != LIVE:
+            return Trap(TRANSIENT_TRAP, "accumulator")
+        self.state = FROZEN
+        return list(self.elements)
+
+
+def acc_build(count):
+    """The block the build freezes, walked the way the program walks it.
+
+    The recursion hands every cell on exactly once, so no cell is read twice
+    and a build that respects the rule reaches its freeze. The sizes a program
+    is generated with cross the first capacity doublings and include the empty
+    accumulator, so every length a build can answer is one a read can aim at.
+    """
+    cell = Accumulator()
+    index = 0
+    while index < count:
+        grown = cell.push(index)
+        if is_trap(grown):
+            return grown
+        cell = grown
+        index += 1
+    return cell.freeze()
 
 
 # ---------------------------------------------------------------- generation
@@ -457,6 +526,29 @@ def gen_features(rng, counter):
                        ("field", ("var", base_name), "right")))
     features.append("spread")
 
+    # An accumulator is built by a small recursion and frozen into an ordinary
+    # block. Every cell is handed on exactly once on the way down, so the build
+    # respects the one-owner rule, and the reads that follow name the elements
+    # the pushes put in: the length the freeze answered, the first, and the
+    # last.
+    #
+    # The frozen block is deliberately not left in scope for the ordinary
+    # statements. Measured, leaving it there takes the float traps the gate
+    # saw from 66 to 50 and the programs that reach their own last statement
+    # from 117 to 39, because one more small block in scope is one more block
+    # the index reads aim past the end of. The block reads the ordinary
+    # statements make are the same emitter path either way -- the index check
+    # loads the length from the pair and never folds it -- so nothing is lost
+    # by reading this one here instead.
+    acc_name = binding_name()
+    acc_size = rng.choice(ACCUMULATOR_SIZES)
+    statements.append(("letarr", acc_name, ("accbuild", acc_size)))
+    statements.append(("showacc", label_name(), "len", acc_name))
+    if acc_size > 0:
+        statements.append(("showacc", label_name(), "at", acc_name, 0))
+        statements.append(("showacc", label_name(), "at", acc_name, acc_size - 1))
+    features.append("accumulator")
+
     # A finite float, its printed form, and an ordered comparison.
     float_name = binding_name()
     statements.append(("letfloat", float_name,
@@ -497,6 +589,26 @@ def gen_features(rng, counter):
         else:
             node = ("fbin", "/", ("fltlit", "1e300"), ("fltlit", "1e-300"))
         trap_statements.append(("showf", label_name(), node))
+
+    # The runtime's backstop for the one-owner rule, reached only when the
+    # statements before it did not trap first. The checker is deliberately not
+    # path sensitive: what one arm of an `if` spends the other did not, and the
+    # snapshot comes back after the two arms, so a program that hands the same
+    # accumulator on inside one arm and again after them is a program the
+    # checker accepts. Two shapes, because the two states a cell can be left in
+    # are the two ways to arrive at the second hand-off.
+    if rng.random() < 0.5:
+        names = [binding_name() for _ in range(4)]
+        trap_statements.append(("aliashand", rng.choice(["push", "freeze"]),
+                                rng.choice(SMALL), names))
+
+    # The boundary of the block the freeze answered: one past the last element
+    # the pushes put in. The index check reads the length from the pair rather
+    # than folding it, so a frozen block is the one block a program reads whose
+    # length the emitter could not know. It comes after the second hand-off,
+    # because that trap is the one nothing else in the gate catches.
+    if rng.random() < 0.5:
+        trap_statements.append(("accpast", label_name(), acc_name, acc_size))
 
     return statements, scope, trap_statements, features
 
@@ -572,6 +684,11 @@ def render(node, scope):
         fields = ", ".join("%s: %s" % (name, render(value, scope))
                            for name, value in node[1])
         return "{ %s, ..%s }" % (fields, render(node[2], scope))
+    if kind == "accbuild":
+        # The shape the SPEC and the design examples use: the accumulator
+        # travels as a parameter, a push spends it and answers a fuller one,
+        # and the bottom of the recursion freezes what it holds.
+        return "acc_build(%d, 0, flint_rt_transient_new())" % node[1]
     raise AssertionError("unknown node %r" % (kind,))
 
 
@@ -607,6 +724,19 @@ def render_statements(statements, scope, indent):
         elif kind == "showf":
             lines.append('%sshow_f("%s", %s);' % (pad, statement[1],
                                                   render(statement[2], scope)))
+        elif kind == "showacc":
+            # A read of the block the freeze answered. The length is the number
+            # of pushes the build made and not a capacity, so a freeze that
+            # answered a wider block than it filled is a disagreement here.
+            if statement[2] == "len":
+                lines.append('%sshow("%s", flint_rt_block_len(%s));'
+                             % (pad, statement[1], statement[3]))
+            else:
+                lines.append('%sshow("%s", (%s)[%d]);'
+                             % (pad, statement[1], statement[3], statement[4]))
+        elif kind == "accpast":
+            lines.append('%sshow("%s", (%s)[%d]);'
+                         % (pad, statement[1], statement[2], statement[3]))
         elif kind == "say":
             lines.append("%ssay(%s);" % (pad, render(statement[1], scope)))
         elif kind == "assert":
@@ -620,6 +750,37 @@ def render_statements(statements, scope, indent):
                 render(statement[3], scope)))
             lines.extend(body)
             lines.append("%s}" % pad)
+        elif kind == "aliashand":
+            # One accumulator, one `if` whose taken arm hands it on, and a
+            # second hand-off after the two arms. The condition is a comparison
+            # of two literals rather than a folded true, so the branch is still
+            # a branch the emitter has to emit.
+            shape, value = statement[1], statement[2]
+            cell, arm, frozen, again = statement[3]
+            lines.append("%slet %s: transient(int) = flint_rt_transient_new();"
+                         % (pad, cell))
+            lines.append("%sif (0 <= 1) {" % pad)
+            if shape == "push":
+                lines.append("%s    let %s: transient(int) = "
+                             "flint_rt_transient_push(%s, %d);"
+                             % (pad, arm, cell, value))
+                lines.append("%s    let %s: [int] = flint_rt_transient_freeze(%s);"
+                             % (pad, frozen, arm))
+                lines.append('%s    show("alias_len", flint_rt_block_len(%s));'
+                             % (pad, frozen))
+                lines.append('%s    show("alias_first", (%s)[0]);' % (pad, frozen))
+            else:
+                lines.append("%s    let %s: [int] = flint_rt_transient_freeze(%s);"
+                             % (pad, frozen, cell))
+                lines.append('%s    show("alias_len", flint_rt_block_len(%s));'
+                             % (pad, frozen))
+            lines.append("%s} else {" % pad)
+            lines.append('%s    show("alias_len", 0);' % pad)
+            lines.append("%s};" % pad)
+            lines.append("%slet %s = flint_rt_transient_push(%s, 7);"
+                         % (pad, again, cell))
+            lines.append('%sshow("alias_after", flint_rt_block_len('
+                         "flint_rt_transient_freeze(%s)));" % (pad, again))
     return lines
 
 
@@ -668,6 +829,17 @@ def source_of(statements, scope):
     out.append("        return 1;")
     out.append("    };")
     out.append("    return recur_n * recur(recur_n - 1);")
+    out.append("}")
+    # The accumulator, in the shape the SPEC and the design examples use: it
+    # travels as a parameter, a push spends it and answers a fuller one, and
+    # the bottom of the recursion freezes what it holds into an ordinary block.
+    # The bound is written `n <= i` so the emitter has to compare two values
+    # that are both live parameters of the frame it is in.
+    out.append("fn acc_build(n: int, i: int, acc: transient(int)): [int] {")
+    out.append("    if (n <= i) {")
+    out.append("        return flint_rt_transient_freeze(acc);")
+    out.append("    };")
+    out.append("    return acc_build(n, i + 1, flint_rt_transient_push(acc, i));")
     out.append("}")
     # The payload is bound after the guard. The absent path returns without
     # naming it.
@@ -931,6 +1103,11 @@ def ev(node, env, out):
                 return value
             record[name] = value
         return record
+    if kind == "accbuild":
+        # The recursion the generator writes is a loop in Python, because the
+        # elements it freezes are the indices in the order they were pushed and
+        # the one-owner rule is respected on every step down.
+        return acc_build(node[1])
     raise AssertionError("unknown node %r" % (kind,))
 
 
@@ -978,6 +1155,25 @@ def run_statements(statements, env, out):
             if is_trap(value):
                 return value
             out.append("%s=%s" % (statement[1], float_text(value)))
+        elif kind == "showacc":
+            block = env[statement[3]]
+            if statement[2] == "len":
+                out.append("%s=%d" % (statement[1], len(block)))
+                continue
+            at = statement[4]
+            # One past the end is the boundary the generated boundary read aims
+            # at, and it is a trap rather than a zero.
+            if at < 0 or at >= len(block):
+                return Trap(OUT_OF_RANGE)
+            out.append("%s=%d" % (statement[1], block[at]))
+        elif kind == "accpast":
+            # One past the last element the pushes put in. The block the
+            # freeze answered holds exactly that many, so this is the
+            # index-out-of-range trap and not a read of a spare word.
+            block = env[statement[2]]
+            if statement[3] >= len(block):
+                return Trap(OUT_OF_RANGE, "accumulator_boundary")
+            out.append("%s=%d" % (statement[1], block[statement[3]]))
         elif kind == "say":
             value = ev(statement[1], env, out)
             if is_trap(value):
@@ -1004,6 +1200,28 @@ def run_statements(statements, env, out):
                 if trap is not None:
                     return trap
                 counter += 1
+        elif kind == "aliashand":
+            # The one-owner rule, driven into the state the checker cannot see.
+            # The taken arm spends the cell it was given, and the read after
+            # the two arms is a second hand-off, so the trap the runtime
+            # answers with is the answer and nothing after it prints.
+            shape, value = statement[1], statement[2]
+            cell = Accumulator()
+            if shape == "push":
+                grown = cell.push(value)
+                if is_trap(grown):
+                    return grown
+                frozen = grown.freeze()
+                if is_trap(frozen):
+                    return frozen
+                out.append("alias_len=%d" % len(frozen))
+                out.append("alias_first=%d" % frozen[0])
+            else:
+                frozen = cell.freeze()
+                if is_trap(frozen):
+                    return frozen
+                out.append("alias_len=%d" % len(frozen))
+            return cell.push(7)
     return None
 
 
@@ -1042,6 +1260,10 @@ def main():
     traps = 0
     float_traps_seen = 0
     float_traps_generated = 0
+    alias_traps_generated = 0
+    alias_traps_seen = 0
+    boundary_traps_generated = 0
+    boundary_traps_seen = 0
     float_trap_counts = {label: 0 for _, label in FLOAT_TRAP_LABELS}
     feature_counts = {}
     with tempfile.TemporaryDirectory() as workdir:
@@ -1053,7 +1275,14 @@ def main():
             ordinary, scope = gen_statements(rng, rng.randrange(3, 8),
                                              feature_scope, 3, counter)
             statements = feature_statements + ordinary + trap_statements
-            float_traps_generated += len(trap_statements)
+            float_traps_generated += sum(
+                1 for s in trap_statements if s[0] == "showf")
+            alias_traps_generated += sum(
+                1 for s in trap_statements if s[0] == "aliashand")
+            # A boundary read is a read one past the block the freeze answered,
+            # and it is the one selected trap that is not a hand-off.
+            boundary_traps_generated += sum(
+                1 for s in trap_statements if s[0] == "accpast")
             for name in features:
                 feature_counts[name] = feature_counts.get(name, 0) + 1
             names = {name: name for name, _, _ in scope}
@@ -1080,6 +1309,10 @@ def main():
                         if want_trap.message == message:
                             float_trap_counts[label] += 1
                             break
+                elif want_trap.origin == "accumulator":
+                    alias_traps_seen += 1
+                elif want_trap.origin == "accumulator_boundary":
+                    boundary_traps_seen += 1
     print("programs=%d traps_expected_and_seen=%d failures=%d"
           % (count, traps, len(failures)))
     print("float_traps_generated=%d float_traps_expected_and_seen=%d"
@@ -1087,10 +1320,14 @@ def main():
     print("float_trap_messages=" + ",".join(
         "%s:%d" % (label, float_trap_counts[label])
         for _, label in FLOAT_TRAP_LABELS))
+    print("alias_traps_generated=%d alias_traps_expected_and_seen=%d"
+          % (alias_traps_generated, alias_traps_seen))
+    print("boundary_traps_generated=%d boundary_traps_expected_and_seen=%d"
+          % (boundary_traps_generated, boundary_traps_seen))
     print("feature_programs=" + ",".join(
         "%s:%d" % (name, feature_counts.get(name, 0))
         for name in ["while", "floats", "recursion", "let_some", "spread",
-                     "descending_for", "type_aliases"]))
+                     "descending_for", "accumulator", "type_aliases"]))
     for seed, why, src in failures[:3]:
         print("\n=== seed %d: %s" % (seed, why))
         print(src)

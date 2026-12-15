@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The repository root holds only what the repository says it holds.
 
 A file in the root that git does not track is either a mistake or pollution
