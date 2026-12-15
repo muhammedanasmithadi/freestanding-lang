@@ -1028,8 +1028,13 @@ pub unsafe extern "C" fn flint_rt_str_join(
     for index in 0..count {
         // SAFETY: every element names a readable string pair.
         let piece = unsafe { *(base.add(index * 8) as *const *const u8) };
+        // The pair's second word is the piece's length, so the whole word is
+        // read. One byte of it is the length's low byte, which stops agreeing
+        // with the length as soon as a piece runs past two hundred and fifty-six
+        // bytes, and a total summed from low bytes hands the joined bytes a
+        // block too small to hold them while the copy walks the whole length.
         // SAFETY: the pair names two readable words.
-        let piece_len = unsafe { *piece.add(8) } as usize;
+        let piece_len = unsafe { *(piece.add(8) as *const usize) };
         total += piece_len;
         if index + 1 < count {
             total += seplen;
@@ -2240,11 +2245,28 @@ mod tests {
         let count = unsafe { *(block.add(8) as *const usize) };
         assert_eq!(count, 3);
         for index in 0..count {
+            // SAFETY: the block holds one more word than `index`, and that word
+            // names the pair which carries the piece.
             let piece = unsafe { *(base.add(index * 8) as *const *const u8) };
-            let len = unsafe { *piece.add(8) as usize };
-            let bytes = unsafe { core::slice::from_raw_parts(*piece as *const u8, len) };
+            // A pair holds the base of its bytes in its first word and its
+            // length in its second, so each of the two is read as a whole word.
+            // Reading one byte of the first word answers the low byte of an
+            // address, which is a null pointer whenever the block begins at an
+            // offset that is a multiple of two hundred and fifty-six. That null
+            // is a claim about how the pair was read, not about the arena.
+            // SAFETY: the pair names two readable words.
+            let piece_bytes = unsafe { *(piece as *const *const u8) };
+            let len = unsafe { *(piece.add(8) as *const usize) };
+            // SAFETY: `piece_bytes` names `len` readable bytes inside the arena.
+            let bytes = unsafe { core::slice::from_raw_parts(piece_bytes, len) };
             assert_eq!(len, 1, "piece {index} has the wrong length");
-            assert!(!bytes.is_empty(), "piece {index} has no bytes");
+            // The separator sits at every second offset, so the byte a piece
+            // names is the one beside it.
+            assert_eq!(
+                bytes,
+                &text[index * 2..index * 2 + 1],
+                "piece {index} names the wrong byte"
+            );
         }
     }
 
@@ -2270,6 +2292,37 @@ mod tests {
         let len = unsafe { *(joined.add(8) as *const usize) };
         let bytes = unsafe { core::slice::from_raw_parts(*(joined as *const *const u8), len) };
         assert_eq!(bytes, b"a-b-c");
+    }
+
+    #[test]
+    fn joining_a_block_with_a_piece_longer_than_a_byte_joins_every_byte() {
+        let _guard = ARENA_LOCK.lock().expect("the arena lock is free");
+
+        // A piece of three hundred bytes, because a length outgrows the byte
+        // that carries its low bits, and a join that sums those low bits hands
+        // the joined bytes a block too small to hold them.
+        let long = [b'x'; 300];
+        let mut text = b"short,".to_vec();
+        text.extend_from_slice(&long);
+        text.extend_from_slice(b",tail");
+        let comma = b",";
+        // SAFETY: the slices name readable bytes.
+        let block =
+            unsafe { flint_rt_str_split(text.as_ptr(), text.len(), comma.as_ptr(), comma.len()) };
+        // SAFETY: the block pair names two readable words.
+        let count = unsafe { *(block.add(8) as *const usize) };
+        assert_eq!(count, 3);
+        let dash = b"-";
+        // SAFETY: the block names three readable string pairs.
+        let joined = unsafe { flint_rt_str_join(block, dash.as_ptr(), dash.len()) };
+        // SAFETY: the answer names two readable words.
+        let len = unsafe { *(joined.add(8) as *const usize) };
+        // SAFETY: the answer names `len` readable bytes inside the arena.
+        let bytes = unsafe { core::slice::from_raw_parts(*(joined as *const *const u8), len) };
+        let mut expected = b"short-".to_vec();
+        expected.extend_from_slice(&long);
+        expected.extend_from_slice(b"-tail");
+        assert_eq!(bytes, expected.as_slice());
     }
 
     #[test]
