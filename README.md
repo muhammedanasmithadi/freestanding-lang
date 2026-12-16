@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 134 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 135 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -485,7 +485,7 @@ record it rebuilds, and the language has no assignment to spare the typing.
 
 ## The ports
 
-Four programs are gated against the TypeScript originals they port, and each
+Five programs are gated against the TypeScript originals they port, and each
 oracle runs on the machine that owns the original rather than being stored here.
 
 | Port | Original | Cases | Gate |
@@ -494,6 +494,12 @@ oracle runs on the machine that owns the original rather than being stored here.
 | `examples/ported/args.fl` | `letterpress/src/args.ts`, the CLI parser | 61 | `scripts/port-args-check.sh` |
 | `examples/ported/normalize.fl` | `phonescout/src/core/normalize.ts` | 25 | `scripts/port-normalize-check.sh` |
 | `examples/ported/soc.fl` | `phonescout/src/knowledge/soc.ts` | 26 | `scripts/port-soc-check.sh` |
+| `examples/ported/extract.fl` | `phonescout/src/core/extract.ts` | 29 | `scripts/port-extract-check.sh` |
+
+Every one of them also answers on the machine with no operating system, and
+every answer is compared, not sampled. `normalize.fl` is the one whose guest
+comparison is not yet gated, and that is stated rather than hidden: its 25 lines
+agree with the original on the host, and the guest half is not yet covered.
 
 ## The port
 
@@ -619,7 +625,7 @@ measured. Both run on the host and boot on the guest.
 
 ## The ports
 
-Three programs written elsewhere, rewritten in Flint, each gated against the
+Five programs written elsewhere, rewritten in Flint, each gated against the
 original's own answers:
 
 | Port | Original | Gate | Cases |
@@ -627,6 +633,8 @@ original's own answers:
 | `examples/ported/gstin.fl` | the GSTIN validator | `port-check.sh` | 18 |
 | `examples/ported/args.fl` | the CLI argument parser | `port-args-check.sh` | 61 |
 | `examples/ported/normalize.fl` | parts of the listing normalizer | `port-normalize-check.sh` | 25 |
+| `examples/ported/soc.fl` | the system-on-chip knowledge base | `port-soc-check.sh` | 26 |
+| `examples/ported/extract.fl` | the model-listing extractor | `port-extract-check.sh` | 29 |
 
 The third one is the honest report. It covers what the language's absences leave
 standing, and it names what they take away:
