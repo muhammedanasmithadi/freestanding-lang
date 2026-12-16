@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 135 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 136 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -497,9 +497,9 @@ oracle runs on the machine that owns the original rather than being stored here.
 | `examples/ported/extract.fl` | `phonescout/src/core/extract.ts` | 29 | `scripts/port-extract-check.sh` |
 
 Every one of them also answers on the machine with no operating system, and
-every answer is compared, not sampled. `normalize.fl` is the one whose guest
-comparison is not yet gated, and that is stated rather than hidden: its 25 lines
-agree with the original on the host, and the guest half is not yet covered.
+every answer is compared, not sampled. `normalize.fl`'s guest comparison was the
+last one missing, and `scripts/port-normalize-check.sh` now boots it and diffs
+the guest against both the host and the original.
 
 ## The port
 

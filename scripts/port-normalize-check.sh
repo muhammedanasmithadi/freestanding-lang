@@ -105,6 +105,46 @@ else
     diff -u "$WORK/ts.out" "$WORK/flint.out" | sed 's/^/     /' | head -20
 fi
 
+step "check 4b: the port prints the same bytes on the machine with no OS"
+# Every other port has this comparison and this one did not, so a guest-only
+# regression would have passed every gate. The three outputs are compared --
+# the original's, the host's, and the guest's -- and any pair that disagrees is
+# a failure rather than a note.
+./target/debug/flintc examples/ported/normalize.fl --emit -o "$WORK/normalize.s" 2>"$WORK/emit.err" || {
+    report bad "the port does not lower"
+    sed 's/^/     /' "$WORK/emit.err" | head -6
+    exit 1
+}
+as --64 "$WORK/normalize.s" -o "$WORK/normalize.o" 2>"$WORK/as.err" || {
+    report bad "the port does not assemble"
+    sed 's/^/     /' "$WORK/as.err" | head -6
+    exit 1
+}
+ld -e _start --static -o "$WORK/normalize.elf" "$WORK/normalize.o" \
+    target/x86_64-unknown-none/release/libflint_rt.a 2>"$WORK/ld.err" || {
+    report bad "the port does not link"
+    sed 's/^/     /' "$WORK/ld.err" | head -6
+    exit 1
+}
+./target/debug/flint-kvm "$WORK/normalize.elf" >"$WORK/guest.out" 2>"$WORK/guest.err" </dev/null
+guest_status=$?
+if [ "$guest_status" != 0 ]; then
+    report bad "the guest exits $guest_status"
+    sed 's/^/     /' "$WORK/guest.err" | head -6
+    exit 1
+fi
+if ! cmp -s "$WORK/ts.out" "$WORK/guest.out"; then
+    report bad "the guest prints different bytes than the original"
+    diff -u "$WORK/ts.out" "$WORK/guest.out" | sed 's/^/     /' | head -12
+    exit 1
+fi
+if ! cmp -s "$WORK/flint.out" "$WORK/guest.out"; then
+    report bad "the guest prints different bytes than the host"
+    diff -u "$WORK/flint.out" "$WORK/guest.out" | sed 's/^/     /' | head -12
+    exit 1
+fi
+report ok "the guest prints the same bytes as the host and as the original"
+
 step "check 5: what the port does not cover is named"
 MISSING=(
   "floating point: money, percentage, and rating are real numbers, and a word holds an integer"
