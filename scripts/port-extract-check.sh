@@ -104,6 +104,38 @@ open(sys.argv[3], "w").write("\n".join(spec) + "\n")
 PY
 report ok "the port prints one spec line per case"
 
+step "check 3b: the four string fields agree with the original, and not only the spec row"
+# The oracle prints four string fields and then the eighteen spec fields. The
+# port prints the four on their own lines and the eighteen joined. Comparing
+# only the eighteen meant the four string fields were never compared at all,
+# and a brand that was wrong on five of the twenty-nine cases still reported
+# "every field agrees with the original".
+python3 - "$WORK/oracle" "$WORK/host" <<'PY' || exit 1
+import sys
+oracle_lines = open(sys.argv[1]).read().rstrip("\n").split("\n")
+host_lines = [l for l in open(sys.argv[2]).read().split("\n")]
+while host_lines and host_lines[-1] == "":
+    host_lines.pop()
+NAMES = ["brand", "qualifiers", "model key", "clean model name"]
+bad = 0
+for index, want_row in enumerate(oracle_lines, start=1):
+    at = (index - 1) * 5
+    want = want_row.split("\t")[:4]
+    have = host_lines[at:at + 4]
+    if len(have) != 4:
+        print(f"FAIL {index}: four string fields wanted, {len(have)} answered")
+        bad += 1
+        continue
+    for name, w, h in zip(NAMES, want, have):
+        if w != h:
+            print(f"FAIL {index}: {name} -- the original says {w!r}, the port says {h!r}")
+            bad += 1
+if bad:
+    raise SystemExit(1)
+print(f"all {len(oracle_lines)} cases agree on the four string fields")
+PY
+report ok "the four string fields agree with the original on every case"
+
 step "check 4: the port agrees with the original, field by field"
 python3 - "$WORK/oracle" "$WORK/specs" <<'PY'
 import sys

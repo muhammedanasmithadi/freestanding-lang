@@ -310,8 +310,12 @@ fn detect_brand(s: string): string {
     if (ai_plus(s) == 1) {
         return "Ai+";
     };
-    return "";
+    return "-";
 }
+// The original's `detectBrand` returns null here, and its `text()` prints
+// `-` for a missing value. An empty string is a different answer to print:
+// it is how the port reads "nothing named this" rather than how the
+// original spells "there is no brand". The bytes must agree.
 // Two more readers over a byte string, which the qualifier and model-key passes
 // share. They sit here rather than with the scanner because a boundary and a
 // whole word are what the brand scan needed, and a prefix and a plain text match

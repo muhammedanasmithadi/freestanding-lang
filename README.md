@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 133 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 134 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -91,9 +91,9 @@ runtime, and the x86-64 code generator.
 ```
 flint-lexer     ~655 lines   tokens with position and named errors
 flint-syntax    ~2177 lines  AST, parser, and canonical printer
-flint-check     ~3062 lines  type universe, diagnostic codes, checker
-flint-rt        ~3025 lines  arena, serial console, guest entry point, C ABI bridge
-flint-codegen   ~5242 lines  x86-64 emitter, record layouts, codegen errors
+flint-check     ~3235 lines  type universe, diagnostic codes, checker
+flint-rt        ~3078 lines  arena, serial console, guest entry point, C ABI bridge
+flint-codegen   ~5254 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~772 lines   driver, plus CLI integration tests
 ```
 
