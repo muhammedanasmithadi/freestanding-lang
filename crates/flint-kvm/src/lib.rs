@@ -170,6 +170,15 @@ pub fn run_image_fed(path: &Path, deadline_ms: u64, input: Vec<u8>) -> Result<Ru
                 // Flint's own status rather than as its own error, because the
                 // program is what a caller runs and 134 is what Flint says a
                 // trap is.
+                //
+                // Measured reachability, not assumed: an address inside the
+                // device page but outside this one is a silent zero page on
+                // this kernel, not an MMIO exit, so this branch is not reached
+                // by any program a checked compiler could emit. It is kept as
+                // the backstop rather than as a claim about what happens, and
+                // the guarantee that matters is the one the checker carries:
+                // an address outside the approved list is refused at compile
+                // time and never reaches a guest.
                 return Ok(Run {
                     bytes: output.bytes,
                     status: Some(FLINT_TRAP_STATUS),

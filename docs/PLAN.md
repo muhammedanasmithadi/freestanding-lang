@@ -195,5 +195,14 @@ These are named so nobody has to find them by reading the code.
   134 rather than with a default, and a guest reads and writes the emulated
   register: `scripts/device-volatile-check.sh` boots the same program on both
   and compares what each one says.
+
+  The loader also carries a backstop for a device it does not model, reported
+  as Flint's own trap status rather than the loader's error. That path is
+  measured unreachable: an address inside the device page but outside the one
+  register is a silent zero page on this kernel rather than an MMIO exit, so
+  no program a checked compiler can emit reaches it. The guarantee that
+  matters is the checker's, and it is the one every probe above proves: an
+  address outside the approved list is refused at compile time and never
+  reaches a guest.
 - **A sixth port.** The ports are what find the bugs the unit tests certify
   green.
