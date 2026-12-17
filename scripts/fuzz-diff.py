@@ -22,7 +22,8 @@ Every program also carries the language features whose edges are easy to miss:
 a terminating `while`, finite floats and float traps, a bounded recursive user
 function, a `let Some` on both paths, a record spread, a descending `for`, an
 accumulator built through a small recursion and frozen into an ordinary block,
-and the second hand-off of one accumulator down two paths, which is the one
+a block of strings joined into one with two pieces past 256 bytes — the length
+the old join read as a byte — and the second hand-off of one accumulator down two paths, which is the one
 read the checker accepts and the runtime has to stop. The Python side models
 each one from the language's rules rather than from the compiler's output.
 """
@@ -85,6 +86,13 @@ OPT = "opt"
 SMALL = [0, 1, 2, 3, 7, 10, 100, -1, -5, 1000, 65536]
 EDGES = [I64_MIN, I64_MIN + 1, -1, 0, 1, I64_MAX - 1, I64_MAX, 2 ** 31, -(2 ** 31), -(2 ** 31) - 1]
 WORDS = ["alpha", "beta", "", "a", "zz", "Ana"]
+# Strings past 256 bytes. The length of a Flint string is a word, but the
+# join that builds one from a block of pieces once read each piece's length
+# as a byte, so a 320-byte piece joined to a 320-byte piece produced a
+# 641-byte answer inside a 129-byte block. Nothing below 256 can reach that
+# path, so a quarter of the literals are big enough to force a multi-byte
+# length through every string operation the generator can reach.
+BIG_WORDS = ["a" * 257, "b" * 300, "Ana" * 120, "zz" * 200]
 FLOAT_LITS = ["0.25", "0.5", "1.0", "1.5", "2.25", "3.75", "10.0", "-0.5", "-1.25"]
 # The sizes an accumulator is built with. The first capacity is four words, so
 # these are the empty accumulator, the one that fits it exactly, the one that
@@ -345,6 +353,8 @@ def gen_str(rng, depth, scope):
         choices += ["cat"]
     kind = rng.choice(choices)
     if kind == "lit":
+        if rng.random() < 0.25:
+            return ("strlit", rng.choice(BIG_WORDS))
         return ("strlit", rng.choice(WORDS))
     if kind == "var":
         return ("var", strs[rng.randrange(len(strs))])
@@ -353,6 +363,11 @@ def gen_str(rng, depth, scope):
 
 def gen_arr(rng, depth, scope):
     count = rng.randrange(4)
+    if rng.random() < 0.08:
+        # A block past one byte of length, rare enough to keep programs small.
+        # The block machinery reads a word here, but nothing else in the
+        # corpus covers a length the small blocks cannot carry.
+        count = 256 + rng.randrange(64)
     return ("arr", [gen_int(rng, max(0, depth - 1), scope) for _ in range(count)])
 
 
@@ -602,6 +617,13 @@ def gen_features(rng, counter):
         trap_statements.append(("aliashand", rng.choice(["push", "freeze"]),
                                 rng.choice(SMALL), names))
 
+    # A block of strings joined into one, with two pieces past 256 bytes.
+    # This is the path a join walks when a piece's length no longer fits in a
+    # byte, which is where the length word the join reads crosses its first
+    # carry. The ordinary literals never reach it.
+    statements.append(("bigjoin", rng.choice(BIG_WORDS), rng.choice(BIG_WORDS)))
+    features.append("join")
+
     # The boundary of the block the freeze answered: one past the last element
     # the pushes put in. The index check reads the length from the pair rather
     # than folding it, so a frozen block is the one block a program reads whose
@@ -737,6 +759,11 @@ def render_statements(statements, scope, indent):
         elif kind == "accpast":
             lines.append('%sshow("%s", (%s)[%d]);'
                          % (pad, statement[1], statement[2], statement[3]))
+        elif kind == "bigjoin":
+            lines.append('%slet bigj0 = "%s";' % (pad, statement[1]))
+            lines.append('%slet bigj1 = "%s";' % (pad, statement[2]))
+            lines.append('%slet bigjblock: [string] = [bigj0, bigj1, "tail"];' % pad)
+            lines.append('%ssay(flint_rt_str_join(bigjblock, ","));' % pad)
         elif kind == "say":
             lines.append("%ssay(%s);" % (pad, render(statement[1], scope)))
         elif kind == "assert":
@@ -847,6 +874,9 @@ def source_of(statements, scope):
     out.append("    let Some(read_some_payload) = read_some_value else { return 0 - 1; };")
     out.append("    return read_some_payload;")
     out.append("}")
+    # The join the bigjoin statement calls. An empty body binds the runtime
+    # symbol, exactly as the ports declare it.
+    out.append("fn flint_rt_str_join(b: [string], t: string): string {}")
     out.append("fn main(): unit {")
     out.extend(render_statements(statements, scope, 4))
     out.append("}")
@@ -1179,6 +1209,11 @@ def run_statements(statements, env, out):
             if is_trap(value):
                 return value
             out.append(value)
+        elif kind == "bigjoin":
+            # The join the runtime answers with: the pieces in order with the
+            # separator between, which for two pieces is first, gap, second,
+            # then the literal tail piece.
+            out.append(statement[1] + "," + statement[2] + ",tail")
         elif kind == "assert":
             value = ev(statement[1], env, out)
             if is_trap(value):
@@ -1327,7 +1362,7 @@ def main():
     print("feature_programs=" + ",".join(
         "%s:%d" % (name, feature_counts.get(name, 0))
         for name in ["while", "floats", "recursion", "let_some", "spread",
-                     "descending_for", "accumulator", "type_aliases"]))
+                     "descending_for", "accumulator", "join", "type_aliases"]))
     for seed, why, src in failures[:3]:
         print("\n=== seed %d: %s" % (seed, why))
         print(src)
