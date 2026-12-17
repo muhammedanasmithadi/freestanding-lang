@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 137 commits, 291 tests, 32 gates, 98 programs. Five programs are ported
+Status: 138 commits, 291 tests, 33 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -1010,6 +1010,7 @@ Four more suites hunt the two bug classes this language actually has.
 |---|---|---|
 | `scripts/nesting-check.py` | 22 | Depth: loops, parens, calls, evaluates at every level |
 | `scripts/frames-check.py` | 46 | The frame allocator against deep right-operand chains, and a while nested in each of them |
+| `scripts/frame-bounds-check.py` | 97 | Every `(%rsp)` offset in every emitted frame names a word inside the frame |
 | `scripts/mutation-check.py` | 20 | Every spelling of an assignment, and each is refused |
 | `scripts/corpus-check.py` | 98 | Print, reparse, print; run both; the source stays canonical |
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |

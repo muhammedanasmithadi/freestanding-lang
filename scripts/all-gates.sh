@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every gate, one at a time, each reported by its own name.
 #
-#   scripts/all-gates.sh                    run all 32 gates
+#   scripts/all-gates.sh                    run all 33 gates
 #   scripts/all-gates.sh boot-check.sh ...  run only the named gates
 #   scripts/all-gates.sh --list             print the gates and run nothing
 #
@@ -26,7 +26,7 @@
 # A gate that answers 2 is neither a pass nor a failure. Those gates say so
 # themselves: 2 means this machine cannot run the gate -- `/dev/kvm` is absent, a
 # tool is not on PATH, the TypeScript original lives in a sibling repository that
-# is not on this disk. Counting a 2 as a pass would let "32 gates pass" be true on
+# is not on this disk. Counting a 2 as a pass would let "33 gates pass" be true on
 # a machine that ran 20 of them, so the summary carries three counts and a skip
 # is never read as a pass. A skip does not fail the run; a failure does.
 #

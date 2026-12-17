@@ -1413,12 +1413,20 @@ fn need_expr(inlinable: &HashMap<String, usize>, program: &Program, expr: &Expr)
             .max(need_expr(inlinable, program, lhs))
             .max(1 + need_expr(inlinable, program, rhs)),
         // The block base waits in one word while the field values evaluate.
-        Expr::Record { fields, .. } => {
-            1 + fields
+        // A spread's base evaluates one depth up with the fields, and its
+        // scratch sits above the block word the same way theirs does, so it
+        // is charged the same. Leaving it out undersized the frame by the
+        // base's own need, which showed as a write below `%rsp`.
+        Expr::Record { fields, spread, .. } => {
+            let field_need = fields
                 .iter()
                 .map(|field| need_expr(inlinable, program, &field.value))
                 .max()
-                .unwrap_or(0)
+                .unwrap_or(0);
+            let spread_need = spread
+                .as_deref()
+                .map_or(0, |base| need_expr(inlinable, program, base));
+            1 + field_need.max(spread_need)
         }
         // One block is built from its elements: the block pointer waits in one
         // word while each element evaluates, and the pair that carries the
@@ -1482,8 +1490,11 @@ fn need_block(inlinable: &HashMap<String, usize>, program: &Program, stmts: &[St
                 .as_ref()
                 .map_or(0, |v| need_expr(inlinable, program, v)),
             Stmt::Expr(expr) => need_expr(inlinable, program, expr),
+            // The condition runs one depth up from the word the message
+            // waits in, so it is charged a word more than its own need.
             Stmt::Assert { cond, message, .. } => {
-                need_expr(inlinable, program, cond).max(need_expr(inlinable, program, message))
+                need_expr(inlinable, program, message)
+                    .max(1 + need_expr(inlinable, program, cond))
             }
             Stmt::Use { .. } => 0,
             Stmt::TypeAlias { .. } => 0,
@@ -1494,9 +1505,12 @@ fn need_block(inlinable: &HashMap<String, usize>, program: &Program, stmts: &[St
             // counted from two words up. Counting the cursor alone left the
             // frame one word short of the body's own scratch, and the body
             // wrote onto the first local of the frame.
-            Stmt::For { from, to, body, .. } => 2
-                .max(need_expr(inlinable, program, to))
-                .max(1 + need_expr(inlinable, program, from))
+            // The lower bound runs at this depth and the upper one one depth
+            // up, so the upper one is charged a word more. The lower one is
+            // charged only its own need; charging it one more over-allocated
+            // every loop by a word.
+            Stmt::For { from, to, body, .. } => need_expr(inlinable, program, from)
+                .max(1 + need_expr(inlinable, program, to))
                 .max(2 + need_expr(inlinable, program, body)),
             // Nothing parks between passes: the limit has no slot because the
             // condition is read fresh each pass, and the counter has no slot
@@ -1508,10 +1522,12 @@ fn need_block(inlinable: &HashMap<String, usize>, program: &Program, stmts: &[St
                 .max(need_expr(inlinable, program, cond))
                 .max(1 + need_expr(inlinable, program, body)),
             // The option waits in one word, and the else block runs above it.
+            // The initializer runs one depth up from the word the option
+            // waits in, so it is charged a word more than its own need.
             Stmt::LetSome {
                 init, otherwise, ..
             } => 1
-                .max(need_expr(inlinable, program, init))
+                .max(1 + need_expr(inlinable, program, init))
                 .max(1 + need_block(inlinable, program, otherwise)),
         })
         .max()
