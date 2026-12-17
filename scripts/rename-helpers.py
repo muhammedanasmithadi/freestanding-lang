@@ -16,6 +16,9 @@ files, ports carry gates, and the stress programs carry the guest comparison,
 so a rename that changes a byte is caught by a gate rather than by reading.
 """
 import pathlib
+import tempfile
+
+probe_path = pathlib.Path(tempfile.gettempdir()) / "rename-helpers-probe.fl"
 import re
 import subprocess
 import sys
@@ -82,7 +85,7 @@ def main():
         new_text = swap(text, old, new)
         before = run(path)
         after_source = path.with_name(".rename.fl") if apply else path
-        (after_source if apply else pathlib.Path("/tmp/opencode/probe.fl")).write_text(
+        (after_source if apply else probe_path).write_text(
             new_text
         )
         after = run(after_source)
@@ -102,7 +105,7 @@ def main():
             pathlib.Path(after_source).unlink(missing_ok=True)
             touched += 1
         else:
-            pathlib.Path("/tmp/opencode/probe.fl").unlink(missing_ok=True)
+            probe_path.unlink(missing_ok=True)
     print()
     for path in WORDS:
         text = path.read_text()

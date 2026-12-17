@@ -12,14 +12,17 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-if ! bash scripts/build-guest-archive.sh >/dev/null 2>/tmp/opencode/sc.err; then
+SC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/scheduler-check.XXXXXX")
+trap 'rm -rf "$SC_TMP"' EXIT
+
+if ! bash scripts/build-guest-archive.sh >/dev/null 2>"$SC_TMP/sc.err"; then
     echo "FAIL the guest archive did not build"
-    sed 's/^/     /' /tmp/opencode/sc.err | head -4
+    sed 's/^/     /' "$SC_TMP/sc.err" | head -4
     exit 1
 fi
-if ! cargo build -q -p flintc -p flint-kvm 2>/tmp/opencode/sc2.err; then
+if ! cargo build -q -p flintc -p flint-kvm 2>"$SC_TMP/sc2.err"; then
     echo "FAIL the driver did not build"
-    sed 's/^/     /' /tmp/opencode/sc2.err | head -4
+    sed 's/^/     /' "$SC_TMP/sc2.err" | head -4
     exit 1
 fi
 

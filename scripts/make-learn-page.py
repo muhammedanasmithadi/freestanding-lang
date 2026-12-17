@@ -1,6 +1,8 @@
 import html
+import os
 import pathlib
 import re
+import tempfile
 
 flint = (pathlib.Path(__file__).resolve().parent.parent / "examples" / "stress" / "learn.fl").read_text()
 
@@ -175,8 +177,8 @@ flint
 
 page = page.replace("__BODY__", body)
 root = pathlib.Path(__file__).resolve().parent.parent
-out = pathlib.Path("/tmp/opencode/learn-flint.html")
+out = pathlib.Path(tempfile.gettempdir()) / "learn-flint.html"
 out.write_text(page)
 counts = {c: page.count(f'class="{c}"') for c in ("comment", "str", "num", "kw", "typ", "call", "var")}
-print("wrote /tmp/opencode/learn-flint.html")
+print(f"wrote {out}")
 print("spans:", counts)
