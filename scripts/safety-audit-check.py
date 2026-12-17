@@ -124,7 +124,7 @@ PROBES = [
     ("exhaust the arena by building enough values",
      'fn grow(n: int, acc: [int]): [int] { if n == 0 { return acc; };\n'
      '  return grow(n - 1, flint_rt_block_append(acc, n)); }\n'
-     'let xs = grow(600, []);',
+     'let xs = grow(800, []);',
      "trap"),
     ("wrap two integers that must not wrap",
      'let a = 3037000500; let b = flint_rt_wrap_mul(a, a);',

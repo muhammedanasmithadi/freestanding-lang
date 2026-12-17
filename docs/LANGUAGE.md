@@ -807,7 +807,7 @@ E_CODEGEN_UNKNOWN_NAME            E_CODEGEN_UNKNOWN_BRIDGE
 
 ## Memory, as the language shows it
 
-One arena, one MiB, static memory. A record is an allocation. A string literal
+One arena, two MiB, static memory. A record is an allocation. A string literal
 is not, because it points into read-only memory. Values are immutable, so no
 reference cycle can exist, which is why there is no collector and no reference
 count. Freeing is dropping the arena, and nothing drops it while the program

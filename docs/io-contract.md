@@ -32,7 +32,7 @@ guest that hangs is indistinguishable from a guest that computes forever.
 
 ## Memory
 
-The guest runs in one arena, 1 MiB by default, over static memory. There is no
+The guest runs in one arena, 2 MiB by default, over static memory. There is no
 heap allocator and no second arena. A value lives until the arena resets, and
 nothing resets it while the program runs.
 

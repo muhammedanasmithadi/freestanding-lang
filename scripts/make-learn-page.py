@@ -137,7 +137,7 @@ page = """<!DOCTYPE html>
 
 <div class="lede">
   <p>Flint looks like TypeScript and behaves like neither it nor Rust. It compiles to
-  <b>freestanding x86-64 machine code</b>: no operating system, no libc, one megabyte
+  <b>freestanding x86-64 machine code</b>: no operating system, no libc, two megabytes
   of static memory, no garbage collector.</p>
   <p>Seven rules do most of the work. Values are immutable, so there is no assignment and
   a record that changes is a new record. Every condition is a bool, so there is no

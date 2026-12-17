@@ -2,10 +2,12 @@
 """The arena wall, measured and gated.
 
 A block built one element at a time is rebuilt at every step, so building one of
-`n` elements allocates `1 + 2 + ... + n` words. With one MiB of arena the sum
-crosses the ceiling between 500 and 600 elements, which means **a program cannot
-build a list of 600 items.** That is not a constant factor and not a performance
-note; it is the largest list the language can hold.
+`n` elements allocates `1 + 2 + ... + n` words. With a two MiB arena the sum
+crosses the ceiling at 722, which means **a program cannot build a list of 722
+items by appending.** That is not a constant factor and not a performance note;
+it is the largest list the append build can hold. One MiB was the size before
+2026-12-17; the wall it held then sat between 500 and 600, and the arena grew
+because `extract.fl` peaked at 1,029,528 bytes, 98.2% of one MiB.
 
 The evidence for that shape is Erlang's efficiency guide, whose DO/DON'T examples
 are all loop-accumulator functions and which says outright that `++` *"copies its
@@ -36,8 +38,8 @@ The hatch is the counted-loop accumulator: a capacity-carrying block a program
 pushes into and freezes. The wall moves because an accumulator widens by
 doubling instead of rebuilding, so the bytes it costs are one cell per push, one
 buffer per doubling, and the pair the freeze answers. Measured, a build of 600
-costs 35,600 bytes of the megabyte, and a build of 1000 costs 48,400, where
-`block_append` cannot reach 600 at all.
+costs 35,600 bytes of the two megabytes, and a build of 1000 costs 48,400,
+where `block_append` cannot pass 721 at all.
 
 Exit codes
   0  the wall stands where it is measured to, and append still answers a new block
@@ -52,19 +54,21 @@ D = pathlib.Path(__file__).resolve().parent.parent
 DRIVER = D / "target" / "debug" / "flintc"
 
 # A block built by append. The second argument is what it must answer.
+# The 721/722 pair is the measured wall in the two MiB arena.
 CASES = [
     (200, "ok"),
     (400, "ok"),
     (500, "ok"),
-    (600, "trapped"),
+    (721, "ok"),
+    (722, "trapped"),
     (800, "trapped"),
     (1000, "trapped"),
 ]
 
-# The same sizes, built with the accumulator the hatch opens. The ordinary
-# append cannot hold 600, so every size here is one the append refuses. The
-# ceiling here is the guest stack rather than the arena, because a build is a
-# recursion and one frame is a few dozen bytes of the quarter megabyte.
+# The same sizes, built with the accumulator the hatch opens. The wall is the
+# append path's, and the accumulator walks past it; the ceiling here is the
+# guest stack rather than the arena, because a build is a recursion and one
+# frame is a few dozen bytes of the quarter megabyte.
 ACCUMULATOR_CASES = [(600, "ok"), (1000, "ok"), (2000, "ok")]
 
 PROGRAM = """
@@ -183,7 +187,7 @@ def main() -> int:
             built += 1
         else:
             bad.append((size, f"the accumulator should answer {size}, and gave exit {code} {out.strip()[:40]}"))
-    print(f"built by accumulator: {built} sizes answer, where append cannot hold 600")
+    print(f"built by accumulator: {built} sizes answer, where append cannot hold 722")
 
     code, out, err = run(UNTOUCHED, work, "untouched.fl")
     if code == 0 and out.rstrip("\n") == UNTOUCHED_WANT:
@@ -198,8 +202,8 @@ def main() -> int:
         print("the arena wall is not where it is measured to be, which means")
         print("either the arena grew or block_append stopped copying")
         return 1
-    print(f"the wall stands: a block built one element at a time holds 500 and")
-    print("cannot hold 600, and append still answers a new block")
+    print(f"the wall stands: a block built one element at a time holds 721 and")
+    print("cannot hold 722, and append still answers a new block")
     print("the hatch holds: the same build by accumulator answers 600, 1000, and")
     print("2000, because it widens by doubling instead of rebuilding")
     return 0

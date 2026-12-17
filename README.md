@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 138 commits, 291 tests, 33 gates, 98 programs. Five programs are ported
+Status: 140 commits, 292 tests, 33 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -78,7 +78,7 @@ See `docs/memory-models.md` for the measured behavior of each model.
 | Compiler structure | chibicc structure, rewritten | Its x86-64 code generator is the part worth reusing. Its C grammar is not. |
 | Host language | Rust | Already installed. Memory safety while the compiler itself is written. |
 | Memory model | Arena allocation, immutable values | No cycles are possible, so no collector and no reference counting are needed at all. |
-| Mutation | One counted-loop accumulator, and no assignment | The measured wall is 500 items: `block_append` answers a new block, so building `n` elements allocates `1 + 2 + ... + n` words. A capacity-carrying accumulator is Clojure's `transient` shape, and one owner freezes it into an ordinary block. |
+| Mutation | One counted-loop accumulator, and no assignment | The measured wall is 722 items: `block_append` answers a new block, so building `n` elements allocates `1 + 2 + ... + n` words. A capacity-carrying accumulator is Clojure's `transient` shape, and one owner freezes it into an ordinary block. |
 | Raw memory | A guest-only typed volatile word at an approved address | The port bridge reaches port-mapped devices and not a memory-mapped register. One allowlisted 64-bit MMIO register leaves a physical address un-nameable by the program. |
 | Syntax | TypeScript-like | Familiar tokens, sound semantics, and the shape names its meaning. |
 | Bare-metal test rig | KVM loader reading the guest serial port | `/dev/kvm` is available, so QEMU is not needed. |
@@ -97,7 +97,7 @@ flint-codegen   ~5254 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~772 lines   driver, plus CLI integration tests
 ```
 
-291 tests pass, `cargo clippy --workspace --all-targets` answers with nothing at
+292 tests pass, `cargo clippy --workspace --all-targets` answers with nothing at
 all -- zero warnings, not a clean exit code over eight of them -- and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
@@ -956,10 +956,10 @@ elements.
 
 The wall this opens was measured before it was opened. `block_append` answers a
 new block, so building `n` elements one at a time allocates `1 + 2 + ... + n`
-words and the arena runs out between 500 and 600. An accumulator carries a
-capacity, so a push that fits writes into the buffer it already has and one that
-does not takes a buffer of twice the capacity and copies. A build of 600 costs
-35,600 bytes of the megabyte, where the append build cannot reach 600 at all.
+words and the arena runs out at 722. An accumulator carries a capacity, so
+a push that fits writes into the buffer it already has and one that does
+not takes a buffer of twice the capacity and copies. A build of 600 costs
+35,600 bytes of the two megabytes, where the append build traps at 722.
 
 ## The door into hardware
 
@@ -1016,7 +1016,7 @@ Four more suites hunt the two bug classes this language actually has.
 | `scripts/parse-check.py` | 37 | The expression parser's ceiling, and 21 adversarial inputs |
 | `scripts/modules-check.py` | 27 | The `use` graph: cycles, missing files, duplicates, the diamond, and the order a used file's declarations arrive in |
 | `scripts/safety-audit-check.py` | 56 | Every escape the language forbids, each classified refused, trapped, or silent |
-| `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 500 and cannot hold 600, and the accumulator holds what it cannot |
+| `scripts/arena-check.py` | 10 | The measured wall: a block built one element at a time holds 721 and cannot hold 722, and the accumulator holds what append cannot |
 | `scripts/spec-check.py` | 29 | Every example in `docs/SPEC.md`, executed against the compiler |
 | `scripts/docs-check.py` | 13 | The countable claims in the policy documents, counted from the repository |
 | `scripts/device-port-check.sh` | 2 | A Flint program that programs the 8250 itself and writes `Hi` through port 1016, booted by the debug loader and by the release one |

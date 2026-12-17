@@ -254,6 +254,19 @@ fn the_guest_arena_has_the_declared_size() {
 }
 
 #[test]
+fn the_guest_arena_covers_twice_the_measured_corpus_peak() {
+    // examples/ported/extract.fl peaked at 1,029,528 bytes under the one MiB
+    // arena on 2026-12-17 — 98.2% of it, leaving nineteen kilobytes. The arena
+    // doubled that day. This pins the floor so the headroom cannot silently
+    // regress below twice the peak the corpus was measured at.
+    const CORPUS_PEAK: usize = 1_029_528;
+    assert!(
+        GUEST_ARENA_BYTES >= 2 * CORPUS_PEAK,
+        "the guest arena must hold at least twice the measured corpus peak, holds {GUEST_ARENA_BYTES}"
+    );
+}
+
+#[test]
 fn the_guest_arena_honors_a_page_aligned_request() {
     let _guard = GUEST_ARENA_LOCK.lock().expect("the lock is never poisoned");
     let guest = flint_rt::arena::arena();

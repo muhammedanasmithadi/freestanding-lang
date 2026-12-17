@@ -40,7 +40,7 @@ recognise. Five ports exist, and a sixth port is still open.
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 291 workspace tests, 33 gates | done |
+| 2 | Type checker, negative table | 292 workspace tests, 33 gates | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
@@ -168,9 +168,9 @@ These are named so nobody has to find them by reading the code.
   runtime twice traps with `flint: the accumulator was already handed on` and
   status 134.
 
-  Measured: `scripts/arena-check.py` proves the wall for the append build (500
-  answers, 600 traps) and the same sizes through the accumulator (600, 1000, and
-  2000 answer). A build of 600 costs 35,600 bytes of the megabyte -- one cell of
+  Measured: `scripts/arena-check.py` proves the wall for the append build (721
+  answers, 722 traps, two MiB arena) and the same sizes through the accumulator (600, 1000, and
+  2000 answer). A build of 600 costs 35,600 bytes of the arena -- one cell of
   thirty-two bytes, 600 of them for the pushes, the buffers the doublings
   allocated, and the pair the freeze answers -- and a build of 1000 costs 48,400.
   `scripts/matrix-check.sh` grew from 156 to 210 pairs, all 54 of the new ones

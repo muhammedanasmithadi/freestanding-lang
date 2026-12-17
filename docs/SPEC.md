@@ -229,10 +229,10 @@ dropping the arena, and nothing drops it while the program runs.
 
 **The consequence, measured.** `block_append` answers a new block, so building a
 block of `n` elements one at a time allocates `1 + 2 + ... + n` words. The sum
-crosses the arena's ceiling between 500 and 600, and `scripts/arena-check.py`
-gates both halves of that: 500 answers and 600 traps. A program cannot build a
-list of 600 items. That is not a performance note; it is the largest list the
-language holds.
+crosses the arena's ceiling at 722, and `scripts/arena-check.py` gates both
+halves of that: 721 answers and 722 traps (the arena is two MiB; when it was one
+MiB the wall sat between 500 and 600). That is not a performance note; it is the
+largest list the language holds.
 
 The reason a mutating push does not fix it is also measured: a block's values are
 bump-allocated with exactly `count` words, so there is no spare word to write
@@ -244,7 +244,7 @@ words - the elements, the length, the capacity, and the state - and a push that
 fits in the capacity shares the buffer, so the bytes a build costs are one cell
 per push, one buffer per doubling, and the pair the freeze answers.
 `scripts/arena-check.py` measures both halves against the same sizes: the append
-build holds 500 and traps at 600, and the accumulator build answers 600, 1000,
+build holds 721 and traps at 722, and the accumulator build answers 600, 1000,
 and 2000. A freeze shares the elements rather than copying them, because the
 cell it consumed is spent and nothing can write them again.
 
@@ -343,11 +343,12 @@ bcd
 abcdef
 ```
 
-### Example 3.4 — an accumulator builds a block the wall used to refuse
+### Example 3.4 — an accumulator builds a block without paying for every copy
 
-The measured wall is between 500 and 600 elements for a block built one at a
-time, because every step answers a new block and copies the old one. The build
-below answers six hundred, because the accumulator widens instead of rebuilding.
+The measured wall is at 722 elements for a block built one at a time,
+because every step answers a new block and copies the old one; the hundred
+before the wall cost a quadratic's worth of copies. The build below reaches
+any size linearly, because the accumulator widens instead of rebuilding.
 
 ```flint
 fn flint_rt_put_byte(b: int): unit {}
