@@ -791,17 +791,6 @@ pub unsafe extern "C" fn flint_rt_str_index_of(
     if blen > alen {
         return -1;
     }
-    if blen == 1 {
-        // A one-byte needle needs no table: scan for the single byte.
-        let mut start = 0;
-        while start < alen {
-            if *a.add(start) == *b {
-                return start as i64;
-            }
-            start += 1;
-        }
-        return -1;
-    }
     // SAFETY: every index below is inside `alen`.
     unsafe {
         for start in 0..=(alen - blen) {
@@ -821,7 +810,6 @@ pub unsafe extern "C" fn flint_rt_str_index_of(
     }
     -1
 }
-
 /// Whether the bytes of `b` appear anywhere inside `a`.
 ///
 /// # Safety
