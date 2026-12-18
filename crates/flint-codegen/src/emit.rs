@@ -482,6 +482,10 @@ struct Walk {
     parks: usize,
     parks_used: bool,
     parks_approved: bool,
+    /// How many times this body parked during the dry run. A park only pays
+    /// when it executes often enough to amortize the push/pop of %r15, so a
+    /// body with too few static park sites keeps frame words instead.
+    static_parks: usize,
 }
 
 struct Emitter<'a> {
@@ -545,6 +549,10 @@ struct Emitter<'a> {
     /// when the body contains a loop, so cold straight-line functions keep the
     /// frame words and pay no save/restore.
     parks_approved: bool,
+    /// How many static park sites this body has. A park only pays when it
+    /// executes often enough to amortize the push/pop of %r15, so a body with
+    /// too few static park sites keeps frame words instead.
+    static_parks: usize,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -580,6 +588,7 @@ impl<'a> Emitter<'a> {
             parks: 0,
             parks_used: false,
             parks_approved: false,
+            static_parks: 0,
             global_count: 0,
             globals_text: String::new(),
         }
@@ -816,6 +825,7 @@ impl<'a> Emitter<'a> {
             parks: self.parks,
             parks_used: self.parks_used,
             parks_approved: self.parks_approved,
+            static_parks: self.static_parks,
         }
     }
 
@@ -839,6 +849,7 @@ impl<'a> Emitter<'a> {
         self.parks = walk.parks;
         self.parks_used = walk.parks_used;
         self.parks_approved = walk.parks_approved;
+        self.static_parks = walk.static_parks;
     }
 
     /// The frame a body needs, in bytes, and whether it parks a left operand.
@@ -863,16 +874,19 @@ impl<'a> Emitter<'a> {
         let walk = self.take_walk();
         self.parks = 0;
         self.parks_used = false;
+        self.static_parks = 0;
         // The dry run must park freely to discover whether the body would park;
         // the loop test below decides whether to keep the park for real.
         self.parks_approved = true;
         let _ = self.expr(body, ty, 0);
         let needed = self.slots;
         let parks = self.parks_used;
+        let static_parks = self.static_parks;
         self.put_walk(walk);
-        // A park only pays when the body loops or recurses; cold straight-line
-        // functions keep frame words and pay no save/restore.
-        let parks_approved = parks && body_has_loop(body, self_name);
+        // A park only pays when the body loops or recurses and has enough
+        // static park sites to amortize the push/pop of %r15. Cold straight-line
+        // functions and functions with only one parking site keep frame words.
+        let parks_approved = parks && body_has_loop(body, self_name) && static_parks >= 2;
         (frame_bytes(needed, self.temps), parks, parks_approved)
     }
 
@@ -886,12 +900,14 @@ impl<'a> Emitter<'a> {
         let walk = self.take_walk();
         self.parks = 0;
         self.parks_used = false;
+        self.static_parks = 0;
         self.parks_approved = true;
         let _ = self.stmts(stmts, 0);
         let needed = self.slots;
         let parks = self.parks_used;
+        let static_parks = self.static_parks;
         self.put_walk(walk);
-        let parks_approved = parks && body_has_stmts_loop(stmts, self_name);
+        let parks_approved = parks && body_has_stmts_loop(stmts, self_name) && static_parks >= 2;
         (frame_bytes(needed, self.temps), parks, parks_approved)
     }
 
@@ -3251,6 +3267,7 @@ impl Emitter<'_> {
             let _ = self.expr(rhs, None, depth + 1);
             self.parks -= 1;
             self.parks_used = true;
+            self.static_parks += 1;
             true
         } else {
             let _ = self.expr(lhs, None, depth);

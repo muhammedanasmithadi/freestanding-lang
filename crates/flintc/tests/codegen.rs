@@ -209,6 +209,7 @@ fn a_function_that_parks_a_left_operand_restores_the_register_on_every_exit() {
          \x20   };\n\
          \x20   for i in 0..1 {\n\
          \x20       let x = flint_rt_str_len(s) + 1;\n\
+         \x20       let y = flint_rt_str_len(s) + 2;\n\
          \x20   };\n\
          \x20   return 5;\n\
          }\n\
@@ -247,10 +248,10 @@ fn a_function_that_parks_a_left_operand_restores_the_register_on_every_exit() {
     // The operation reads the register it parked the left operand in, so the
     // frame does not hold a copy of either operand.
     let parked = count_of(&body, "movq %rax, %r15");
-    assert_eq!(parked, 1, "one park in `f`: {body}");
+    assert_eq!(parked, 2, "two parks in `f`: {body}");
     assert!(
         body.contains("addq %rax, %r15"),
-        "the addition runs in place on the parked word: {body}"
+        "the additions run in place on the parked word: {body}"
     );
     assert!(
         !body.contains("movq %r15, 0(%rsp)"),
