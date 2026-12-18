@@ -3742,6 +3742,12 @@ impl Emitter<'_> {
         // read off the arguments' types, so it is worked out before any of them
         // is evaluated.
         let symbol = self.direct_symbol(callee);
+        // Inline flint_rt_str_len(s): the answer is *(s_pair + 8), i.e. movq 8(%rax), %rax.
+        if symbol.as_deref() == Some("flint_rt_str_len") && args.len() == 1 {
+            self.expr(&args[0], None, depth);
+            self.line("movq 8(%rax), %rax");
+            return Type::Int;
+        }
         let keyed = keyed_call(callee) && symbol.is_some();
         let key_at = if keyed { self.key_offset(args) } else { None };
         let ret = match self.signature(callee) {
