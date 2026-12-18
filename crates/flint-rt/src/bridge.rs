@@ -535,7 +535,7 @@ pub unsafe extern "C" fn flint_rt_str_cmp(
 ///
 /// # Safety
 ///
-///  names  writable bytes,  names  readable bytes, and
+/// `dst` names `count` writable bytes, `src` names `count` readable bytes, and
 /// the two ranges do not overlap.
 #[no_mangle]
 pub unsafe extern "C" fn flint_rt_copy_bytes(
