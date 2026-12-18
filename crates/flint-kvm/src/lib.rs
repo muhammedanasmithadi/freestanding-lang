@@ -341,7 +341,7 @@ impl Device {
         let path = b"/dev/kvm\0";
         // SAFETY: the path is a nul terminated array of bytes that lives as
         // long as the call.
-        let fd = unsafe { sys::open(path.as_ptr(), sys::O_RDWR, 0) };
+        let fd = unsafe { sys::open(path.as_ptr() as *const i8, sys::O_RDWR, 0) };
         if fd < 0 {
             return Err(format!(
                 "cannot open /dev/kvm (errno {}), so no guest can run",

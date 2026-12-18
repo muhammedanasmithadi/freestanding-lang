@@ -73,7 +73,7 @@ pub const CLOCK_MONOTONIC: i32 = 1;
 
 extern "C" {
     /// Open a device by path, at most with the two flags the loader passes.
-    pub fn open(path: *const u8, flags: i32, mode: i32) -> i32;
+    pub fn open(path: *const i8, flags: i32, ...) -> i32;
     /// Close a descriptor.
     pub fn close(fd: i32) -> i32;
     /// Map pages into this process.

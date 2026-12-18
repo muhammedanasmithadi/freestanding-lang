@@ -195,6 +195,16 @@ pub const RUNTIME: &[Runtime] = &[
         ret: "float",
     },
     Runtime {
+        symbol: "flint_rt_f_log",
+        params: &["float"],
+        ret: "float",
+    },
+    Runtime {
+        symbol: "flint_rt_f_log10",
+        params: &["float"],
+        ret: "float",
+    },
+    Runtime {
         symbol: "flint_rt_f_of_int",
         params: &["int"],
         ret: "float",

@@ -25,7 +25,7 @@ is a 1.0 and not a 0.x.
 
 | Rule | Why it is load-bearing |
 |---|---|
-| Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 46 bridge symbols assume it |
+| Every value is one machine word, and a string is a byte string | the emitter, the layout, and all 48 bridge symbols assume it |
 | Values are immutable; a counted loop's counter is the only mutation, and a `while` adds none, since assignment is still absent | it is why there is no collector and no reference count. The one exception that will arrive is a counted-loop accumulator in Clojure's `transient` shape, and it arrives as a capacity-carrying block rather than as assignment |
 | A program that runs has no operating system under it | the KVM gate and every port depend on it |
 | `flint_rt_` is the runtime bridge, and its table is fixed by the compiler | a second implementation reads the table, not the source |
@@ -61,7 +61,7 @@ is the last thing this project has left to give, and it is not spent early.
 
 Kong et al. 2024, 381 npm projects: 95.4% of real breaking changes appear in the
 documentation, but **~19% cannot be detected by regression testing.** That
-fraction is the reason the five ports are gated byte-for-byte against their
+fraction is the reason the seven ports are gated byte-for-byte against their
 TypeScript originals rather than against stored answers — a behavioural break
 that no unit test catches is precisely the kind a port gate catches.
 

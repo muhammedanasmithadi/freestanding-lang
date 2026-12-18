@@ -287,6 +287,20 @@ const BRIDGE: &[(&str, Bridge)] = &[
         },
     ),
     (
+        "flint_rt_f_log",
+        Bridge {
+            params: &["float"],
+            ret: "float",
+        },
+    ),
+    (
+        "flint_rt_f_log10",
+        Bridge {
+            params: &["float"],
+            ret: "float",
+        },
+    ),
+    (
         "flint_rt_flt",
         Bridge {
             params: &["float", "float"],

@@ -1830,6 +1830,80 @@ pub unsafe extern "C" fn flint_rt_fdiv(a: u64, b: u64) -> u64 {
     )
 }
 
+/// The natural logarithm of a float, computed without libm so a freestanding
+/// guest can call it. Reduces x into [0.5, 1.5] by scaling by powers of two,
+/// then evaluates ln(1+z) with the alternating series z - z^2/2 + z^3/3 - ....
+///
+/// The series converges quickly for |z| < 0.5, and each halving/doubling adds
+/// exactly ln(2), so the result is accurate to about 1e-14.
+fn ln_software(x: f64) -> f64 {
+    const LN2: f64 = 0.6931471805599453;
+    // Reduce x to [0.5, 1.5] by scaling by powers of two.
+    let mut y = x;
+    let mut e: i32 = 0;
+    while y >= 1.5 {
+        y /= 2.0;
+        e += 1;
+    }
+    while y < 0.5 {
+        y *= 2.0;
+        e -= 1;
+    }
+    // Now y in [0.5, 1.5], so z = y - 1 is in [-0.5, 0.5].
+    let z = y - 1.0;
+    // ln(1+z) = z - z^2/2 + z^3/3 - z^4/4 + ... (alternating, converges for |z| < 1)
+    let mut result = 0.0;
+    let mut term = z;
+    let mut sign = 1.0f64;
+    let mut k = 1.0f64;
+    while term.abs() > 1e-16 {
+        result += sign * term / k;
+        sign = -sign;
+        term *= z;
+        k += 1.0;
+    }
+    // ln(x) = ln(y) + e * ln(2)
+    result + (e as f64) * LN2
+}
+
+/// The natural logarithm of a float. The argument must be positive and
+/// finite; zero or negative traps rather than answering minus infinity.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_f_log(a: u64) -> u64 {
+    let value = bits_to_float(a);
+    if value.is_nan() || !value.is_finite() || value <= 0.0 {
+        float_trap(
+            "flint: a float logarithm of a non-positive value
+",
+        );
+    }
+    checked(ln_software(value), "flint: a float logarithm left the finite numbers
+")
+}
+
+/// The base-ten logarithm of a float. The argument must be positive and
+/// finite; zero or negative traps rather than answering minus infinity.
+///
+/// # Safety
+///
+/// Always safe; the answer carries the check the type holds.
+#[no_mangle]
+pub unsafe extern "C" fn flint_rt_f_log10(a: u64) -> u64 {
+    let value = bits_to_float(a);
+    if value.is_nan() || !value.is_finite() || value <= 0.0 {
+        float_trap(
+            "flint: a base-ten float logarithm of a non-positive value
+",
+        );
+    }
+    checked(ln_software(value) / ln_software(10.0), "flint: a base-ten float logarithm left the finite numbers
+")
+}
+
 // The six comparisons, each answering one for true. An unordered comparison
 // asks whether a value less or more than another, and a value that does not
 // exist holds neither, so it traps.

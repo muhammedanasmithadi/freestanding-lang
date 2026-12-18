@@ -1,0 +1,166 @@
+// A port of phonescout/src/core/scoring/blend.ts.
+//
+// The TypeScript is the authority. scripts/port-scoring-check.sh diffs this
+// against the original running under bun, one line per case, and a case the
+// two disagree on is a port that is wrong rather than a test that needs
+// updating.
+//
+// Ported functions (no sorting needed):
+//
+//   trustScore     - Bayesian shrinkage of a rating toward a prior mean
+//   computeConfidence - how much of a spec sheet is measured vs imputed
+//   computeDealScore - how honest a discount looks, vs segment median
+//   blendTotal     - weighted blend of spec, trust, value, deal
+//
+// Not ported: median and valueScore need sorting, which Flint does not have.
+//
+// Decisions worth recording:
+//
+// Every nullable field is Option(T). A rating that no buyer gave is None,
+// and trustScore answers None rather than inventing a number. The prior
+// mean is 45 and 500 reviews are needed before a rating counts fully,
+// exactly as the original specifies.
+
+use "../design/prelude.fl";
+type Offer = { price: int, mrp: Option(int), discountPct: Option(int) };
+type PriceHistory = { min: int, max: int, position: float, trend: string, runs: int };
+type RankIntent = { priorities: [string] };
+/// Clamp n into [lo, hi].
+
+fn clamp(n: float, lo: float, hi: float): float {
+    if (n < lo) {
+        return lo;
+    };
+    if (n > hi) {
+        return hi;
+    };
+    return n;
+}
+/// Bayesian shrinkage: blend the observed rating with the prior mean,
+/// weighted by review count against 500 prior reviews. Evidence grows
+/// with log10(count + 1), so a handful of reviews moves the answer only
+/// partway from the prior.
+
+fn trustScore(rating: Option(float), count: Option(int), priorMean: float): Option(float) {
+    if (rating == None) {
+        let absent: Option(float) = None;
+        return absent;
+    };
+    let r = match rating {
+        None => 0.0,
+        Some(v) => v
+    };
+    let v = match count {
+        None => 0,
+        Some(c) => c
+    };
+    let fv = flint_rt_f_of_int(v);
+    let fprior = flint_rt_f_of_int(500);
+    let blended = fv / (fv + fprior) * r + fprior / (fv + fprior) * priorMean;
+    let base = clamp((blended - 3.0) / 1.7 * 100.0, 0.0, 100.0);
+    let evidence = clamp(0.35 + flint_rt_f_log10(fv + 1.0) / 5.5, 0.35, 1.0);
+    return Some(clamp(45.0 + (base - 45.0) * evidence, 0.0, 100.0));
+}
+/// How much of a spec sheet is measured vs imputed, damped toward the floor
+/// as confidence falls. An imputed spec carries less weight than one a buyer
+/// or the knowledge base independently confirmed.
+
+fn computeConfidence(imputedWeight: float, specCompleteness: int, rating: Option(float), kbConfidence: string): float {
+    let fi = imputedWeight;
+    let fspec = flint_rt_f_of_int(specCompleteness);
+    let has_rating = if (rating == None) { 0.0 } else { 1.0 };
+    let bonus = if (kbConfidence == "high") { 10.0 } else if (kbConfidence == "medium") { 6.0 } else if (kbConfidence == "low") { 3.0 } else { 0.0 };
+    let raw = (1.0 - fi) * 60.0 + fspec * 20.0 + has_rating * 10.0 + bonus;
+    return clamp(raw, 0.0, 100.0) / 100.0;
+}
+/// Deal measures the offer, not the phone. An honest discount buys ranking
+/// points; an inflated MRP story does not. Competition between platforms and
+/// standing against the segment median adjust the score.
+
+fn computeDealScore(discountPct: Option(int), mrp: Option(int), offerCount: int, minOfferPrice: int, bestPrice: int, medPrice: Option(int)): int {
+    let deal = if (discountPct != None) {
+        let d = match discountPct {
+            None => 0,
+            Some(v) => v
+        };
+        let m = match mrp {
+            None => 0,
+            Some(v) => v
+        };
+        if (d > 55) { 44 } else {
+            let credible = if (d <= 40) { d } else {
+                let over = d - 40;
+                let cap = 40 - over * 2;
+                if (cap < 0) { 0 } else { cap }
+            };
+            50 + flint_rt_int_of_f(flint_rt_f_of_int(credible) * 0.6);
+        }
+    } else { 50 };
+    let with_spread = if (offerCount > 1) {
+        let spread = minOfferPrice - bestPrice;
+        let addition = if (spread > 0) {
+            let ratio = flint_rt_f_of_int(spread) / flint_rt_f_of_int(bestPrice) * 100.0;
+            if (ratio > 15.0) { 15 } else { flint_rt_int_of_f(ratio) }
+        } else { 0 };
+        deal + addition + 5;
+    } else { deal };
+    let below_market_adj = if (medPrice != None) { if (bestPrice < match medPrice {
+        None => 0,
+        Some(v) => v
+    }) { with_spread + 5 } else { with_spread } } else { with_spread };
+    return flint_rt_int_of_f(clamp(flint_rt_f_of_int(below_market_adj), 0.0, 100.0));
+}
+/// Weighted blend: spec carries most weight in a ceiling query, value most
+/// in a bargain query. Trust and deal are smaller shares either way.
+
+fn blendTotal(corroboratedSpec: float, trust: Option(float), valueScore: float, dealScore: int, bargain: bool): float {
+    let t = match trust {
+        None => 45.0,
+        Some(v) => v
+    };
+    if (bargain) {
+        return valueScore * 0.35 + corroboratedSpec * 0.3 + t * 0.2 + flint_rt_f_of_int(dealScore) * 0.15;
+    } else {
+        return corroboratedSpec * 0.6 + t * 0.25 + flint_rt_f_of_int(dealScore) * 0.15;
+    }
+}
+/// Test cases, one line per check.
+
+fn main(): unit {
+    show_f("trust|4.5|100|45", match trustScore(Some(4.5), Some(100), 45.0) {
+        None => -1.0,
+        Some(v) => v
+    });
+    show_f("trust|5.0|500|45", match trustScore(Some(5.0), Some(500), 45.0) {
+        None => -1.0,
+        Some(v) => v
+    });
+    show_f("trust|null|100|45", match trustScore(None, Some(100), 45.0) {
+        None => -1.0,
+        Some(v) => v
+    });
+    show_f("trust|3.0|1000|45", match trustScore(Some(3.0), Some(1000), 45.0) {
+        None => -1.0,
+        Some(v) => v
+    });
+    show_f("trust|5.0|null|45", match trustScore(Some(5.0), None, 45.0) {
+        None => -1.0,
+        Some(v) => v
+    });
+    show_f("conf|0.0|100|4.5|high", computeConfidence(0.0, 100, Some(4.5), "high"));
+    show_f("conf|1.0|0|none|none", computeConfidence(1.0, 0, None, "none"));
+    show_f("conf|0.5|50|null|medium", computeConfidence(0.5, 50, None, "medium"));
+    show("deal|20|1000|3|900|900|1000", computeDealScore(Some(20), Some(1000), 3, 900, 900, Some(1000)));
+    show("deal|60|1000|2|950|950|none", computeDealScore(Some(60), Some(1000), 2, 950, 950, None));
+    show("deal|null|null|1|100|100|none", computeDealScore(None, None, 1, 100, 100, None));
+    show("deal|30|2000|3|1400|1400|1500", computeDealScore(Some(30), Some(2000), 3, 1400, 1400, Some(1500)));
+    show_f("blend|ceiling|80|4.5|30|50|0", blendTotal(80.0, Some(4.5), 30.0, 50, false));
+    show_f("blend|bargain|70|null|90|40|1", blendTotal(70.0, None, 90.0, 40, true));
+    show_f("blend|ceiling|null|50|10|0", blendTotal(50.0, None, 10.0, 0, false));
+}
+// trustScore
+// computeConfidence
+// computeDealScore
+// blendTotal
+
+main();

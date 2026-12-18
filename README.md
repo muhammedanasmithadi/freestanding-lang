@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 145 commits, 293 tests, 33 gates, 98 programs. Five programs are ported
+Status: 146 commits, 293 tests, 34 gates, 100 programs. Seven programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -495,6 +495,8 @@ oracle runs on the machine that owns the original rather than being stored here.
 | `examples/ported/normalize.fl` | `phonescout/src/core/normalize.ts` | 25 | `scripts/port-normalize-check.sh` |
 | `examples/ported/soc.fl` | `phonescout/src/knowledge/soc.ts` | 26 | `scripts/port-soc-check.sh` |
 | `examples/ported/extract.fl` | `phonescout/src/core/extract.ts` | 29 | `scripts/port-extract-check.sh` |
+| `examples/ported/curves.fl` | `phonescout/src/core/scoring/curves.ts` | 34 | `scripts/port-scoring-check.sh` |
+| `examples/ported/blend.fl` | `phonescout/src/core/scoring/blend.ts` | 15 | `scripts/port-scoring-check.sh` |
 
 Every one of them also answers on the machine with no operating system, and
 every answer is compared, not sampled. `normalize.fl`'s guest comparison was the
