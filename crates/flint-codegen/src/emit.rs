@@ -467,6 +467,7 @@ struct Walk {
     globals_used: usize,
     parks: usize,
     parks_used: bool,
+    parks_approved: bool,
 }
 
 struct Emitter<'a> {
@@ -526,6 +527,10 @@ struct Emitter<'a> {
     /// Whether the function being written parks a left operand in a register,
     /// which is what makes that function save the register at its entry.
     parks_used: bool,
+    /// Whether the dry run approved parking for this function: a park only pays
+    /// when the body contains a loop, so cold straight-line functions keep the
+    /// frame words and pay no save/restore.
+    parks_approved: bool,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -560,6 +565,7 @@ impl<'a> Emitter<'a> {
             inline_end: None,
             parks: 0,
             parks_used: false,
+            parks_approved: false,
             global_count: 0,
             globals_text: String::new(),
         }
@@ -638,12 +644,16 @@ impl<'a> Emitter<'a> {
         self.slots = 0;
         self.temps = need_block(&self.inlinable, self.program, &self.program.stmts);
         self.frame_chain = program_needs_frame_chain(self.program);
-        let (frame, parks) = self.measure_stmts(&self.program.stmts);
+        let (frame, _parks, parks_approved) =
+            self.measure_stmts(&self.program.stmts, None);
         self.frame = frame;
         // The register is parked afresh in this body: the walk that measured the
         // frame may have parked in one, and this body is a different one.
         self.parks = 0;
-        self.parks_used = parks;
+        // parks_used starts false for the real emission; it becomes true only
+        // if parking actually happens, which requires parks_approved.
+        self.parks_used = false;
+        self.parks_approved = parks_approved;
         let saved = std::mem::take(&mut self.out);
         let ty = self.stmts(&self.program.stmts, 0);
         self.frame = frame;
@@ -670,7 +680,7 @@ impl<'a> Emitter<'a> {
         let frame = frame_bytes(self.slots, self.temps);
         self.frame = frame;
         let guard = self.label("stackguard");
-        let saved = self.parks_used;
+        let saved = self.parks_approved;
         if self.frame_chain {
             // The link is what a nested function walks to reach this frame, and
             // the push is what makes one. The saved register goes below the
@@ -712,16 +722,19 @@ impl<'a> Emitter<'a> {
 
     /// The tail of the function being written: the frame given back and the
     /// saved register read back into it, in that order.
+    ///
+    /// Uses parks_approved (not parks_used) so the epilogue agrees with the
+    /// prologue and every return: if any exit pops %r15, the prologue pushed it.
     fn epilogue(&self) -> String {
         let frame = self.frame;
         if self.frame_chain {
-            if self.parks_used {
+            if self.parks_approved {
                 return "    leave\n    popq %r15\n    ret\n".to_string();
             }
             return "    leave\n    ret\n".to_string();
         }
-        let reserved = frame + if self.parks_used { 2 * WORD } else { WORD };
-        if self.parks_used {
+        let reserved = frame + if self.parks_approved { 2 * WORD } else { WORD };
+        if self.parks_approved {
             return format!("    addq ${reserved}, %rsp\n    popq %r15\n    ret\n");
         }
         format!("    addq ${reserved}, %rsp\n    ret\n")
@@ -788,6 +801,7 @@ impl<'a> Emitter<'a> {
             globals_used: self.global_count,
             parks: self.parks,
             parks_used: self.parks_used,
+            parks_approved: self.parks_approved,
         }
     }
 
@@ -810,6 +824,7 @@ impl<'a> Emitter<'a> {
         self.global_count = walk.globals_used;
         self.parks = walk.parks;
         self.parks_used = walk.parks_used;
+        self.parks_approved = walk.parks_approved;
     }
 
     /// The frame a body needs, in bytes, and whether it parks a left operand.
@@ -825,28 +840,45 @@ impl<'a> Emitter<'a> {
     /// prologue that saves it is one instruction at the top of the function and
     /// not one per park. Every exit of a function that parks anywhere must
     /// restore it, so the answer is known before the body is written.
-    fn measure_frame(&mut self, body: &Expr, ty: Option<&Type>) -> (usize, bool) {
+    fn measure_frame(
+        &mut self,
+        body: &Expr,
+        ty: Option<&Type>,
+        self_name: Option<&str>,
+    ) -> (usize, bool, bool) {
         let walk = self.take_walk();
         self.parks = 0;
         self.parks_used = false;
+        // The dry run must park freely to discover whether the body would park;
+        // the loop test below decides whether to keep the park for real.
+        self.parks_approved = true;
         let _ = self.expr(body, ty, 0);
         let needed = self.slots;
         let parks = self.parks_used;
         self.put_walk(walk);
-        (frame_bytes(needed, self.temps), parks)
+        // A park only pays when the body loops or recurses; cold straight-line
+        // functions keep frame words and pay no save/restore.
+        let parks_approved = parks && body_has_loop(body, self_name);
+        (frame_bytes(needed, self.temps), parks, parks_approved)
     }
 
     /// The frame a list of statements needs, which is what a program at the top
     /// level is: its `let`s allocate words exactly as a function's body does.
-    fn measure_stmts(&mut self, stmts: &[Stmt]) -> (usize, bool) {
+    fn measure_stmts(
+        &mut self,
+        stmts: &[Stmt],
+        self_name: Option<&str>,
+    ) -> (usize, bool, bool) {
         let walk = self.take_walk();
         self.parks = 0;
         self.parks_used = false;
+        self.parks_approved = true;
         let _ = self.stmts(stmts, 0);
         let needed = self.slots;
         let parks = self.parks_used;
         self.put_walk(walk);
-        (frame_bytes(needed, self.temps), parks)
+        let parks_approved = parks && body_has_stmts_loop(stmts, self_name);
+        (frame_bytes(needed, self.temps), parks, parks_approved)
     }
 
     fn slot_address(&self, index: usize) -> String {
@@ -1155,6 +1187,70 @@ fn simple_operand(expr: &Expr) -> bool {
         expr,
         Expr::Int { .. } | Expr::Bool { .. } | Expr::Var { .. }
     )
+}
+
+/// Whether a body contains a loop or self-recursion, which is what makes a
+/// parked left operand execute often enough to amortize the save/restore of a
+/// callee-saved register. Straight-line functions pay the save/restore for
+/// at most one park, so they keep the frame words instead.
+///
+/// `self_name` names the function whose body is being checked; a call to that
+/// name is self-recursion and counts as a loop.
+fn body_has_loop(body: &Expr, self_name: Option<&str>) -> bool {
+    match body {
+        Expr::Block { stmts, .. } => body_has_stmts_loop(stmts, self_name),
+        Expr::If { cond, then_branch, else_branch, .. } => {
+            body_has_loop(&cond, self_name)
+                || body_has_loop(&then_branch, self_name)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|b| body_has_loop(b, self_name))
+        }
+        Expr::Match { subject, arms, .. } => {
+            body_has_loop(&subject, self_name)
+                || arms.iter().any(|arm| body_has_loop(&arm.body, self_name))
+        }
+        Expr::Call { callee, args, .. } => {
+            // A call to the function's own name is self-recursion: a back edge
+            // that makes the body execute many times.
+            let self_recursive = if let Expr::Var { name, .. } = callee.as_ref() {
+                self_name.is_some_and(|n| name == n)
+            } else {
+                false
+            };
+            self_recursive
+                || body_has_loop(callee.as_ref(), self_name)
+                || args.iter().any(|a| body_has_loop(a, self_name))
+        }
+        Expr::Binary { lhs, rhs, .. } => body_has_loop(&lhs, self_name) || body_has_loop(&rhs, self_name),
+        Expr::Unary { operand, .. } => body_has_loop(&operand, self_name),
+        Expr::Index { object, index, .. } => {
+            body_has_loop(&object, self_name) || body_has_loop(&index, self_name)
+        }
+        Expr::Array { elements, .. } => elements.iter().any(|e| body_has_loop(e, self_name)),
+        Expr::FieldAccess { object, .. } => body_has_loop(&object, self_name),
+        Expr::Record { fields, spread, .. } => {
+            fields.iter().any(|f| body_has_loop(&f.value, self_name))
+                || spread.iter().any(|s| body_has_loop(s, self_name))
+        }
+        _ => false,
+    }
+}
+
+fn body_has_stmts_loop(stmts: &[Stmt], self_name: Option<&str>) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::While { .. } | Stmt::For { .. } => true,
+        Stmt::Let { init, .. } => body_has_loop(init, self_name),
+        Stmt::LetSome { init, otherwise, .. } => {
+            body_has_loop(init, self_name) || body_has_stmts_loop(otherwise, self_name)
+        }
+        Stmt::Expr(expr) => body_has_loop(expr, self_name),
+        Stmt::Return { value, .. } => value.iter().any(|v| body_has_loop(v, self_name)),
+        Stmt::Assert { cond, message, .. } => {
+            body_has_loop(&cond, self_name) || body_has_loop(&message, self_name)
+        }
+        _ => false,
+    })
 }
 
 /// Scratch words one expression needs at depth zero.
@@ -1930,7 +2026,7 @@ impl Emitter<'_> {
                         let frame = self.frame;
                         if self.frame_chain {
                             self.line("leave");
-                        } else if self.parks_used {
+                        } else if self.parks_approved {
                             self.line(&format!(
                                 "addq ${}, %rsp",
                                 frame + 2 * WORD
@@ -1938,7 +2034,7 @@ impl Emitter<'_> {
                         } else {
                             self.line(&format!("addq ${}, %rsp", frame + WORD));
                         }
-                        if self.parks_used {
+                        if self.parks_approved {
                             self.line("popq %r15");
                         }
                         self.line("ret");
@@ -2213,6 +2309,7 @@ impl Emitter<'_> {
         // parked, so both ends of the nesting are its own.
         let outer_parks = self.parks;
         let outer_parks_used = self.parks_used;
+        let outer_parks_approved = self.parks_approved;
 
         // The body sees the enclosing scopes one frame further up, because the
         // `push rbp` it runs adds a link to the chain.
@@ -2242,7 +2339,8 @@ impl Emitter<'_> {
         self.temps = need_expr(&self.inlinable, self.program, &declaration.body);
         self.frame_chain = program_needs_frame_chain(self.program);
         self.slots = declaration.params.len();
-        let (frame, parks) = self.measure_frame(&declaration.body, Some(&ret_ty));
+        let (frame, _parks, parks_approved) = self
+            .measure_frame(&declaration.body, Some(&ret_ty), Some(&declaration.name));
         self.frame = frame;
         // The register is parked afresh in this body: the walk that measured the
         // frame may have parked in one, and this body is a different one. The
@@ -2250,7 +2348,10 @@ impl Emitter<'_> {
         // it is installed before the body is written so a return that runs
         // before the first park gives the register back all the same.
         self.parks = 0;
-        self.parks_used = parks;
+        // parks_used starts false for the real emission; it becomes true only
+        // if parking actually happens, which requires parks_approved.
+        self.parks_used = false;
+        self.parks_approved = parks_approved;
         self.slots = 0;
         for (param, ty) in declaration.params.iter().zip(params_ty.iter()) {
             let slot = self.slots;
@@ -2301,6 +2402,7 @@ impl Emitter<'_> {
         self.temps = outer_temps;
         self.parks = outer_parks;
         self.parks_used = outer_parks_used;
+        self.parks_approved = outer_parks_approved;
         // The declaration that follows this one runs in the frame of whichever
         // function encloses it, which is the frame that was installed when this
         // one began, not the frame this one built.
@@ -3128,7 +3230,7 @@ impl Emitter<'_> {
             self.line("movq %rax, %rcx");
             self.expr(lhs, None, depth);
             false
-        } else if self.parks == 0 {
+        } else if self.parks == 0 && self.parks_approved {
             let _ = self.expr(lhs, None, depth);
             self.line("movq %rax, %r15");
             self.parks += 1;

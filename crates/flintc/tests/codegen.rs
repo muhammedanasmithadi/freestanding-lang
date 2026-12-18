@@ -207,7 +207,10 @@ fn a_function_that_parks_a_left_operand_restores_the_register_on_every_exit() {
          \x20   if (n > 0) {\n\
          \x20       return 0;\n\
          \x20   };\n\
-         \x20   return flint_rt_str_len(s) + 1;\n\
+         \x20   for i in 0..1 {\n\
+         \x20       let x = flint_rt_str_len(s) + 1;\n\
+         \x20   };\n\
+         \x20   return 5;\n\
          }\n\
          fn main(): unit {\n\
          \x20   flint_rt_put_i64(f(1, \"abcd\"));\n\

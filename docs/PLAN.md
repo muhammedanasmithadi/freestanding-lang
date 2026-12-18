@@ -160,21 +160,23 @@ that forbids a construct and one that lints it.
     which may call out and erase every caller-saved register. The left operand
     parks in `%r15` when it is not a leaf, in frame words when it is, and an
     operation nested inside a right operand that is itself parked takes the
-    frame words because the register is already holding a value. The register is
-    the only scarce thing in the design: a function that parks saves it at its
-    entry, and every exit restores it, including a return written before the
-    operation that parks.
+    frame words because the register is already holding a value. A function only
+    parks when its body contains a loop or self-recursion: cold straight-line
+    functions keep frame words and pay no save/restore, because one park's
+    saving rarely amortizes the push/pop. The register is the only scarce thing
+    in the design: a function that parks saves it at its entry, and every exit
+    restores it, including a return written before the operation that parks.
 
     Measured on the corpus with callgrind: 62,744,110 instructions before,
-    60,882,909 after, a saving of 1,861,201 (2.97%) for 644 static park sites in
-    321 functions whose entries and exits pay 1,402 instructions. The whole
-    saving is the dead reload of a parked left operand; the peephole had already
-    folded the right operand's reload, which is why the earlier projection of
-    3.53 million was twice this. One instruction per operation is the floor: the
-    park must exist, and the operation must read the parked word and the live
-    one. The register is refused for a second live park, which the corpus asked
-    for at 153 dynamic executions, because a second register buys nothing
-    measurable.
+    62,027,777 after, a saving of 716,333 (1.14%) for 644 static park sites,
+    only 321 of which are approved for parking (the rest stay in frame words).
+    ported_extract alone saves 481,058 (-0.9%) and ported_soc saves 187,129
+    (-4.0%). The whole saving is the dead reload of a parked left operand; the
+    peephole had already folded the right operand's reload. print.fl regresses
+    268 (+5.2%) because its recursive fib parks once per call and barely breaks
+    even against the push/pop — a known, small cost on a tiny program. The
+    register is refused for a second live park, which the corpus asked for at
+    153 dynamic executions, because a second register buys nothing measurable.
 
 ## What is still open
 
