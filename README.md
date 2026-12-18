@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 140 commits, 292 tests, 33 gates, 98 programs. Five programs are ported
+Status: 142 commits, 293 tests, 33 gates, 98 programs. Five programs are ported
 from other repositories and gated byte-for-byte against their originals on Linux
 and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
 same way.
@@ -97,7 +97,7 @@ flint-codegen   ~5254 lines  x86-64 emitter, record layouts, codegen errors
 flintc          ~772 lines   driver, plus CLI integration tests
 ```
 
-292 tests pass, `cargo clippy --workspace --all-targets` answers with nothing at
+293 tests pass, `cargo clippy --workspace --all-targets` answers with nothing at
 all -- zero warnings, not a clean exit code over eight of them -- and
 `cargo run --bin flintc -- --check examples/hello.fl` prints nothing and exits 0.
 
@@ -1118,11 +1118,18 @@ A bridge call prints while it runs, which is what makes the order observable
 without the language granting any side effect of its own.
 
 The first version of this check failed eleven of twelve probes: every binary
-operator observed its right operand first, and `a + b * c` observed c, b, a. The
-frame allocator parks the right operand below the words the left one uses,
-because a register cannot survive another evaluation, and the emitter had been
-evaluating the right side first and keeping it there. Both operands now wait in
-frame words, in the order they are written, and the reservation counts both.
+operator observed its right operand first, and `a + b * c` observed c, b, a. A
+value that waits while its other operand is built must survive the building, and
+a caller-saved register cannot, so the emitter parks the left operand where the
+right operand's spine -- calls included -- cannot reach it. Both operands now
+wait in the order they are written, and the reservation counts both.
+
+The left operand parks in one callee-saved register when it is not a leaf, which
+is the one place a register survives another evaluation, and in frame words when
+it is a leaf. The register is a scarce resource a function must give back: a
+function that parks saves `%r15` at its entry and restores it at every exit,
+because a caller may have one of its own waiting there across the call, and a
+return written before the operation that parks is no exception.
 
 A declaration spells the type it holds. `never` and `[never]` are the shapes the
 runtime table uses for a word it moves without reading, and both accept any type

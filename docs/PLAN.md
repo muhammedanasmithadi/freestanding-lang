@@ -40,7 +40,7 @@ recognise. Five ports exist, and a sixth port is still open.
 | # | Stage | Gate | State |
 |---|---|---|---|
 | 1 | Lexer, parser, AST, canonical printer | Every banned construct fails with a named code, `hello.fl` round-trips | done |
-| 2 | Type checker, negative table | 292 workspace tests, 33 gates | done |
+| 2 | Type checker, negative table | 293 workspace tests, 33 gates | done |
 | 3 | Freestanding runtime, bump allocator, serial output | Links with `-nostdlib` and no undefined symbols | done |
 | 4 | x86-64 code generator emitting assembly | The expressions from stage 1 give identical values, native | done |
 | 5 | KVM loader on `/dev/kvm` | The image boots and prints to serial | done |
@@ -154,6 +154,27 @@ that forbids a construct and one that lints it.
     example in it is executed, because a spec whose prose and implementation
     drift is a spec nobody can trust, and the one thing Flint is built to do is
     make that day impossible.
+14. **One callee-saved register carries a left operand, and the price is
+    counted.** A binary operation evaluates its left operand first and its right
+    operand second, so the left value has to survive the right operand's spine,
+    which may call out and erase every caller-saved register. The left operand
+    parks in `%r15` when it is not a leaf, in frame words when it is, and an
+    operation nested inside a right operand that is itself parked takes the
+    frame words because the register is already holding a value. The register is
+    the only scarce thing in the design: a function that parks saves it at its
+    entry, and every exit restores it, including a return written before the
+    operation that parks.
+
+    Measured on the corpus with callgrind: 62,744,110 instructions before,
+    60,882,909 after, a saving of 1,861,201 (2.97%) for 644 static park sites in
+    321 functions whose entries and exits pay 1,402 instructions. The whole
+    saving is the dead reload of a parked left operand; the peephole had already
+    folded the right operand's reload, which is why the earlier projection of
+    3.53 million was twice this. One instruction per operation is the floor: the
+    park must exist, and the operation must read the parked word and the live
+    one. The register is refused for a second live park, which the corpus asked
+    for at 153 dynamic executions, because a second register buys nothing
+    measurable.
 
 ## What is still open
 

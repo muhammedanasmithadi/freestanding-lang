@@ -465,6 +465,8 @@ struct Walk {
     floats: Vec<(u64, String)>,
     resolving: Vec<String>,
     globals_used: usize,
+    parks: usize,
+    parks_used: bool,
 }
 
 struct Emitter<'a> {
@@ -517,6 +519,13 @@ struct Emitter<'a> {
     /// being written at a call site, so a return answers the call instead of
     /// leaving the function that contains it.
     inline_end: Option<String>,
+    /// How many left operands are waiting in a register while their right
+    /// operand runs. Zero when none is, and one more for each operation the
+    /// right operand contains.
+    parks: usize,
+    /// Whether the function being written parks a left operand in a register,
+    /// which is what makes that function save the register at its entry.
+    parks_used: bool,
     /// How many global slots the program has needed.
     global_count: usize,
     /// The `.bss` slots the top-level bindings live in, in need order.
@@ -549,6 +558,8 @@ impl<'a> Emitter<'a> {
             inlinable: inlinable_functions(program),
             used: needed_names(&inlinable_functions(program), program),
             inline_end: None,
+            parks: 0,
+            parks_used: false,
             global_count: 0,
             globals_text: String::new(),
         }
@@ -627,8 +638,12 @@ impl<'a> Emitter<'a> {
         self.slots = 0;
         self.temps = need_block(&self.inlinable, self.program, &self.program.stmts);
         self.frame_chain = program_needs_frame_chain(self.program);
-        let frame = self.measure_stmts(&self.program.stmts);
+        let (frame, parks) = self.measure_stmts(&self.program.stmts);
         self.frame = frame;
+        // The register is parked afresh in this body: the walk that measured the
+        // frame may have parked in one, and this body is a different one.
+        self.parks = 0;
+        self.parks_used = parks;
         let saved = std::mem::take(&mut self.out);
         let ty = self.stmts(&self.program.stmts, 0);
         self.frame = frame;
@@ -644,23 +659,40 @@ impl<'a> Emitter<'a> {
     /// The guard runs after the frame is on the stack, so a function whose own
     /// frame crosses the floor traps with a message instead of writing over
     /// whatever sits below the stack.
+    ///
+    /// A function that parks a left operand also saves the register it parked
+    /// in, because the caller may have one of its own waiting there across the
+    /// call this body was reached by. The saved word costs the frame one push
+    /// and every exit one pop, and the frame grows a word to stay aligned at
+    /// the calls: an entry stack is eight past a multiple of sixteen, and every
+    /// exit from here restores exactly that.
     fn prologue(&mut self, params: usize, body: String) {
         let frame = frame_bytes(self.slots, self.temps);
         self.frame = frame;
         let guard = self.label("stackguard");
+        let saved = self.parks_used;
         if self.frame_chain {
             // The link is what a nested function walks to reach this frame, and
-            // the push is what makes one.
+            // the push is what makes one. The saved register goes below the
+            // link, so the link stays the word `rbp` names.
+            if saved {
+                self.text.push_str("    pushq %r15\n");
+            }
             self.text.push_str("    pushq %rbp\n");
             self.text.push_str("    movq %rsp, %rbp\n");
-            if frame > 0 {
-                self.text.push_str(&format!("    subq ${frame}, %rsp\n"));
+            let reserved = if saved { frame + WORD } else { frame };
+            if reserved > 0 {
+                self.text.push_str(&format!("    subq ${reserved}, %rsp\n"));
             }
         } else {
             // One instruction reserves the frame and keeps the stack aligned: a
             // call leaves `rsp` eight past a multiple of sixteen, and a frame
             // that is a multiple of sixteen plus eight restores it.
-            self.text.push_str(&format!("    subq ${}, %rsp\n", frame + WORD));
+            let reserved = frame + if saved { 2 * WORD } else { WORD };
+            if saved {
+                self.text.push_str("    pushq %r15\n");
+            }
+            self.text.push_str(&format!("    subq ${reserved}, %rsp\n"));
         }
         self.text
             .push_str("    cmpq FLINT_STACK_FLOOR(%rip), %rsp\n");
@@ -670,11 +702,7 @@ impl<'a> Emitter<'a> {
                 .push_str(&format!("    movq {reg}, {}\n", self.local_slot(index)));
         }
         self.text.push_str(&body);
-        let epilogue = if self.frame_chain {
-            "    leave\n    ret\n".to_string()
-        } else {
-            format!("    addq ${}, %rsp\n    ret\n", frame + WORD)
-        };
+        let epilogue = self.epilogue();
         if !body.ends_with(&epilogue) {
             self.text.push_str(&epilogue);
         }
@@ -682,16 +710,29 @@ impl<'a> Emitter<'a> {
             .push_str(&format!("{guard}:\n    call flint_rt_stack_overflow\n"));
     }
 
+    /// The tail of the function being written: the frame given back and the
+    /// saved register read back into it, in that order.
+    fn epilogue(&self) -> String {
+        let frame = self.frame;
+        if self.frame_chain {
+            if self.parks_used {
+                return "    leave\n    popq %r15\n    ret\n".to_string();
+            }
+            return "    leave\n    ret\n".to_string();
+        }
+        let reserved = frame + if self.parks_used { 2 * WORD } else { WORD };
+        if self.parks_used {
+            return format!("    addq ${reserved}, %rsp\n    popq %r15\n    ret\n");
+        }
+        format!("    addq ${reserved}, %rsp\n    ret\n")
+    }
+
     /// `flint_main` reports zero unless the program's value is a number.
     fn exit_status(&mut self, ty: Type) {
         if !matches!(ty, Type::Int | Type::Never) {
             // The tail of a function is not always the epilogue, because a
             // guard block may follow it, so the own epilogue is searched for.
-            let epilogue = if self.frame_chain {
-                "    leave\n    ret\n".to_string()
-            } else {
-                format!("    addq ${}, %rsp\n    ret\n", self.frame + WORD)
-            };
+            let epilogue = self.epilogue();
             let at = self.text.rfind(epilogue.as_str()).unwrap_or(self.text.len());
             self.text.insert_str(at, "    xorl %eax, %eax\n");
         }
@@ -745,6 +786,8 @@ impl<'a> Emitter<'a> {
             floats: self.float_pairs.clone(),
             resolving: self.resolving.clone(),
             globals_used: self.global_count,
+            parks: self.parks,
+            parks_used: self.parks_used,
         }
     }
 
@@ -765,30 +808,45 @@ impl<'a> Emitter<'a> {
         self.float_pairs = walk.floats;
         self.resolving = walk.resolving;
         self.global_count = walk.globals_used;
+        self.parks = walk.parks;
+        self.parks_used = walk.parks_used;
     }
 
-    /// The frame a body needs, in bytes.
+    /// The frame a body needs, in bytes, and whether it parks a left operand.
     ///
     /// A word's offset from `rsp` is measured from the frame's far end, so the
     /// frame's size has to be known before the body is written and the body is
     /// what allocates the words. The body is therefore walked once into nothing:
-    /// the same walk, the same allocation, and the only thing kept is the count.
-    fn measure_frame(&mut self, body: &Expr, ty: Option<&Type>) -> usize {
+    /// the same walk, the same allocation, and the only things kept are the
+    /// counts.
+    ///
+    /// The park is kept for a second reason: a `return` written before the
+    /// operation that parks still has to give the register back, because the
+    /// prologue that saves it is one instruction at the top of the function and
+    /// not one per park. Every exit of a function that parks anywhere must
+    /// restore it, so the answer is known before the body is written.
+    fn measure_frame(&mut self, body: &Expr, ty: Option<&Type>) -> (usize, bool) {
         let walk = self.take_walk();
+        self.parks = 0;
+        self.parks_used = false;
         let _ = self.expr(body, ty, 0);
         let needed = self.slots;
+        let parks = self.parks_used;
         self.put_walk(walk);
-        frame_bytes(needed, self.temps)
+        (frame_bytes(needed, self.temps), parks)
     }
 
     /// The frame a list of statements needs, which is what a program at the top
     /// level is: its `let`s allocate words exactly as a function's body does.
-    fn measure_stmts(&mut self, stmts: &[Stmt]) -> usize {
+    fn measure_stmts(&mut self, stmts: &[Stmt]) -> (usize, bool) {
         let walk = self.take_walk();
+        self.parks = 0;
+        self.parks_used = false;
         let _ = self.stmts(stmts, 0);
         let needed = self.slots;
+        let parks = self.parks_used;
         self.put_walk(walk);
-        frame_bytes(needed, self.temps)
+        (frame_bytes(needed, self.temps), parks)
     }
 
     fn slot_address(&self, index: usize) -> String {
@@ -1867,10 +1925,21 @@ impl Emitter<'_> {
                     if let Some(end) = self.inline_end.clone() {
                         self.line(&format!("jmp {end}"));
                     } else {
+                        // The frame given back and the saved register read back
+                        // into it, in the order the prologue built them.
+                        let frame = self.frame;
                         if self.frame_chain {
                             self.line("leave");
+                        } else if self.parks_used {
+                            self.line(&format!(
+                                "addq ${}, %rsp",
+                                frame + 2 * WORD
+                            ));
                         } else {
-                            self.line(&format!("addq ${}, %rsp", self.frame + WORD));
+                            self.line(&format!("addq ${}, %rsp", frame + WORD));
+                        }
+                        if self.parks_used {
+                            self.line("popq %r15");
                         }
                         self.line("ret");
                     }
@@ -2140,6 +2209,10 @@ impl Emitter<'_> {
         let outer_temps = self.temps;
         let outer_frame = self.frame;
         let outer_out = std::mem::take(&mut self.out);
+        // A register this body parks is not a register the body that contains it
+        // parked, so both ends of the nesting are its own.
+        let outer_parks = self.parks;
+        let outer_parks_used = self.parks_used;
 
         // The body sees the enclosing scopes one frame further up, because the
         // `push rbp` it runs adds a link to the chain.
@@ -2169,8 +2242,15 @@ impl Emitter<'_> {
         self.temps = need_expr(&self.inlinable, self.program, &declaration.body);
         self.frame_chain = program_needs_frame_chain(self.program);
         self.slots = declaration.params.len();
-        let frame = self.measure_frame(&declaration.body, Some(&ret_ty));
+        let (frame, parks) = self.measure_frame(&declaration.body, Some(&ret_ty));
         self.frame = frame;
+        // The register is parked afresh in this body: the walk that measured the
+        // frame may have parked in one, and this body is a different one. The
+        // answer the measuring walk gave is the one the real walk repeats, and
+        // it is installed before the body is written so a return that runs
+        // before the first park gives the register back all the same.
+        self.parks = 0;
+        self.parks_used = parks;
         self.slots = 0;
         for (param, ty) in declaration.params.iter().zip(params_ty.iter()) {
             let slot = self.slots;
@@ -2219,6 +2299,8 @@ impl Emitter<'_> {
         self.frames = outer_frames;
         self.slots = outer_slots;
         self.temps = outer_temps;
+        self.parks = outer_parks;
+        self.parks_used = outer_parks_used;
         // The declaration that follows this one runs in the frame of whichever
         // function encloses it, which is the frame that was installed when this
         // one began, not the frame this one built.
@@ -3031,10 +3113,29 @@ impl Emitter<'_> {
         // cannot trap, so the fast path builds the right one first: it parks in
         // %rcx with one move and the left one lands in %rax, which is the pair
         // the operations below already expect.
-        if simple_operand(lhs) && simple_operand(rhs) {
+        //
+        // A left operand that is not a leaf waits in a register instead of a
+        // word of the frame, because a word of the frame is read twice: once
+        // when the left operand is stored into it and once when the operation
+        // wants it back. A register is read by the operation itself, and the
+        // register is a callee-saved one so a right operand that calls out
+        // leaves it alone. The one operation that may not take the register is
+        // the one inside a right operand that is itself parked: the register is
+        // already holding the outer left operand, so `parks` counts how deep
+        // that nesting runs.
+        let parked = if simple_operand(lhs) && simple_operand(rhs) {
             self.expr(rhs, None, depth + 1);
             self.line("movq %rax, %rcx");
             self.expr(lhs, None, depth);
+            false
+        } else if self.parks == 0 {
+            let _ = self.expr(lhs, None, depth);
+            self.line("movq %rax, %r15");
+            self.parks += 1;
+            let _ = self.expr(rhs, None, depth + 1);
+            self.parks -= 1;
+            self.parks_used = true;
+            true
         } else {
             let _ = self.expr(lhs, None, depth);
             self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
@@ -3042,15 +3143,26 @@ impl Emitter<'_> {
             self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
             self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
             self.line(&format!("movq {}, %rcx", self.temp_slot(depth + 1)));
-        }
+            false
+        };
+        // Where the two operands meet: a parked left is in the register it
+        // waited in with the right operand's answer in `%rax`, and an unparked
+        // left is in `%rax` with the right operand in `%rcx`.
+        let (left, right) = if parked { ("%r15", "%rax") } else { ("%rax", "%rcx") };
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let instruction = match op {
-                    BinOp::Add => "addq %rcx, %rax",
-                    BinOp::Sub => "subq %rcx, %rax",
-                    _ => "imulq %rcx, %rax",
+                    BinOp::Add => format!("addq {right}, {left}"),
+                    BinOp::Sub => format!("subq {right}, {left}"),
+                    _ => format!("imulq {right}, {left}"),
                 };
-                self.line(instruction);
+                self.line(&instruction);
+                // A parked left is the register the operation wrote, and every
+                // reader of the answer expects the word in `%rax`. The move does
+                // not touch the overflow flag the next line reads.
+                if parked {
+                    self.line("movq %r15, %rax");
+                }
                 let trap = self.label("overflow");
                 let done = self.label("overflowdone");
                 self.line(&format!("jo {trap}"));
@@ -3061,11 +3173,20 @@ impl Emitter<'_> {
                 Type::Int
             }
             BinOp::Div | BinOp::Rem => {
+                // `idiv` reads its dividend from `%rax` and its divisor from
+                // `%rcx`, so a parked pair is moved into the two words the
+                // division expects rather than read from the frame.
+                if parked {
+                    self.line("movq %rax, %rcx");
+                    self.line("movq %r15, %rax");
+                }
                 self.division(matches!(op, BinOp::Rem));
                 Type::Int
             }
             BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
-                self.line("cmpq %rcx, %rax");
+                // `cmpq src, dst` reads `dst - src`, so the left operand names
+                // the word it waited in whichever one that is.
+                self.line(&format!("cmpq {right}, {left}"));
                 let set = match op {
                     BinOp::Eq => "sete %al",
                     BinOp::NotEq => "setne %al",

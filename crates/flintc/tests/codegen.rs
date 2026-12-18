@@ -191,6 +191,133 @@ fn the_default_flag_still_prints_the_program_unchanged() {
 }
 
 #[test]
+fn a_function_that_parks_a_left_operand_restores_the_register_on_every_exit() {
+    // A left operand that is not a leaf waits in a register instead of a word
+    // of the frame, which halves the words a comparison and an addition move.
+    // The register is callee-saved, so a function that uses it saves it at its
+    // entry, and the prologue that saves it is one instruction at the top of
+    // the function rather than one per park: a `return` written before the
+    // operation that parks still has to give the register back. `list.fl`
+    // builds a tree whose left branch returns before the right branch parks,
+    // and it walked off the end of its own frame when the exit did not restore
+    // it.
+    let path = temp_source(
+        "park.fl",
+        "fn f(n: int, s: string): int {\n\
+         \x20   if (n > 0) {\n\
+         \x20       return 0;\n\
+         \x20   };\n\
+         \x20   return flint_rt_str_len(s) + 1;\n\
+         }\n\
+         fn main(): unit {\n\
+         \x20   flint_rt_put_i64(f(1, \"abcd\"));\n\
+         \x20   flint_rt_put_i64(f(0, \"abcd\"));\n\
+         }\n\
+         main();\n",
+    );
+    let work = temp_dir("flintc-codegen-park");
+    let assembly = work.join("park.s");
+    let output = run(&[
+        path.as_path(),
+        Path::new("--emit"),
+        Path::new("-o"),
+        assembly.as_path(),
+    ]);
+    assert!(
+        output.status.success(),
+        "emit failed: {}",
+        stderr_of(&output)
+    );
+    let text = fs::read_to_string(&assembly).expect("read the assembly");
+    let body = function_text(&text, "f");
+
+    // The register is saved once, and every exit of the function reads it back.
+    let saves = count_of(&body, "pushq %r15");
+    let restores = count_of(&body, "popq %r15");
+    let returns = count_of(&body, "ret");
+    assert_eq!(saves, 1, "one save at the entry of `f`: {body}");
+    assert_eq!(
+        restores, returns,
+        "every exit of `f` restores the register it saved: {body}"
+    );
+
+    // The operation reads the register it parked the left operand in, so the
+    // frame does not hold a copy of either operand.
+    let parked = count_of(&body, "movq %rax, %r15");
+    assert_eq!(parked, 1, "one park in `f`: {body}");
+    assert!(
+        body.contains("addq %rax, %r15"),
+        "the addition runs in place on the parked word: {body}"
+    );
+    assert!(
+        !body.contains("movq %r15, 0(%rsp)"),
+        "the parked word is not copied back into the frame: {body}"
+    );
+
+    // The exit that follows a park and the exit that runs before one both give
+    // back the same number of bytes, because the prologue reserved them once.
+    let reserved = number_after(&body, "subq $").expect("the frame of `f`");
+    for line in body.lines() {
+        if let Some(given) = number_after(line, "addq $") {
+            assert_eq!(
+                given, reserved,
+                "an exit gives back a frame of a different size: {body}"
+            );
+        }
+    }
+
+    // And the answers are the ones the source asks for: minus one where the
+    // branch is taken, and one past the length where it is not.
+    let image = work.join("park.elf");
+    let output = run(&[
+        path.as_path(),
+        Path::new("-o"),
+        image.as_path(),
+    ]);
+    assert!(
+        output.status.success(),
+        "build failed: {}",
+        stderr_of(&output)
+    );
+    let ran = Command::new(&image).output().expect("run the image");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "05",
+        "the parked left operand is not the one the addition answers with"
+    );
+}
+
+/// The lines of one function in an emitted file: from its label to the label of
+/// the next one, or to the section that follows.
+fn function_text(assembly: &str, name: &str) -> String {
+    let start = assembly
+        .find(&format!("\n{name}:\n"))
+        .unwrap_or_else(|| panic!("no `{name}` in the assembly"));
+    let after = &assembly[start + 1..];
+    let end = after
+        .find("\n    .globl ")
+        .unwrap_or_else(|| panic!("no function follows `{name}`"));
+    after[..end].to_string()
+}
+
+/// How many lines of a body start with one instruction, whitespace trimmed.
+fn count_of(body: &str, instruction: &str) -> usize {
+    body.lines()
+        .filter(|line| line.trim_start() == instruction)
+        .count()
+}
+
+/// The number an instruction's operand names, where the operand is one.
+fn number_after(line: &str, prefix: &str) -> Option<i64> {
+    let at = line.find(prefix)? + prefix.len();
+    let digits: String = line[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+#[test]
 fn seven_parameters_are_refused_with_their_code_and_nothing_on_stdout() {
     let path = temp_source(
         "seven.fl",
