@@ -3748,6 +3748,33 @@ impl Emitter<'_> {
             self.line("movq 8(%rax), %rax");
             return Type::Int;
         }
+        // Inline flint_rt_str_at(s, i): bounds-check then load byte at ptr+i.
+        if symbol.as_deref() == Some("flint_rt_str_at") && args.len() == 2 {
+            self.expr(&args[0], None, depth + 2);
+            self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
+            self.expr(&args[1], None, depth + 2);
+            self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
+            // s pair pointer from temp slot into %rax
+            self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
+            // bytes pointer from pair[0] into %r11
+            self.line("movq (%rax), %r11");
+            // length from pair[1] into %rax
+            self.line("movq 8(%rax), %rax");
+            // index from temp slot into %r10
+            self.line(&format!("movq {}, %r10", self.temp_slot(depth + 1)));
+            self.line("cmpq $0, %r10");
+            let oob = self.label("str_atoob");
+            self.line(&format!("jl {oob}"));
+            self.line("cmpq %rax, %r10");
+            self.line(&format!("jge {oob}"));
+            self.line("movzbq (%r11,%r10,1), %rax");
+            let done = self.label("str_atdone");
+            self.line(&format!("jmp {done}"));
+            self.line(&format!("{oob}:"));
+            self.line("call flint_rt_index_out_of_range");
+            self.line(&format!("{done}:"));
+            return Type::Int;
+        }
         let keyed = keyed_call(callee) && symbol.is_some();
         let key_at = if keyed { self.key_offset(args) } else { None };
         let ret = match self.signature(callee) {
