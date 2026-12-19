@@ -42,6 +42,26 @@ PRELUDE = os.path.join(REPO, "examples/design/prelude.fl")
 I64_MIN = -(2 ** 63)
 I64_MAX = 2 ** 63 - 1
 
+class Out(list):
+    """A list of output lines that tracks whether the cursor is at line start.
+
+    flint_rt_put_i64 writes digits with no newline, so consecutive puti calls
+    concatenate on the same line. Other output (show, say, etc.) ends with a
+    newline and starts a new line.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.line_complete = True
+
+    def append(self, text, complete=True):
+        if self.line_complete:
+            super().append(text)
+        else:
+            self[-1] += text
+        self.line_complete = complete
+
+
 class Trap:
     """A trap, with the message the runtime prints for it."""
 
@@ -234,6 +254,7 @@ def gen_int(rng, depth, scope):
         arrs = names_of(rng, scope, ARR)
         recs = names_of(rng, scope, REC)
         opts = names_of(rng, scope, OPT)
+        strs = names_of(rng, scope, STR)
         if arrs:
             choices += ["index", "len"]
         if recs:
@@ -284,9 +305,11 @@ def gen_int(rng, depth, scope):
         fields = fields_of(scope, chosen)
         return ("field", ("var", chosen), fields[rng.randrange(len(fields))])
     opts = names_of(rng, scope, OPT)
-    return ("match", ("var", opts[rng.randrange(len(opts))]),
-            gen_int(rng, depth - 1, scope),
-            gen_int(rng, depth - 1, scope))
+    if kind == "match":
+        return ("match", ("var", opts[rng.randrange(len(opts))]),
+                gen_int(rng, depth - 1, scope),
+                gen_int(rng, depth - 1, scope))
+    raise AssertionError("unknown int node %r" % (kind,))
 
 
 def gen_float(rng, depth, scope):
@@ -368,7 +391,15 @@ def gen_arr(rng, depth, scope):
         # The block machinery reads a word here, but nothing else in the
         # corpus covers a length the small blocks cannot carry.
         count = 256 + rng.randrange(64)
-    return ("arr", [gen_int(rng, max(0, depth - 1), scope) for _ in range(count)])
+    arrs = names_of(rng, scope, ARR)
+    if arrs and depth > 0:
+        choices = ["lit"]
+    else:
+        choices = ["lit"]
+    kind = rng.choice(choices)
+    if kind == "lit":
+        return ("arr", [gen_int(rng, max(0, depth - 1), scope) for _ in range(count)])
+    raise AssertionError("unknown arr node %r" % (kind,))
 
 
 def gen_rec(rng, depth, scope):
@@ -399,6 +430,14 @@ def gen_statements(rng, count, scope, depth, counter):
     for _ in range(count):
         kind = rng.choice(["let", "let", "show", "showb", "say", "for", "assert",
                            "let", "show", "letfloat", "showf"])
+        ints = names_of(rng, scope, INT)
+        if ints:
+            choices = ["let", "let", "show", "showb", "say", "for", "assert",
+                       "let", "show", "letfloat", "showf", "puti"]
+        else:
+            choices = ["let", "let", "show", "showb", "say", "for", "assert",
+                       "let", "show", "letfloat", "showf"]
+        kind = rng.choice(choices)
         name = "v%d" % counter[0]
         counter[0] += 1
         if kind == "let":
@@ -436,6 +475,8 @@ def gen_statements(rng, count, scope, depth, counter):
         elif kind == "showf":
             statements.append(("showf", "t%d" % counter[0], gen_float(rng, depth, local)))
             counter[0] += 1
+        elif kind == "puti":
+            statements.append(("puti", gen_int(rng, depth, local)))
         elif kind == "say":
             statements.append(("say", gen_str(rng, depth, local)))
         elif kind == "assert":
@@ -746,6 +787,8 @@ def render_statements(statements, scope, indent):
         elif kind == "showf":
             lines.append('%sshow_f("%s", %s);' % (pad, statement[1],
                                                   render(statement[2], scope)))
+        elif kind == "puti":
+            lines.append('%sflint_rt_put_i64(%s);' % (pad, render(statement[1], scope)))
         elif kind == "showacc":
             # A read of the block the freeze answered. The length is the number
             # of pushes the build made and not a capacity, so a freeze that
@@ -877,6 +920,7 @@ def source_of(statements, scope):
     # The join the bigjoin statement calls. An empty body binds the runtime
     # symbol, exactly as the ports declare it.
     out.append("fn flint_rt_str_join(b: [string], t: string): string {}")
+    out.append("fn flint_rt_put_i64(v: int): unit {}")
     out.append("fn main(): unit {")
     out.extend(render_statements(statements, scope, 4))
     out.append("}")
@@ -1142,7 +1186,12 @@ def ev(node, env, out):
 
 
 def run_statements(statements, env, out):
-    """Runs statements until one of them traps. The trap is returned."""
+    """Runs statements until one of them traps. Returns (trap, None).
+
+    out is an Out instance that tracks line completeness so that flint_rt_put_i64
+    (which writes digits with no newline) concatenates consecutive calls on the
+    same line, while other output starts a new line.
+    """
     for statement in statements:
         kind = statement[0]
         if kind in ("let", "letstr"):
@@ -1185,6 +1234,11 @@ def run_statements(statements, env, out):
             if is_trap(value):
                 return value
             out.append("%s=%s" % (statement[1], float_text(value)))
+        elif kind == "puti":
+            value = ev(statement[1], env, out)
+            if is_trap(value):
+                return value
+            out.append("%d" % value, complete=False)
         elif kind == "showacc":
             block = env[statement[3]]
             if statement[2] == "len":
@@ -1263,7 +1317,7 @@ def run_statements(statements, env, out):
 def expected(statements, scope):
     """The bytes, status, and trap the program must produce."""
     env = {}
-    out = []
+    out = Out()
     trap = run_statements(statements, env, out)
     text = "".join(line + "\n" for line in out)
     if trap is None:
