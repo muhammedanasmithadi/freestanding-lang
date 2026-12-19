@@ -3748,19 +3748,55 @@ impl Emitter<'_> {
             self.line("movq 8(%rax), %rax");
             return Type::Int;
         }
+        // Inline flint_rt_fadd(a, b): SSE addition on float bits.
+        if symbol.as_deref() == Some("flint_rt_fadd") && args.len() == 2 {
+            self.expr(&args[0], None, depth);
+            self.line("movq %rax, %xmm0");
+            self.expr(&args[1], None, depth);
+            self.line("movq %rax, %xmm1");
+            self.line("addsd %xmm1, %xmm0");
+            self.line("movq %xmm0, %rax");
+            return Type::Float;
+        }
+        // Inline flint_rt_fsub(a, b): SSE subtraction on float bits.
+        if symbol.as_deref() == Some("flint_rt_fsub") && args.len() == 2 {
+            self.expr(&args[0], None, depth);
+            self.line("movq %rax, %xmm0");
+            self.expr(&args[1], None, depth);
+            self.line("movq %rax, %xmm1");
+            self.line("subsd %xmm1, %xmm0");
+            self.line("movq %xmm0, %rax");
+            return Type::Float;
+        }
+        // Inline flint_rt_fmul(a, b): SSE multiplication on float bits.
+        if symbol.as_deref() == Some("flint_rt_fmul") && args.len() == 2 {
+            self.expr(&args[0], None, depth);
+            self.line("movq %rax, %xmm0");
+            self.expr(&args[1], None, depth);
+            self.line("movq %rax, %xmm1");
+            self.line("mulsd %xmm1, %xmm0");
+            self.line("movq %xmm0, %rax");
+            return Type::Float;
+        }
+        // Inline flint_rt_fdiv(a, b): SSE division on float bits.
+        if symbol.as_deref() == Some("flint_rt_fdiv") && args.len() == 2 {
+            self.expr(&args[0], None, depth);
+            self.line("movq %rax, %xmm0");
+            self.expr(&args[1], None, depth);
+            self.line("movq %rax, %xmm1");
+            self.line("divsd %xmm1, %xmm0");
+            self.line("movq %xmm0, %rax");
+            return Type::Float;
+        }
         // Inline flint_rt_str_at(s, i): bounds-check then load byte at ptr+i.
         if symbol.as_deref() == Some("flint_rt_str_at") && args.len() == 2 {
             self.expr(&args[0], None, depth + 2);
             self.line(&format!("movq %rax, {}", self.temp_slot(depth)));
             self.expr(&args[1], None, depth + 2);
             self.line(&format!("movq %rax, {}", self.temp_slot(depth + 1)));
-            // s pair pointer from temp slot into %rax
             self.line(&format!("movq {}, %rax", self.temp_slot(depth)));
-            // bytes pointer from pair[0] into %r11
             self.line("movq (%rax), %r11");
-            // length from pair[1] into %rax
             self.line("movq 8(%rax), %rax");
-            // index from temp slot into %r10
             self.line(&format!("movq {}, %r10", self.temp_slot(depth + 1)));
             self.line("cmpq $0, %r10");
             let oob = self.label("str_atoob");
@@ -3775,6 +3811,7 @@ impl Emitter<'_> {
             self.line(&format!("{done}:"));
             return Type::Int;
         }
+        let keyed = keyed_call(callee) && symbol.is_some();
         let keyed = keyed_call(callee) && symbol.is_some();
         let key_at = if keyed { self.key_offset(args) } else { None };
         let ret = match self.signature(callee) {
