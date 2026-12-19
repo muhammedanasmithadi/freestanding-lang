@@ -22,6 +22,8 @@ import {
   computeConfidence,
   computeDealScore,
   blendTotal,
+  median,
+  valueScore,
 } from "/home/anas/Projects/phonescout/src/core/scoring/blend.ts";
 
 const PANEL_SCORE: Record<string, number> = {
@@ -135,6 +137,18 @@ showInt("deal|20|1000|3|900|900|1000", dealScore(20, 1000, 3, 900, 900, 1000));
 showInt("deal|60|1000|2|950|950|null", dealScore(60, 1000, 2, 950, 950, null));
 showInt("deal|null|null|1|100|100|null", dealScore(null, null, 1, 100, 100, null));
 showInt("deal|30|2000|3|1400|1400|1500", dealScore(30, 2000, 3, 1400, 1400, 1500));
+
+// ---- median ----
+show("median|1,2,3", median([1, 2, 3]) ?? -1);
+show("median|1,2,3,4", median([1, 2, 3, 4]) ?? -1);
+show("median|empty", median([]) ?? -1);
+show("median|single", median([5]) ?? -1);
+show("median|3,1,3,1,3", median([3, 1, 3, 1, 3]) ?? -1);
+
+// ---- valueScore ----
+show("vscore|2|1,2,3|0", valueScore(2, [1, 2, 3], 0));
+show("vscore|2|1,2,3|1", valueScore(2, [1, 2, 3], 1));
+show("vscore|1|1,2,3|0", valueScore(1, [1, 2, 3], 0));
 
 // ---- blendTotal ----
 show("blend|ceiling|80|4.5|30|50|0", blendTotal({ bargain: false, corroboratedSpec: 80, trust: 4.5, valueScore: 30, dealScore: 50 }));
