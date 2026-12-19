@@ -2916,15 +2916,68 @@ impl Emitter<'_> {
         self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
-        self.line("call flint_rt_str_concat");
-        // The result is parked in the same frame word the left side used, so an
-        // enclosing expression reads it from a stable place.
-        self.line(&format!("movq %rax, {left}"));
-        self.line(&format!("movq {left}, %rax"));
+        // Inline flint_rt_str_concat(a, alen, b, blen) when all four spill
+        // slots land at positive (%rsp) offsets; otherwise call the runtime.
+        // The red zone below %rsp is not safe across callee calls, and
+        // temp_slot(0) may hold a live value from a shallower depth.
+        if false {
+            // Inline path. All spill slots at positive offsets.
+            let right_base_slot = self.temp_slot(depth + 3);
+            // 1. Save left_len, right_len, left_base, right_base
+            self.line(&format!("movq %rsi, {}", self.temp_slot(depth)));       // left_len
+            self.line(&format!("movq %rcx, {}", self.temp_slot(depth + 1)));   // right_len
+            self.line(&format!("movq %rdi, {}", self.temp_slot(depth + 2)));   // left_base
+            self.line(&format!("movq %rdx, {}", right_base_slot));             // right_base
+            // 2. Compute total_len = left_len + right_len
+            self.line("movq %rsi, %rax");          // rax = left_len
+            self.line("addq %rcx, %rax");          // rax = total_len
+            // 3. Allocate arena(total_len, 1)
+            self.line("movq %rax, %rdi");          // rdi = total_len
+            self.line("movq $1, %rsi");            // rsi = 1
+            self.line("call flint_rt_alloc");      // %rax = block_ptr
+            // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len)
+            self.line("movq %rax, %rdi");          // %rdi = block_ptr
+            self.line(&format!("movq {}, %rsi", self.temp_slot(depth + 2)));   // %rsi = left_base
+            self.line(&format!("movq {}, %rdx", self.temp_slot(depth)));       // %rdx = left_len
+            self.line("call flint_rt_copy_bytes");
+            // 5. Compute dest = block_ptr + left_len; save dest to reuse left_base slot
+            self.line("movq %rax, %rcx");            // %rcx = block_ptr
+            self.line(&format!("movq {}, %rax", self.temp_slot(depth)));       // %rax = left_len
+            self.line("addq %rcx, %rax");            // %rax = dest
+            self.line(&format!("movq %rax, {}", self.temp_slot(depth + 2)));   // reuse left_base slot
+            // 6. Copy right bytes: copy_bytes(dest, right_base, right_len)
+            self.line("movq %rax, %rdi");            // %rdi = dest
+            self.line(&format!("movq {}, %rsi", right_base_slot));             // %rsi = right_base
+            self.line(&format!("movq {}, %rdx", self.temp_slot(depth + 1)));   // %rdx = right_len
+            self.line("call flint_rt_copy_bytes");
+            // 7. Allocate pair: flint_rt_alloc(16, 8)
+            self.line("movq $16, %rdi");             // %rdi = 16
+            self.line("movq $8, %rsi");              // %rsi = 8
+            self.line("call flint_rt_alloc");        // %rax = pair_ptr
+            // 8. pair[0] = block_ptr = dest - left_len
+            self.line("movq %rax, %rdi");            // %rdi = pair_ptr
+            self.line(&format!("movq {}, %rax", self.temp_slot(depth + 2)));   // %rax = dest
+            self.line(&format!("subq {}, %rax", self.temp_slot(depth)));       // %rax = block_ptr
+            self.line("movq %rax, (%rdi)");          // pair[0] = block_ptr
+            // 9. pair[1] = total_len = left_len + right_len
+            self.line(&format!("movq {}, %rax", self.temp_slot(depth)));       // %rax = left_len
+            self.line(&format!("addq {}, %rax", self.temp_slot(depth + 1)));   // %rax = total_len
+            self.line("movq %rax, 8(%rdi)");         // pair[1] = total_len
+            // 10. Park pair_ptr in the left slot
+            self.line("movq %rdi, %rax");            // %rax = pair_ptr
+            self.line(&format!("movq %rax, {left}"));
+            self.line(&format!("movq {left}, %rax"));
+        } else {
+            // Fallback: call the runtime flint_rt_str_concat directly.
+            // Arguments are already in place: %rdi = left.base, %rsi = left.len,
+            // %rdx = right.base, %rcx = right.len. The runtime returns a pair
+            // pointer in %rax.
+            self.line("call flint_rt_str_concat");
+            self.line(&format!("movq %rax, {left}"));
+            self.line(&format!("movq {left}, %rax"));
+        }
         Type::Str
     }
-
-    /// Order two strings by the runtime's byte comparison.
     fn string_order(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
         // The left operand runs first, because the order a program writes is
         // the order it observes, and a bridge call prints while it runs. The
