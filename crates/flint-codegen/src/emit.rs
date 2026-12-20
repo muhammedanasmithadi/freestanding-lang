@@ -2912,6 +2912,11 @@ impl Emitter<'_> {
                 }
                 match op {
                     UnOp::Neg => {
+                        // Constant folding: -N where N is an integer literal.
+                        if let Expr::Int { value, .. } = **operand {
+                            self.line(&format!("movq ${}, %rax", -value));
+                            return Type::Int;
+                        }
                         self.line("negq %rax");
                         // The minimum quiet integer has no negation inside the
                         // type, so the wrap that a bare negq performs is an
@@ -3483,6 +3488,42 @@ impl Emitter<'_> {
     }
 
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, pos: Pos, depth: usize) -> Type {
+        // Constant folding: if both operands are integer literals, compute at
+        // compile time. This avoids emitting runtime arithmetic for constant
+        // expressions like 1000000 % 997. Add/Sub/Mul are not folded because
+        // they can overflow at runtime, and the language traps on overflow.
+        if let (Expr::Int { value: left, .. }, Expr::Int { value: right, .. }) = (lhs, rhs) {
+            let left = *left;
+            let right = *right;
+            let result = match op {
+                BinOp::Div => {
+                    if right == 0 {
+                        None // division by zero: let runtime trap
+                    } else {
+                        Some(left.wrapping_div(right))
+                    }
+                }
+                BinOp::Rem => {
+                    if right == 0 {
+                        None // remainder by zero: let runtime trap
+                    } else {
+                        Some(left.wrapping_rem(right))
+                    }
+                }
+                BinOp::Eq => Some((left == right) as i64),
+                BinOp::NotEq => Some((left != right) as i64),
+                BinOp::Lt => Some((left < right) as i64),
+                BinOp::LtEq => Some((left <= right) as i64),
+                BinOp::Gt => Some((left > right) as i64),
+                BinOp::GtEq => Some((left >= right) as i64),
+                _ => None, // not foldable (Add/Sub/Mul can overflow)
+            };
+            if let Some(result) = result {
+                self.line(&format!("movq ${result}, %rax"));
+                return Type::Int;
+            }
+        }
+
         if matches!(op, BinOp::Eq | BinOp::NotEq) {
             let left = self.infer(lhs);
             let right = self.infer(rhs);
@@ -4098,6 +4139,11 @@ impl Emitter<'_> {
         let symbol = self.direct_symbol(callee);
         // Inline flint_rt_str_len(s): the answer is *(s_pair + 8), i.e. movq 8(%rax), %rax.
         if symbol.as_deref() == Some("flint_rt_str_len") && args.len() == 1 {
+            // Constant folding: length of a string literal is known at compile time.
+            if let Expr::Str { value, .. } = &args[0] {
+                self.line(&format!("movq {}, %rax", value.len()));
+                return Type::Int;
+            }
             self.expr(&args[0], None, depth);
             self.line("movq 8(%rax), %rax");
             return Type::Int;
