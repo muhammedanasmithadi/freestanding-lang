@@ -1400,14 +1400,13 @@ fn collect_vars(
             found.insert(name.clone());
         }
         Expr::Call { callee, args, .. } => {
-            // A call that inlines leaves the callee's name referenced by nothing,
-            // so the walk follows the arguments but does not count the name.
-            if !inline_body(inlinable, program, callee)
-                .map(|(params, _, _)| params.len() == args.len())
-                .unwrap_or(false)
-            {
-                collect_vars(inlinable, program, callee, found);
-            }
+            // Always record the callee name so its body is emitted even when
+            // the call is inlined at some call sites. The caller might itself
+            // not be inlined everywhere, so the callee still needs to exist
+            // as a symbol. Extern/bridge names are added too but have no
+            // effect because they are not Stmt::FnDecl and register_function
+            // skips them.
+            collect_vars(inlinable, program, callee, found);
             for arg in args {
                 collect_vars(inlinable, program, arg, found);
             }
