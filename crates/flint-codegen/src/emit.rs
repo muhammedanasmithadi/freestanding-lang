@@ -1128,6 +1128,11 @@ fn peephole_once(text: &str) -> String {
             i += take;
             continue;
         }
+        if let Some((rewritten, take)) = fold_dead_store(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
+        }
         out.push(lines[i].to_string());
         i += 1;
     }
@@ -4975,6 +4980,23 @@ fn park_reload(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
         return None;
     }
     Some((vec![format!("    movq {source}, {destination}")], 2))
+}
+
+/// A store to a frame slot is immediately overwritten by another store to the
+/// same slot, so the first store never reads and is dead.
+fn fold_dead_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (source, slot) = split_movq(first)?;
+    if !is_frame_slot(slot) {
+        return None;
+    }
+    let second = lines.get(i + 1)?.trim_start();
+    let (source2, slot2) = split_movq(second)?;
+    if slot != slot2 {
+        return None;
+    }
+    // First store is dead: the slot is overwritten before any read.
+    Some((vec![second.to_string()], 2))
 }
 
 /// True when some line reads the slot before any line writes it, so the value
