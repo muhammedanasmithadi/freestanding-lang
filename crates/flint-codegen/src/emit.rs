@@ -1103,6 +1103,11 @@ fn peephole_once(text: &str) -> String {
             i += take;
             continue;
         }
+        if let Some((rewritten, take)) = fold_store_load(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
+        }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
             i += 3;
@@ -4910,6 +4915,36 @@ fn fold_copy_coalesce(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> 
         return None;
     }
     if register_read_later(lines, i + 2, middle) {
+        return None;
+    }
+    Some((vec![format!("    movq {source}, {dest}")], 2))
+}
+
+/// `movq $0, %reg` is the same as `xorq %reg, %reg`: one byte shorter, and the
+/// store is dead and the load can read directly from the register that was
+/// stored:
+///
+/// `movq %rax, 24(%rsp); movq 24(%rsp), %rbx` → `movq %rax, %rbx`
+fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (source, slot) = split_movq(first)?;
+    if !is_frame_slot(slot) || !is_register(source) {
+        return None;
+    }
+    // Scan forward past instructions that don't write to the slot or read the
+    // source register.
+    let mut j = i + 1;
+    while j < lines.len() {
+        let line = lines[j].trim_start();
+        let (slot2, dest) = split_movq(line)?;
+        if slot == slot2 || dest == source {
+            break;
+        }
+        j += 1;
+    }
+    let second = lines.get(j)?.trim_start();
+    let (slot2, dest) = split_movq(second)?;
+    if slot != slot2 || !is_register(dest) {
         return None;
     }
     Some((vec![format!("    movq {source}, {dest}")], 2))
