@@ -1087,6 +1087,11 @@ fn peephole_once(text: &str) -> String {
                 i += take;
                 continue;
             }
+            if let Some((rewritten, take)) = fold_arith_identity(&lines, i) {
+                out.extend(rewritten);
+                i += take;
+                continue;
+            }
         }
         if let Some(rewritten) = fold_zero_idiom(first) {
             out.push(rewritten);
@@ -5406,6 +5411,71 @@ fn fold_immediate_arith(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)
                 }
             }
         }
+    }
+    None
+}
+
+/// Algebraic simplification: fold arithmetic with 0 or 1 into no-ops, and
+/// strength-reduce multiply by 2 into a shift by 1.
+///
+/// `addq $0, %rax`   → delete (no-op)
+/// `subq $0, %rax`   → delete (no-op)
+/// `imulq $1, %rax`  → delete (no-op)
+/// `imulq $0, %rax`  → `movq $0, %rax`
+/// `imulq $2, %rax`  → `shlq $1, %rax` (same overflow semantics)
+/// `orq $0, %rax`    → delete (no-op)
+/// `xorq $0, %rax`   → delete (no-op)
+/// `andq $0, %rax`   → `movq $0, %rax`
+/// `andq $-1, %rax`  → delete (no-op)
+fn fold_arith_identity(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (op, rest) = first.split_once(' ')?;
+    let (operand, dest) = rest.split_once(", ")?;
+    let imm = operand.strip_prefix('$')?;
+    let value: i64 = imm.parse().ok()?;
+    let dest = dest.trim();
+
+    match op {
+        "addq" => {
+            if value == 0 && dest == operand {
+                return Some((vec![], 1));
+            }
+        }
+        "subq" => {
+            if value == 0 && dest == operand {
+                return Some((vec![], 1));
+            }
+        }
+        "imulq" => {
+            if value == 1 && dest == operand {
+                return Some((vec![], 1));
+            }
+            if value == 0 && dest == operand {
+                return Some((vec![format!("    movq $0, {dest}")], 1));
+            }
+            if value == 2 && dest == operand {
+                return Some((vec![format!("    shlq $1, {dest}")], 1));
+            }
+        }
+        "orq" => {
+            if value == 0 && dest == operand {
+                return Some((vec![], 1));
+            }
+        }
+        "xorq" => {
+            if value == 0 && dest == operand {
+                return Some((vec![], 1));
+            }
+        }
+        "andq" => {
+            if value == 0 && dest == operand {
+                return Some((vec![format!("    movq $0, {dest}")], 1));
+            }
+            if value == -1 && dest == operand {
+                return Some((vec![], 1));
+            }
+        }
+        _ => return None,
     }
     None
 }
