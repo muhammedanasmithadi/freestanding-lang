@@ -1088,9 +1088,19 @@ fn peephole_once(text: &str) -> String {
                 continue;
             }
         }
+        if let Some(rewritten) = fold_zero_idiom(first) {
+            out.push(rewritten);
+            i += 1;
+            continue;
+        }
         if let Some(rewritten) = fold_load_through_rax(&lines, i) {
             out.extend(rewritten);
             i += 2;
+            continue;
+        }
+        if let Some((rewritten, take)) = fold_copy_coalesce(&lines, i) {
+            out.extend(rewritten);
+            i += take;
             continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
@@ -4544,8 +4554,40 @@ fn fold_load_through_rax(lines: &[&str], i: usize) -> Option<Vec<String>> {
     Some(vec![format!("    movq {source}, {register}")])
 }
 
-/// A block length loads into a register only for a compare, and the compare
-/// reads a memory operand in one instruction.
+/// A left operand parks in a register, copies to another register, and that
+/// register copies on. The middle register is dead between the two moves, so
+/// the first move can go straight to the final register.
+///
+/// `movq %rax, %rbx; movq %rbx, %rcx` becomes `movq %rax, %rcx`. The fold
+/// holds only when %rbx is not read after the second move, because the fold
+/// leaves %rbx holding its old value instead of %rax's value.
+fn fold_copy_coalesce(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (source, middle) = split_movq(first)?;
+    if !is_register(source) || !is_register(middle) {
+        return None;
+    }
+    let second = lines.get(i + 1)?.trim_start();
+    let (middle2, dest) = split_movq(second)?;
+    if middle != middle2 || source == dest {
+        return None;
+    }
+    if register_read_later(lines, i + 2, middle) {
+        return None;
+    }
+    Some((vec![format!("    movq {source}, {dest}")], 2))
+}
+
+/// `movq $0, %reg` is the same as `xorq %reg, %reg`: one byte shorter, and the
+/// CPU recognizes it as a zero idiom that does not depend on the old value.
+fn fold_zero_idiom(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("movq $0, ")?;
+    if is_register(rest) {
+        Some(format!("    xorq {rest}, {rest}"))
+    } else {
+        None
+    }
+}
 ///
 /// `cmpq mem, reg` is the same comparison as loading the memory into a scratch
 /// register and comparing the register. The scratch register is dead at the
