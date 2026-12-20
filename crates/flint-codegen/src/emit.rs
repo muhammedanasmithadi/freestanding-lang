@@ -1518,11 +1518,16 @@ fn collect_stmt_vars(
 /// alone.
 fn inlinable_functions(program: &Program) -> HashMap<String, usize> {
     let mut found = HashMap::new();
+    // Names of every Flint function declared in the program, including nested
+    // ones. Calls to these names target Flint functions whose bodies must be
+    // emitted; calls to any other name target extern/bridge functions that
+    // always exist in the runtime archive and never block inlining.
+    let flint_fn_names: HashSet<String> = collect_all_fn_names(program);
     // Fixed-point computation: a function whose body calls only functions
-    // already in `found` (or no functions at all) can itself be inlined.
-    // Iterate until no new functions are added, so a chain like
-    //   loop -> show_if_odd -> even_odd
-    // all become inlinable even though each level calls the one below it.
+    // already in `found` (or extern functions, or no functions at all) can
+    // itself be inlined. Iterate until no new functions are added, so a chain
+    // like loop -> show_if_odd -> even_odd all become inlinable even though
+    // each level calls the one below it.
     let mut changed = true;
     while changed {
         changed = false;
@@ -1541,11 +1546,12 @@ fn inlinable_functions(program: &Program) -> HashMap<String, usize> {
             }
             // An empty body declares a runtime/bridge symbol; it must not be
             // inlined. A non-empty body qualifies when every call inside it
-            // targets a function already in `found` (or there are no calls).
+            // targets a function already in `found`, an extern function, or no
+            // function at all.
             match &**body {
                 Expr::Block { stmts, .. } if stmts.is_empty() => continue,
                 _ => {
-                    if !body_all_calls_inlinable(body, &found, program) {
+                    if !body_all_calls_inlinable(body, &found, &flint_fn_names) {
                         continue;
                     }
                 }
@@ -1556,24 +1562,39 @@ fn inlinable_functions(program: &Program) -> HashMap<String, usize> {
     found
 }
 
-/// Whether every call inside `body` targets a function in `found` (or there
-/// are no calls at all). Mirrors `expr_calls`/`stmt_calls` but uses the
-/// inlinable set instead of treating every call as a blocker.
+/// Whether every call inside `body` targets a function in `found`, an extern
+/// function, or no function at all. Mirrors `expr_calls`/`stmt_calls` but uses
+/// the inlinable set instead of treating every call as a blocker. Calls to
+/// extern/bridge functions (names not in `flint_fn_names`) never block
+/// inlining because those symbols always exist in the runtime archive.
+/// Whether every call inside `body` targets a function in `found`, an extern
+/// function, or no function at all. Mirrors `expr_calls`/`stmt_calls` but uses
+/// the inlinable set instead of treating every call as a blocker. Calls to
+/// extern/bridge functions (names not in `flint_fn_names`) never block
+/// inlining because those symbols always exist in the runtime archive.
 fn body_all_calls_inlinable(
     body: &Expr,
     found: &HashMap<String, usize>,
-    program: &Program,
+    flint_fn_names: &HashSet<String>,
 ) -> bool {
     match body {
         Expr::Call { callee, .. } => {
             if let Expr::Var { name, .. } = callee.as_ref() {
-                found.contains_key(name)
+                // A call to a Flint function must target an inlinable function.
+                // A call to an extern/bridge function always exists in the
+                // runtime archive and never blocks inlining.
+                if flint_fn_names.contains(name.as_str()) {
+                    found.contains_key(name)
+                } else {
+                    true
+                }
             } else {
                 false // indirect call: cannot prove it targets an inlinable fn
             }
         }
         Expr::Block { stmts, .. } => {
-            stmts.iter().all(|stmt| stmt_all_calls_inlinable(stmt, found, program))
+            stmts.iter()
+                .all(|stmt| stmt_all_calls_inlinable(stmt, found, flint_fn_names))
         }
         Expr::If {
             cond,
@@ -1581,32 +1602,34 @@ fn body_all_calls_inlinable(
             else_branch,
             ..
         } => {
-            expr_all_calls_inlinable(cond, found, program)
-                && expr_all_calls_inlinable(then_branch, found, program)
+            expr_all_calls_inlinable(cond, found, flint_fn_names)
+                && expr_all_calls_inlinable(then_branch, found, flint_fn_names)
                 && else_branch
                     .as_ref()
-                    .map_or(true, |e| expr_all_calls_inlinable(e, found, program))
+                    .map_or(true, |e| expr_all_calls_inlinable(e, found, flint_fn_names))
         }
-        Expr::Some { value, .. } => expr_all_calls_inlinable(value, found, program),
+        Expr::Some { value, .. } => expr_all_calls_inlinable(value, found, flint_fn_names),
         Expr::Match { subject, arms, .. } => {
-            expr_all_calls_inlinable(subject, found, program)
-                && arms.iter().all(|arm| expr_all_calls_inlinable(&arm.body, found, program))
+            expr_all_calls_inlinable(subject, found, flint_fn_names)
+                && arms.iter().all(|arm| expr_all_calls_inlinable(&arm.body, found, flint_fn_names))
         }
-        Expr::Unary { operand, .. } => expr_all_calls_inlinable(operand, found, program),
+        Expr::Unary { operand, .. } => expr_all_calls_inlinable(operand, found, flint_fn_names),
         Expr::Binary { lhs, rhs, .. } => {
-            expr_all_calls_inlinable(lhs, found, program)
-                && expr_all_calls_inlinable(rhs, found, program)
+            expr_all_calls_inlinable(lhs, found, flint_fn_names)
+                && expr_all_calls_inlinable(rhs, found, flint_fn_names)
         }
         Expr::Index { object, index, .. } => {
-            expr_all_calls_inlinable(object, found, program)
-                && expr_all_calls_inlinable(index, found, program)
+            expr_all_calls_inlinable(object, found, flint_fn_names)
+                && expr_all_calls_inlinable(index, found, flint_fn_names)
         }
         Expr::Array { elements, .. } => {
-            elements.iter().all(|e| expr_all_calls_inlinable(e, found, program))
+            elements.iter().all(|e| expr_all_calls_inlinable(e, found, flint_fn_names))
         }
-        Expr::FieldAccess { object, .. } => expr_all_calls_inlinable(object, found, program),
+        Expr::FieldAccess { object, .. } => {
+            expr_all_calls_inlinable(object, found, flint_fn_names)
+        }
         Expr::Record { fields, .. } => {
-            fields.iter().all(|field| expr_all_calls_inlinable(&field.value, found, program))
+            fields.iter().all(|field| expr_all_calls_inlinable(&field.value, found, flint_fn_names))
         }
         Expr::Int { .. }
         | Expr::Bool { .. }
@@ -1620,45 +1643,144 @@ fn body_all_calls_inlinable(
 fn stmt_all_calls_inlinable(
     stmt: &Stmt,
     found: &HashMap<String, usize>,
-    program: &Program,
+    flint_fn_names: &HashSet<String>,
 ) -> bool {
     match stmt {
         Stmt::Assert { cond, message, .. } => {
-            expr_all_calls_inlinable(cond, found, program)
-                && expr_all_calls_inlinable(message, found, program)
+            expr_all_calls_inlinable(cond, found, flint_fn_names)
+                && expr_all_calls_inlinable(message, found, flint_fn_names)
         }
         Stmt::Use { .. } | Stmt::TypeAlias { .. } | Stmt::FnDecl { .. } => true,
-        Stmt::Let { init, .. } => expr_all_calls_inlinable(init, found, program),
+        Stmt::Let { init, .. } => expr_all_calls_inlinable(init, found, flint_fn_names),
         Stmt::Return { value, .. } => {
-            value.as_ref().map_or(true, |v| expr_all_calls_inlinable(v, found, program))
+            value
+                .as_ref()
+                .map_or(true, |v| expr_all_calls_inlinable(v, found, flint_fn_names))
         }
         Stmt::LetSome {
             init, otherwise, ..
         } => {
-            expr_all_calls_inlinable(init, found, program)
-                && otherwise
-                    .iter()
-                    .all(|s| stmt_all_calls_inlinable(s, found, program))
+            expr_all_calls_inlinable(init, found, flint_fn_names)
+                && otherwise.iter().all(|s| {
+                    stmt_all_calls_inlinable(s, found, flint_fn_names)
+                })
         }
         Stmt::For { from, to, body, .. } => {
-            expr_all_calls_inlinable(from, found, program)
-                && expr_all_calls_inlinable(to, found, program)
-                && expr_all_calls_inlinable(body, found, program)
+            expr_all_calls_inlinable(from, found, flint_fn_names)
+                && expr_all_calls_inlinable(to, found, flint_fn_names)
+                && expr_all_calls_inlinable(body, found, flint_fn_names)
         }
         Stmt::While { cond, body, .. } => {
-            expr_all_calls_inlinable(cond, found, program)
-                && expr_all_calls_inlinable(body, found, program)
+            expr_all_calls_inlinable(cond, found, flint_fn_names)
+                && expr_all_calls_inlinable(body, found, flint_fn_names)
         }
-        Stmt::Expr(expr) => expr_all_calls_inlinable(expr, found, program),
+        Stmt::Expr(expr) => expr_all_calls_inlinable(expr, found, flint_fn_names),
     }
 }
 
 fn expr_all_calls_inlinable(
     expr: &Expr,
     found: &HashMap<String, usize>,
-    program: &Program,
+    flint_fn_names: &HashSet<String>,
 ) -> bool {
-    body_all_calls_inlinable(expr, found, program)
+    body_all_calls_inlinable(expr, found, flint_fn_names)
+}
+
+/// Collect every Flint function name declared anywhere in the program,
+/// including functions nested inside other function bodies. Nested functions
+/// are real Flint functions whose bodies must be emitted; calls to them must
+/// not be treated as extern calls.
+fn collect_all_fn_names(program: &Program) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for stmt in &program.stmts {
+        collect_fn_names_from_stmt(stmt, &mut names);
+    }
+    names
+}
+
+fn collect_fn_names_from_stmt(stmt: &Stmt, names: &mut HashSet<String>) {
+    match stmt {
+        Stmt::FnDecl { name, body, .. } => {
+            names.insert(name.clone());
+            collect_fn_names_from_expr(body, names);
+        }
+        Stmt::LetSome { otherwise, .. } => {
+            for s in otherwise {
+                collect_fn_names_from_stmt(s, names);
+            }
+        }
+        Stmt::For { body, .. } => {
+            collect_fn_names_from_expr(body, names);
+        }
+        Stmt::While { body, .. } => {
+            collect_fn_names_from_expr(body, names);
+        }
+        _ => {}
+    }
+}
+
+fn collect_fn_names_from_expr(expr: &Expr, names: &mut HashSet<String>) {
+    match expr {
+        Expr::Block { stmts, .. } => {
+            for stmt in stmts {
+                collect_fn_names_from_stmt(stmt, names);
+            }
+        }
+        Expr::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_fn_names_from_expr(cond, names);
+            collect_fn_names_from_expr(then_branch, names);
+            if let Some(else_branch) = else_branch {
+                collect_fn_names_from_expr(else_branch, names);
+            }
+        }
+        Expr::Some { value, .. } => {
+            collect_fn_names_from_expr(value, names);
+        }
+        Expr::Match { subject, arms, .. } => {
+            collect_fn_names_from_expr(subject, names);
+            for arm in arms {
+                collect_fn_names_from_expr(&arm.body, names);
+            }
+        }
+        Expr::Unary { operand, .. } => {
+            collect_fn_names_from_expr(operand, names);
+        }
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_fn_names_from_expr(lhs, names);
+            collect_fn_names_from_expr(rhs, names);
+        }
+        Expr::Index { object, index, .. } => {
+            collect_fn_names_from_expr(object, names);
+            collect_fn_names_from_expr(index, names);
+        }
+        Expr::Array { elements, .. } => {
+            for element in elements {
+                collect_fn_names_from_expr(element, names);
+            }
+        }
+        Expr::FieldAccess { object, .. } => {
+            collect_fn_names_from_expr(object, names);
+        }
+        Expr::Record { fields, spread, .. } => {
+            for field in fields {
+                collect_fn_names_from_expr(&field.value, names);
+            }
+            if let Some(spread) = spread {
+                collect_fn_names_from_expr(spread, names);
+            }
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                collect_fn_names_from_expr(arg, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The parameters, the return type, and the expression a function answers with.
