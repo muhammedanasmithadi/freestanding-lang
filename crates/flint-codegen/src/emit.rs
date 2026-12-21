@@ -4942,13 +4942,15 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
         return None;
     }
     // Scan forward past instructions that don't write to the slot or read the
-    // source register.
+    // source register. A store TO slot (dest == slot) clobbers it; reading FROM
+    // slot (slot2 == slot) does not. Non-movq instructions pass through.
     let mut j = i + 1;
     while j < lines.len() {
         let line = lines[j].trim_start();
-        let (slot2, dest) = split_movq(line)?;
-        if slot == slot2 || dest == source {
-            break;
+        if let Some((slot2, dest)) = split_movq(line) {
+            if dest == slot || dest == source {
+                break;
+            }
         }
         j += 1;
     }
