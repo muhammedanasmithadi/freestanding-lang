@@ -4948,7 +4948,7 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     while j < lines.len() {
         let line = lines[j].trim_start();
         if let Some((slot2, dest)) = split_movq(line) {
-            if dest == slot || dest == source {
+            if slot2 == slot || dest == source {
                 break;
             }
         }
