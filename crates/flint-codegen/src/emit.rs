@@ -5060,16 +5060,43 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     // Scan forward past instructions that don't write to the slot or read the
     // source register. A store TO slot (dest == slot) clobbers it; reading FROM
     // slot (slot2 == slot) does not. Non-movq instructions pass through.
+    //
+    // We stop at the first load from the slot, which is the instruction we fold
+    // with. But we must keep scanning past it: if the slot is read again later,
+    // the fold is invalid because it removes the store and a later read would
+    // get the wrong value.
     let mut j = i + 1;
+    let mut load_at = None;
     while j < lines.len() {
         let line = lines[j].trim_start();
         if let Some((slot2, dest)) = split_movq(line) {
-            if slot2 == slot || dest == source {
-                break;
+            if dest == slot {
+                // A store to the slot clobbers it. If we already found a load,
+                // the write makes any later read safe (it reads the written
+                // value). If no load yet, the store was overwritten before the
+                // load, so we can't fold.
+                if load_at.is_some() {
+                    break;
+                } else {
+                    return None;
+                }
+            }
+            if slot2 == slot {
+                // A read from the slot.
+                if load_at.is_some() {
+                    // The slot is read twice with no intervening write: the
+                    // store is needed for the second read, so we can't fold.
+                    return None;
+                }
+                load_at = Some(j);
+            } else if dest == source {
+                // A write to the source register clobbers it.
+                return None;
             }
         }
         j += 1;
     }
+    let j = load_at?;
     let second = lines.get(j)?.trim_start();
     let (slot2, dest) = split_movq(second)?;
     if slot != slot2 || !is_register(dest) {
@@ -5088,13 +5115,15 @@ fn fold_load_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     if !is_frame_slot(slot) || !is_register(src) {
         return None;
     }
-    // Scan forward past instructions that don't write to the slot or read the
-    // destination register.
+    // Scan forward past instructions that don't write to the slot or read or
+    // write the destination register. A store TO slot (dest == slot) clobbers
+    // it; reading FROM slot (slot2 == slot) does not. Reading from src means
+    // the loaded value is used, so the fold would change its meaning.
     let mut j = i + 1;
     while j < lines.len() {
         let line = lines[j].trim_start();
         let (slot2, dest) = split_movq(line)?;
-        if slot == slot2 || dest == src {
+        if slot == slot2 || dest == src || reads_register(line, src) {
             break;
         }
         j += 1;
