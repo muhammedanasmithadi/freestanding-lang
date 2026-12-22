@@ -22,11 +22,6 @@ const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
 /// The signed minimum, which `idiv` refuses to divide by minus one.
 const INT64_MIN: i64 = -9223372036854775808;
 
-/// A counted loop whose trip count is at most this many iterations is unrolled
-/// into straight-line code instead of a branch loop. Unrolling larger loops
-/// would bloat code size faster than the branch savings pay back.
-const LOOP_UNROLL_THRESHOLD: i64 = 8;
-
 /// A runtime symbol a Flint declaration names with an empty body.
 struct Bridge {
     /// The Flint parameter types the declaration writes, in order.
@@ -1092,11 +1087,6 @@ fn peephole_once(text: &str) -> String {
                 i += take;
                 continue;
             }
-            if let Some((rewritten, take)) = fold_arith_identity(&lines, i) {
-                out.extend(rewritten);
-                i += take;
-                continue;
-            }
         }
         if let Some(rewritten) = fold_zero_idiom(first) {
             out.push(rewritten);
@@ -1109,16 +1099,6 @@ fn peephole_once(text: &str) -> String {
             continue;
         }
         if let Some((rewritten, take)) = fold_copy_coalesce(&lines, i) {
-            out.extend(rewritten);
-            i += take;
-            continue;
-        }
-        if let Some((rewritten, take)) = fold_store_load(&lines, i) {
-            out.extend(rewritten);
-            i += take;
-            continue;
-        }
-        if let Some((rewritten, take)) = fold_load_store(&lines, i) {
             out.extend(rewritten);
             i += take;
             continue;
@@ -2380,93 +2360,50 @@ impl Emitter<'_> {
                     // the lower bound parks in the word below its depth, and the
                     // upper bound reads a depth lower and touches only words
                     // below that one.
+                    let _ = self.expr(from, None, depth);
+                    let cursor = self.temp_slot(depth);
+                    self.line(&format!("movq %rax, {cursor}"));
+                    let _ = self.expr(to, None, depth + 1);
+                    let limit = self.temp_slot(depth + 1);
+                    self.line(&format!("movq %rax, {limit}"));
+
+                    let start = self.label("loop");
+                    let done = self.label("loopend");
+                    self.line(&format!("{start}:"));
+                    self.line(&format!("movq {cursor}, %rax"));
+                    self.line(&format!("movq {limit}, %rcx"));
+                    self.line("cmpq %rcx, %rax");
+                    self.line(&format!("jge {done}"));
+
+                    // The counter is read-only inside the body, so it is bound
+                    // to the cursor slot rather than to a slot of its own.
                     //
-                    // When both bounds are integer literals and the trip count
-                    // is small, unroll the loop into straight-line code: write
-                    // each iteration's counter value to the cursor slot and run
-                    // the body, with no compare, branch, increment, or jump.
-                    let unrolled = if let (
-                        Expr::Int { value: from_val, .. },
-                        Expr::Int { value: to_val, .. },
-                    ) = (from.as_ref(), to.as_ref())
-                    {
-                        let count = *to_val - *from_val;
-                        if count > 0 && count <= LOOP_UNROLL_THRESHOLD {
-                            Some((*from_val, count as usize))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
+                    // It is bound in the scope the loop just pushed, and not in
+                    // the outermost one: a `let i` before the loop lives in an
+                    // inner scope, and a binding in an outer one loses every
+                    // lookup to it, so the body read the `let` and the counter
+                    // was a word nothing could name. `let i = 5; for i in 0..3
+                    // { print(i) }` printed 5,5,5 and the program believed it.
+                    self.scopes.push(HashMap::new());
+                    let cursor_offset = self.temp_offset(depth);
+                    self.scopes.last_mut().expect("a scope is open").insert(
+                        name.clone(),
+                        Binding::Local {
+                            frames: 0,
+                            offset: cursor_offset,
+                            ty: Type::Int,
+                        },
+                    );
+                    let _ = self.expr(body, None, depth + 2);
+                    self.scopes.pop();
 
-                    if let Some((first_val, count)) = unrolled {
-                        let cursor = self.temp_slot(depth);
-                        self.scopes.push(HashMap::new());
-                        let cursor_offset = self.temp_offset(depth);
-                        self.scopes.last_mut().expect("a scope is open").insert(
-                            name.clone(),
-                            Binding::Local {
-                                frames: 0,
-                                offset: cursor_offset,
-                                ty: Type::Int,
-                            },
-                        );
-                        for i in 0..count {
-                            self.line(&format!(
-                                "movq ${}, %rax",
-                                first_val + i as i64
-                            ));
-                            self.line(&format!("movq %rax, {cursor}"));
-                            let _ = self.expr(body, None, depth + 2);
-                        }
-                        self.scopes.pop();
-                    } else {
-                        let _ = self.expr(from, None, depth);
-                        let cursor = self.temp_slot(depth);
-                        self.line(&format!("movq %rax, {cursor}"));
-                        let _ = self.expr(to, None, depth + 1);
-                        let limit = self.temp_slot(depth + 1);
-                        self.line(&format!("movq %rax, {limit}"));
-
-                        let start = self.label("loop");
-                        let done = self.label("loopend");
-                        self.line(&format!("{start}:"));
-                        self.line(&format!("movq {cursor}, %rax"));
-                        self.line(&format!("movq {limit}, %rcx"));
-                        self.line("cmpq %rcx, %rax");
-                        self.line(&format!("jge {done}"));
-
-                        // The counter is read-only inside the body, so it is bound
-                        // to the cursor slot rather than to a slot of its own.
-                        //
-                        // It is bound in the scope the loop just pushed, and not in
-                        // the outermost one: a `let i` before the loop lives in an
-                        // inner scope, and a binding in an outer one loses every
-                        // lookup to it, so the body read the `let` and the counter
-                        // was a word nothing could name. `let i = 5; for i in 0..3
-                        // { print(i) }` printed 5,5,5 and the program believed it.
-                        self.scopes.push(HashMap::new());
-                        let cursor_offset = self.temp_offset(depth);
-                        self.scopes.last_mut().expect("a scope is open").insert(
-                            name.clone(),
-                            Binding::Local {
-                                frames: 0,
-                                offset: cursor_offset,
-                                ty: Type::Int,
-                            },
-                        );
-                        let _ = self.expr(body, None, depth + 2);
-                        self.scopes.pop();
-
-                        // The counter moves by one, and the loop tests it again. No
-                        // recursion, so the stack does not grow with the count.
-                        self.line(&format!("movq {cursor}, %rax"));
-                        self.line("incq %rax");
-                        self.line(&format!("movq %rax, {cursor}"));
-                        self.line(&format!("jmp {start}"));
-                        self.line(&format!("{done}:"));
-                    }
+                    // The counter moves by one, and the loop tests it again. No
+                    // recursion, so the stack does not grow with the count.
+                    self.line(&format!("movq {cursor}, %rax"));
+                    self.line("incq %rax");
+                    self.line(&format!("movq %rax, {cursor}"));
+                    self.line(&format!("jmp {start}"));
+                    self.line(&format!("{done}:"));
                     last = Type::Unit;
                 }
                 Stmt::While { cond, body, .. } => {
@@ -3251,15 +3188,9 @@ impl Emitter<'_> {
         // slots land at positive (%rsp) offsets; otherwise call the runtime.
         // The red zone below %rsp is not safe across callee calls, and
         // temp_slot(0) may hold a live value from a shallower depth.
-        let all_positive = !self.frame_chain && self.frame > (depth + 4) * WORD;
-        if all_positive {
+        if false {
+            // Inline path. All spill slots at positive offsets.
             let right_base_slot = self.temp_slot(depth + 3);
-            let oom_1 = self.label("concat_oom_1");
-            let copy_left_loop = self.label("concat_copy_left_loop");
-            let copy_left_done = self.label("concat_copy_left_done");
-            let copy_right_loop = self.label("concat_copy_right_loop");
-            let copy_right_done = self.label("concat_copy_right_done");
-            let oom_2 = self.label("concat_oom_2");
             // 1. Save left_len, right_len, left_base, right_base
             self.line(&format!("movq %rsi, {}", self.temp_slot(depth)));       // left_len
             self.line(&format!("movq %rcx, {}", self.temp_slot(depth + 1)));   // right_len
@@ -3268,78 +3199,29 @@ impl Emitter<'_> {
             // 2. Compute total_len = left_len + right_len
             self.line("movq %rsi, %rax");          // rax = left_len
             self.line("addq %rcx, %rax");          // rax = total_len
-            // 3. Allocate arena(total_len, 1) -- INLINE (align=1, no rounding)
+            // 3. Allocate arena(total_len, 1)
             self.line("movq %rax, %rdi");          // rdi = total_len
             self.line("movq $1, %rsi");            // rsi = 1
-            self.line("call flint_rt_arena_ptr");  // rax = arena ptr
-            self.line("movq %rax, %r11");          // r11 = arena ptr
-            self.line("movq 16(%r11), %rdx");      // rdx = arena.offset = begin (align=1)
-            self.line("addq %rdi, %rdx");          // rdx = end = offset + total_len
-            self.line("movq 8(%r11), %rcx");       // rcx = arena.end
-            self.line("subq (%r11), %rcx");        // rcx = capacity = end - start
-            self.line("cmpq %rcx, %rdx");          // end vs capacity
-            self.line(&format!("ja {oom_1}"));
-            self.line("movq %rdx, 16(%r11)");      // arena.offset = end
-            self.line("movq (%r11), %rax");        // rax = arena.start
-            self.line("subq %rdi, %rdx");          // rdx = offset = end - total_len
-            self.line("addq %rax, %rdx");          // rdx = start + offset = block_ptr
-            self.line("movq %rdx, %rax");          // rax = block_ptr
-            // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len) -- INLINE
+            self.line("call flint_rt_alloc");      // %rax = block_ptr
+            // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len)
             self.line("movq %rax, %rdi");          // %rdi = block_ptr
             self.line(&format!("movq {}, %rsi", self.temp_slot(depth + 2)));   // %rsi = left_base
             self.line(&format!("movq {}, %rdx", self.temp_slot(depth)));       // %rdx = left_len
-            self.line("movq %rdi, %rax");          // %rax = result = block_ptr
-            self.line(&format!("{copy_left_loop}:"));
-            self.line("testq %rdx, %rdx");
-            self.line(&format!("jz {copy_left_done}"));
-            self.line("movzbq (%rsi), %rcx");
-            self.line("movb %cl, (%rdi)");
-            self.line("incq %rsi");
-            self.line("incq %rdi");
-            self.line("decq %rdx");
-            self.line(&format!("jmp {copy_left_loop}"));
-            self.line(&format!("{copy_left_done}:"));
+            self.line("call flint_rt_copy_bytes");
             // 5. Compute dest = block_ptr + left_len; save dest to reuse left_base slot
             self.line("movq %rax, %rcx");            // %rcx = block_ptr
             self.line(&format!("movq {}, %rax", self.temp_slot(depth)));       // %rax = left_len
             self.line("addq %rcx, %rax");            // %rax = dest
             self.line(&format!("movq %rax, {}", self.temp_slot(depth + 2)));   // reuse left_base slot
-            // 6. Copy right bytes: copy_bytes(dest, right_base, right_len) -- INLINE
+            // 6. Copy right bytes: copy_bytes(dest, right_base, right_len)
             self.line("movq %rax, %rdi");            // %rdi = dest
             self.line(&format!("movq {}, %rsi", right_base_slot));             // %rsi = right_base
             self.line(&format!("movq {}, %rdx", self.temp_slot(depth + 1)));   // %rdx = right_len
-            self.line("movq %rdi, %rax");            // %rax = result = dest
-            self.line(&format!("{copy_right_loop}:"));
-            self.line("testq %rdx, %rdx");
-            self.line(&format!("jz {copy_right_done}"));
-            self.line("movzbq (%rsi), %rcx");
-            self.line("movb %cl, (%rdi)");
-            self.line("incq %rsi");
-            self.line("incq %rdi");
-            self.line("decq %rdx");
-            self.line(&format!("jmp {copy_right_loop}"));
-            self.line(&format!("{copy_right_done}:"));
-            // 7. Allocate pair: arena(16, 8) -- INLINE (align=8, full rounding)
+            self.line("call flint_rt_copy_bytes");
+            // 7. Allocate pair: flint_rt_alloc(16, 8)
             self.line("movq $16, %rdi");             // %rdi = 16
             self.line("movq $8, %rsi");              // %rsi = 8
-            self.line("call flint_rt_arena_ptr");    // rax = arena ptr
-            self.line("movq %rax, %r11");            // r11 = arena ptr
-            self.line("movq 16(%r11), %rdx");        // rdx = arena.offset
-            self.line("movq %rsi, %rcx");            // rcx = align = 8
-            self.line("decq %rcx");                  // rcx = mask = 7
-            self.line("addq %rcx, %rdx");            // rdx = offset + mask
-            self.line("notq %rcx");                  // rcx = !mask
-            self.line("andq %rcx, %rdx");            // rdx = begin = (offset + mask) & !mask
-            self.line("addq %rdi, %rdx");            // rdx = end = begin + size
-            self.line("movq 8(%r11), %rcx");         // rcx = arena.end
-            self.line("subq (%r11), %rcx");          // rcx = capacity = end - start
-            self.line("cmpq %rcx, %rdx");            // end vs capacity
-            self.line(&format!("ja {oom_2}"));
-            self.line("movq %rdx, 16(%r11)");        // arena.offset = end
-            self.line("movq (%r11), %rax");          // rax = arena.start
-            self.line("subq %rdi, %rdx");            // rdx = begin = end - size
-            self.line("addq %rax, %rdx");            // rdx = start + begin = pair_ptr
-            self.line("movq %rdx, %rax");            // rax = pair_ptr
+            self.line("call flint_rt_alloc");        // %rax = pair_ptr
             // 8. pair[0] = block_ptr = dest - left_len
             self.line("movq %rax, %rdi");            // %rdi = pair_ptr
             self.line(&format!("movq {}, %rax", self.temp_slot(depth + 2)));   // %rax = dest
@@ -3353,14 +3235,6 @@ impl Emitter<'_> {
             self.line("movq %rdi, %rax");            // %rax = pair_ptr
             self.line(&format!("movq %rax, {left}"));
             self.line(&format!("movq {left}, %rax"));
-            // Out-of-memory handlers: the arena is exhausted, so trap.
-            // flint_rt_out_of_memory is noreturn; ud2 is a safety net.
-            self.line(&format!("{oom_1}:"));
-            self.line("call flint_rt_out_of_memory");
-            self.line("ud2");
-            self.line(&format!("{oom_2}:"));
-            self.line("call flint_rt_out_of_memory");
-            self.line("ud2");
         } else {
             // Fallback: call the runtime flint_rt_str_concat directly.
             // Arguments are already in place: %rdi = left.base, %rsi = left.len,
@@ -5046,96 +4920,6 @@ fn fold_copy_coalesce(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> 
     Some((vec![format!("    movq {source}, {dest}")], 2))
 }
 
-/// `movq $0, %reg` is the same as `xorq %reg, %reg`: one byte shorter, and the
-/// store is dead and the load can read directly from the register that was
-/// stored:
-///
-/// `movq %rax, 24(%rsp); movq 24(%rsp), %rbx` → `movq %rax, %rbx`
-fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
-    let first = lines[i].trim_start();
-    let (source, slot) = split_movq(first)?;
-    if !is_frame_slot(slot) || !is_register(source) {
-        return None;
-    }
-    // Scan forward past instructions that don't write to the slot or read the
-    // source register. A store TO slot (dest == slot) clobbers it; reading FROM
-    // slot (slot2 == slot) does not. Non-movq instructions pass through.
-    //
-    // We stop at the first load from the slot, which is the instruction we fold
-    // with. But we must keep scanning past it: if the slot is read again later,
-    // the fold is invalid because it removes the store and a later read would
-    // get the wrong value.
-    let mut j = i + 1;
-    let mut load_at = None;
-    while j < lines.len() {
-        let line = lines[j].trim_start();
-        if let Some((slot2, dest)) = split_movq(line) {
-            if dest == slot {
-                // A store to the slot clobbers it. If we already found a load,
-                // the write makes any later read safe (it reads the written
-                // value). If no load yet, the store was overwritten before the
-                // load, so we can't fold.
-                if load_at.is_some() {
-                    break;
-                } else {
-                    return None;
-                }
-            }
-            if slot2 == slot {
-                // A read from the slot.
-                if load_at.is_some() {
-                    // The slot is read twice with no intervening write: the
-                    // store is needed for the second read, so we can't fold.
-                    return None;
-                }
-                load_at = Some(j);
-            } else if dest == source {
-                // A write to the source register clobbers it.
-                return None;
-            }
-        }
-        j += 1;
-    }
-    let j = load_at?;
-    let second = lines.get(j)?.trim_start();
-    let (slot2, dest) = split_movq(second)?;
-    if slot != slot2 || !is_register(dest) {
-        return None;
-    }
-    Some((vec![format!("    movq {source}, {dest}")], 2))
-}
-
-/// A load from a frame slot is immediately stored to another register, so the
-/// load can read directly into the destination register:
-///
-/// `movq 24(%rsp), %rax; movq %rax, %rbx` → `movq 24(%rsp), %rbx`
-fn fold_load_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
-    let first = lines[i].trim_start();
-    let (slot, src) = split_movq(first)?;
-    if !is_frame_slot(slot) || !is_register(src) {
-        return None;
-    }
-    // Scan forward past instructions that don't write to the slot or read or
-    // write the destination register. A store TO slot (dest == slot) clobbers
-    // it; reading FROM slot (slot2 == slot) does not. Reading from src means
-    // the loaded value is used, so the fold would change its meaning.
-    let mut j = i + 1;
-    while j < lines.len() {
-        let line = lines[j].trim_start();
-        let (slot2, dest) = split_movq(line)?;
-        if slot == slot2 || dest == src || reads_register(line, src) {
-            break;
-        }
-        j += 1;
-    }
-    let second = lines.get(j)?.trim_start();
-    let (slot2, dest2) = split_movq(second)?;
-    if slot != slot2 || !is_register(dest2) {
-        return None;
-    }
-    Some((vec![format!("    movq {slot}, {dest2}")], 2))
-}
-
 /// `movq %src, %dst; movq slot, %dst` deletes the first store when %dst is
 /// overwritten by the second before being read. The second store completely
 /// replaces the value in %dst, so the first is dead regardless of what %src held.
@@ -5147,12 +4931,9 @@ fn fold_dead_reg_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)>
     }
     let second = lines.get(i + 1)?.trim_start();
     let (slot2, dest2) = split_movq(second)?;
-    if middle != dest2 || !is_memory(slot2) {
+    if middle != dest2 || !is_frame_slot(slot2) {
         return None;
     }
-    // %middle is written by the second instruction before being read, so the
-    // first store is dead. Check that %middle isn't read between them (there are
-    // no instructions between, so this holds trivially).
     Some((vec![format!("    movq {slot2}, {dest2}")], 2))
 }
 
@@ -5578,71 +5359,6 @@ fn fold_immediate_arith(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)
                 }
             }
         }
-    }
-    None
-}
-
-/// Algebraic simplification: fold arithmetic with 0 or 1 into no-ops, and
-/// strength-reduce multiply by 2 into a shift by 1.
-///
-/// `addq $0, %rax`   → delete (no-op)
-/// `subq $0, %rax`   → delete (no-op)
-/// `imulq $1, %rax`  → delete (no-op)
-/// `imulq $0, %rax`  → `movq $0, %rax`
-/// `imulq $2, %rax`  → `shlq $1, %rax` (same overflow semantics)
-/// `orq $0, %rax`    → delete (no-op)
-/// `xorq $0, %rax`   → delete (no-op)
-/// `andq $0, %rax`   → `movq $0, %rax`
-/// `andq $-1, %rax`  → delete (no-op)
-fn fold_arith_identity(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
-    let first = lines[i].trim_start();
-    let (op, rest) = first.split_once(' ')?;
-    let (operand, dest) = rest.split_once(", ")?;
-    let imm = operand.strip_prefix('$')?;
-    let value: i64 = imm.parse().ok()?;
-    let dest = dest.trim();
-
-    match op {
-        "addq" => {
-            if value == 0 && dest == operand {
-                return Some((vec![], 1));
-            }
-        }
-        "subq" => {
-            if value == 0 && dest == operand {
-                return Some((vec![], 1));
-            }
-        }
-        "imulq" => {
-            if value == 1 && dest == operand {
-                return Some((vec![], 1));
-            }
-            if value == 0 && dest == operand {
-                return Some((vec![format!("    movq $0, {dest}")], 1));
-            }
-            if value == 2 && dest == operand {
-                return Some((vec![format!("    shlq $1, {dest}")], 1));
-            }
-        }
-        "orq" => {
-            if value == 0 && dest == operand {
-                return Some((vec![], 1));
-            }
-        }
-        "xorq" => {
-            if value == 0 && dest == operand {
-                return Some((vec![], 1));
-            }
-        }
-        "andq" => {
-            if value == 0 && dest == operand {
-                return Some((vec![format!("    movq $0, {dest}")], 1));
-            }
-            if value == -1 && dest == operand {
-                return Some((vec![], 1));
-            }
-        }
-        _ => return None,
     }
     None
 }
