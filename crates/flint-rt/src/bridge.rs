@@ -7,7 +7,7 @@
 
 use core::ptr;
 
-use crate::arena::{arena, Arena};
+use crate::arena::arena;
 use crate::io::{write_str, write_u64, Io, SelectedIo};
 
 /// The status a runtime trap exits with, picked as the conventional shell code
@@ -24,16 +24,6 @@ pub extern "C" fn flint_rt_alloc(size: usize, align: usize) -> *mut u8 {
         Some(block) => block.as_ptr(),
         None => ptr::null_mut(),
     }
-}
-
-/// Return a pointer to the guest arena struct, for inlined bump allocation.
-///
-/// The code generator reads `start` at +0, `end` at +8, and `offset` at +16
-/// of the struct, bumps `offset`, and returns `start + begin`. No call to
-/// `flint_rt_alloc` is needed when the generator inlines this logic.
-#[no_mangle]
-pub extern "C" fn flint_rt_arena_ptr() -> *mut u8 {
-    arena() as *mut Arena as *mut u8
 }
 
 /// Take `size` zeroed bytes aligned to `align` from the guest arena.
