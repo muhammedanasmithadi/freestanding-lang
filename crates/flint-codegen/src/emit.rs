@@ -3258,10 +3258,12 @@ impl Emitter<'_> {
             self.line("movq %rsi, %rax");          // rax = left_len
             self.line("addq %rcx, %rax");          // rax = total_len
             // 3. Allocate arena(total_len, 1) -- INLINE via flint_rt_arena_ptr
-            self.line("movq %rax, %rdi");          // rdi = total_len
             self.line("call flint_rt_arena_ptr");  // rax = arena ptr
             self.line("movq %rax, %r11");          // r11 = arena ptr
             self.line("movq 16(%r11), %rdx");      // rdx = arena.offset = begin (align=1)
+            self.line(&format!("movq {}, %rdi", self.temp_slot(depth)));   // %rdi = left.len (reload)
+            self.line(&format!("movq {}, %rcx", self.temp_slot(depth + 1)));   // %rcx = right.len (reload!)
+            self.line("addq %rcx, %rdi");          // %rdi = total_len = left.len + right.len
             self.line("addq %rdi, %rdx");          // rdx = end = offset + total_len
             self.line("movq 8(%r11), %rcx");       // rcx = arena.end
             self.line("subq (%r11), %rcx");        // rcx = capacity = end - start
