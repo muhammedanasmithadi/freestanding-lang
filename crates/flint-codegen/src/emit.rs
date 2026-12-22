@@ -3188,7 +3188,8 @@ impl Emitter<'_> {
         // slots land at positive (%rsp) offsets; otherwise call the runtime.
         // The red zone below %rsp is not safe across callee calls, and
         // temp_slot(0) may hold a live value from a shallower depth.
-        if false {
+        let all_positive = !self.frame_chain && self.frame > (depth + 4) * WORD;
+        if all_positive {
             // Inline path. All spill slots at positive offsets.
             let right_base_slot = self.temp_slot(depth + 3);
             // 1. Save left_len, right_len, left_base, right_base
