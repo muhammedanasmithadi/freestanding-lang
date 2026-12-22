@@ -1104,9 +1104,14 @@ fn peephole_once(text: &str) -> String {
             continue;
         }
         if let Some((rewritten, take)) = fold_dead_reg_store(&lines, i) {
-            out.extend(rewritten);
-            i += take;
-            continue;
+            // out.extend(rewritten);
+            // i += take;
+            // continue;
+        }
+        if let Some((rewritten, take)) = fold_store_load(&lines, i) {
+            // out.extend(rewritten);
+            // i += take;
+            // continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
@@ -4146,7 +4151,7 @@ impl Emitter<'_> {
         if symbol.as_deref() == Some("flint_rt_str_len") && args.len() == 1 {
             // Constant folding: length of a string literal is known at compile time.
             if let Expr::Str { value, .. } = &args[0] {
-                self.line(&format!("movq {}, %rax", value.len()));
+                self.line(&format!("movq ${}, %rax", value.len()));
                 return Type::Int;
             }
             self.expr(&args[0], None, depth);
@@ -4937,6 +4942,109 @@ fn fold_dead_reg_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)>
     Some((vec![format!("    movq {slot2}, {dest2}")], 2))
 }
 
+/// `movq %rax, slot; movq slot, %reg` becomes `movq %rax, %reg`.
+fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (source, slot) = split_movq(first)?;
+    if !is_frame_slot(slot) || !is_register(source) {
+        return None;
+    }
+    // Find the next load from `slot`. Before that, nothing may write to `slot`
+    // or to `source`. After the load, `slot` must not be read again before
+    // being written: the fold removes the store, so a later read would get
+    // stale data.
+    let mut j = i + 1;
+    let mut load_at = None;
+    while j < lines.len() {
+        let line = lines[j].trim_start();
+        if let Some((slot2, dest)) = split_movq(line) {
+            if dest == slot {
+                // A store to the slot clobbers it before we can load.
+                return None;
+            }
+            if slot2 == slot {
+                // A read from the slot.
+                if load_at.is_some() {
+                    // The slot is read twice with no intervening write: the
+                    // store is needed for the second read, so we can't fold.
+                    return None;
+                }
+                load_at = Some(j);
+            } else if dest == source {
+                // A write to the source register clobbers it.
+                return None;
+            }
+        } else if reads_slot(line, slot) {
+            // A non-movq instruction reads the slot (e.g. cmpq slot, %rax).
+            if load_at.is_some() {
+                // The slot is read after the load: the store is needed.
+                return None;
+            }
+            // A read before the load doesn't matter.
+        } else if writes_slot(line, slot) {
+            // A write to the slot clobbers it before we can load.
+            return None;
+        }
+        j += 1;
+    }
+    let j = load_at?;
+    // After the load, scan for any read of the slot before a write.
+    for k in (j + 1)..lines.len() {
+        let line = lines[k].trim_start();
+        if reads_slot(line, slot) {
+            return None;
+        }
+        if writes_slot(line, slot) {
+            break;
+        }
+    }
+    let second = lines.get(j)?.trim_start();
+    let (slot2, dest) = split_movq(second)?;
+    if slot != slot2 || !is_register(dest) {
+        return None;
+    }
+    Some((vec![format!("    movq {source}, {dest}")], 2))
+}
+
+/// True when `line` reads from the memory `slot` (e.g. `cmpq slot, %rax`).
+fn reads_slot(line: &str, slot: &str) -> bool {
+    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
+        return false;
+    };
+    if opcode.starts_with('j') {
+        return false;
+    }
+    match opcode {
+        // Memory read operand is the first operand (before ", ").
+        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq"
+        | "cmpq" | "testq" | "testb"
+        | "addq" | "subq" | "imulq" | "andq" | "orq" | "xorq" => {
+            rest.split_once(", ").map(|(s, _)| s == slot).unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
+/// True when `line` writes to the memory `slot` (e.g. `movq %rax, slot`).
+fn writes_slot(line: &str, slot: &str) -> bool {
+    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
+        return false;
+    };
+    if opcode.starts_with('j') || matches!(opcode, "cmpq" | "testq" | "testb") {
+        return false;
+    }
+    match opcode {
+        // Memory write operand is the destination (after ", ").
+        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq" => {
+            rest.split_once(", ").map(|(_, d)| d == slot).unwrap_or(false)
+        }
+        "addq" | "subq" | "imulq" | "incq" | "decq" | "andq" | "orq" | "xorq" => {
+            rest.contains(slot)
+        }
+        _ => false,
+    }
+}
+
 /// `movq $0, %reg` is the same as `xorq %reg, %reg`: one byte shorter, and the
 /// CPU recognizes it as a zero idiom that does not depend on the old value.
 fn fold_zero_idiom(line: &str) -> Option<String> {
@@ -5119,26 +5227,6 @@ fn fold_loop_tail(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
         return None;
     }
     Some((vec![format!("    incq {slot}")], 3))
-}
-
-/// True when the line writes the memory operand, so a value in it is not the
-/// one a later load would read.
-fn writes_slot(line: &str, slot: &str) -> bool {
-    let Some((opcode, rest)) = line.trim_start().split_once(' ') else {
-        return false;
-    };
-    if opcode.starts_with('j') || matches!(opcode, "cmpq" | "testq" | "testb") {
-        return false;
-    }
-    match opcode {
-        "movq" | "movl" | "movzbq" | "movzbl" | "leaq" | "movabsq" => {
-            rest.split_once(", ").map(|(_, d)| d) == Some(slot)
-        }
-        "addq" | "subq" | "imulq" | "incq" | "decq" | "andq" | "orq" | "xorq" => {
-            rest.contains(slot)
-        }
-        _ => false,
-    }
 }
 
 /// A value parks to a scratch word and reloads it immediately, so the park is
