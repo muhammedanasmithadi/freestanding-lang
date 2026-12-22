@@ -4968,6 +4968,9 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
                 // A write to the source register clobbers it.
                 return None;
             }
+        } else if writes_register(line, source) {
+            // A non-movq instruction writes to source register, clobbering it.
+            return None;
         } else if reads_slot(line, slot) {
             // A non-movq instruction reads the slot (e.g. cmpq slot, %rax).
             if load_at.is_some() {
