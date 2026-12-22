@@ -1109,14 +1109,14 @@ fn peephole_once(text: &str) -> String {
             continue;
         }
         if let Some((rewritten, take)) = fold_dead_reg_store(&lines, i) {
-            out.extend(rewritten);
-            i += take;
-            continue;
+            // out.extend(rewritten);
+            // i += take;
+            // continue;
         }
         if let Some((rewritten, take)) = fold_store_load(&lines, i) {
-            out.extend(rewritten);
-            i += take;
-            continue;
+            // out.extend(rewritten);
+            // i += take;
+            // continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
@@ -3242,8 +3242,13 @@ impl Emitter<'_> {
         // The red zone below %rsp is not safe across callee calls, and
         // temp_slot(0) may hold a live value from a shallower depth.
         if false {
-            // Inline path. All spill slots at positive offsets.
             let right_base_slot = self.temp_slot(depth + 3);
+            let oom_1 = self.label("concat_oom_1");
+            let oom_2 = self.label("concat_oom_2");
+            let copy_left_loop = self.label("concat_copy_left_loop");
+            let copy_left_done = self.label("concat_copy_left_done");
+            let copy_right_loop = self.label("concat_copy_right_loop");
+            let copy_right_done = self.label("concat_copy_right_done");
             // 1. Save left_len, right_len, left_base, right_base
             self.line(&format!("movq %rsi, {}", self.temp_slot(depth)));       // left_len
             self.line(&format!("movq %rcx, {}", self.temp_slot(depth + 1)));   // right_len
@@ -3252,29 +3257,77 @@ impl Emitter<'_> {
             // 2. Compute total_len = left_len + right_len
             self.line("movq %rsi, %rax");          // rax = left_len
             self.line("addq %rcx, %rax");          // rax = total_len
-            // 3. Allocate arena(total_len, 1)
+            // 3. Allocate arena(total_len, 1) -- INLINE via flint_rt_arena_ptr
             self.line("movq %rax, %rdi");          // rdi = total_len
-            self.line("movq $1, %rsi");            // rsi = 1
-            self.line("call flint_rt_alloc");      // %rax = block_ptr
-            // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len)
+            self.line("call flint_rt_arena_ptr");  // rax = arena ptr
+            self.line("movq %rax, %r11");          // r11 = arena ptr
+            self.line("movq 16(%r11), %rdx");      // rdx = arena.offset = begin (align=1)
+            self.line("addq %rdi, %rdx");          // rdx = end = offset + total_len
+            self.line("movq 8(%r11), %rcx");       // rcx = arena.end
+            self.line("subq (%r11), %rcx");        // rcx = capacity = end - start
+            self.line("cmpq %rcx, %rdx");          // end vs capacity
+            self.line(&format!("ja {oom_1}"));
+            self.line("movq %rdx, 16(%r11)");      // arena.offset = end
+            self.line("movq (%r11), %rax");        // rax = arena.start
+            self.line("subq %rdi, %rdx");          // rdx = offset = end - total_len
+            self.line("addq %rax, %rdx");          // rdx = start + offset = block_ptr
+            self.line("movq %rdx, %rax");          // rax = block_ptr
+            // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len) -- INLINE
             self.line("movq %rax, %rdi");          // %rdi = block_ptr
             self.line(&format!("movq {}, %rsi", self.temp_slot(depth + 2)));   // %rsi = left_base
             self.line(&format!("movq {}, %rdx", self.temp_slot(depth)));       // %rdx = left_len
-            self.line("call flint_rt_copy_bytes");
+            self.line("movq %rdi, %rax");          // %rax = result = block_ptr
+            self.line(&format!("{copy_left_loop}:"));
+            self.line("testq %rdx, %rdx");
+            self.line(&format!("jz {copy_left_done}"));
+            self.line("movzbq (%rsi), %rcx");
+            self.line("movb %cl, (%rdi)");
+            self.line("incq %rsi");
+            self.line("incq %rdi");
+            self.line("decq %rdx");
+            self.line(&format!("jmp {copy_left_loop}"));
+            self.line(&format!("{copy_left_done}:"));
             // 5. Compute dest = block_ptr + left_len; save dest to reuse left_base slot
             self.line("movq %rax, %rcx");            // %rcx = block_ptr
             self.line(&format!("movq {}, %rax", self.temp_slot(depth)));       // %rax = left_len
             self.line("addq %rcx, %rax");            // %rax = dest
             self.line(&format!("movq %rax, {}", self.temp_slot(depth + 2)));   // reuse left_base slot
-            // 6. Copy right bytes: copy_bytes(dest, right_base, right_len)
+            // 6. Copy right bytes: copy_bytes(dest, right_base, right_len) -- INLINE
             self.line("movq %rax, %rdi");            // %rdi = dest
             self.line(&format!("movq {}, %rsi", right_base_slot));             // %rsi = right_base
             self.line(&format!("movq {}, %rdx", self.temp_slot(depth + 1)));   // %rdx = right_len
-            self.line("call flint_rt_copy_bytes");
-            // 7. Allocate pair: flint_rt_alloc(16, 8)
+            self.line("movq %rdi, %rax");            // %rax = result = dest
+            self.line(&format!("{copy_right_loop}:"));
+            self.line("testq %rdx, %rdx");
+            self.line(&format!("jz {copy_right_done}"));
+            self.line("movzbq (%rsi), %rcx");
+            self.line("movb %cl, (%rdi)");
+            self.line("incq %rsi");
+            self.line("incq %rdi");
+            self.line("decq %rdx");
+            self.line(&format!("jmp {copy_right_loop}"));
+            self.line(&format!("{copy_right_done}:"));
+            // 7. Allocate pair: arena(16, 8) -- INLINE via flint_rt_arena_ptr
             self.line("movq $16, %rdi");             // %rdi = 16
             self.line("movq $8, %rsi");              // %rsi = 8
-            self.line("call flint_rt_alloc");        // %rax = pair_ptr
+            self.line("call flint_rt_arena_ptr");    // rax = arena ptr
+            self.line("movq %rax, %r11");            // r11 = arena ptr
+            self.line("movq 16(%r11), %rdx");        // rdx = arena.offset
+            self.line("movq %rsi, %rcx");            // rcx = align = 8
+            self.line("decq %rcx");                  // rcx = mask = 7
+            self.line("addq %rcx, %rdx");            // rdx = offset + mask
+            self.line("notq %rcx");                  // rcx = !mask
+            self.line("andq %rcx, %rdx");            // rdx = begin = (offset + mask) & !mask
+            self.line("addq %rdi, %rdx");            // rdx = end = begin + size
+            self.line("movq 8(%r11), %rcx");         // rcx = arena.end
+            self.line("subq (%r11), %rcx");          // rcx = capacity = end - start
+            self.line("cmpq %rcx, %rdx");            // end vs capacity
+            self.line(&format!("ja {oom_2}"));
+            self.line("movq %rdx, 16(%r11)");        // arena.offset = end
+            self.line("movq (%r11), %rax");          // rax = arena.start
+            self.line("subq %rdi, %rdx");            // rdx = begin = end - size
+            self.line("addq %rax, %rdx");            // rdx = start + begin = pair_ptr
+            self.line("movq %rdx, %rax");            // rax = pair_ptr
             // 8. pair[0] = block_ptr = dest - left_len
             self.line("movq %rax, %rdi");            // %rdi = pair_ptr
             self.line(&format!("movq {}, %rax", self.temp_slot(depth + 2)));   // %rax = dest
@@ -3288,6 +3341,13 @@ impl Emitter<'_> {
             self.line("movq %rdi, %rax");            // %rax = pair_ptr
             self.line(&format!("movq %rax, {left}"));
             self.line(&format!("movq {left}, %rax"));
+            // Out-of-memory handlers
+            self.line(&format!("{oom_1}:"));
+            self.line("call flint_rt_out_of_memory");
+            self.line("ud2");
+            self.line(&format!("{oom_2}:"));
+            self.line("call flint_rt_out_of_memory");
+            self.line("ud2");
         } else {
             // Fallback: call the runtime flint_rt_str_concat directly.
             // Arguments are already in place: %rdi = left.base, %rsi = left.len,
