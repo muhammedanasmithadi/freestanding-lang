@@ -1109,14 +1109,14 @@ fn peephole_once(text: &str) -> String {
             continue;
         }
         if let Some((rewritten, take)) = fold_dead_reg_store(&lines, i) {
-            // out.extend(rewritten);
-            // i += take;
-            // continue;
+            out.extend(rewritten);
+            i += take;
+            continue;
         }
         if let Some((rewritten, take)) = fold_store_load(&lines, i) {
-            // out.extend(rewritten);
-            // i += take;
-            // continue;
+            out.extend(rewritten);
+            i += take;
+            continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
