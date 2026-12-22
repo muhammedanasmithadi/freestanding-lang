@@ -22,6 +22,11 @@ const ARG_REGS: [&str; 6] = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
 /// The signed minimum, which `idiv` refuses to divide by minus one.
 const INT64_MIN: i64 = -9223372036854775808;
 
+/// A counted loop whose trip count is at most this many iterations is unrolled
+/// into straight-line code instead of a branch loop. Unrolling larger loops
+/// would bloat code size faster than the branch savings pay back.
+const LOOP_UNROLL_THRESHOLD: i64 = 8;
+
 /// A runtime symbol a Flint declaration names with an empty body.
 struct Bridge {
     /// The Flint parameter types the declaration writes, in order.
@@ -2365,50 +2370,93 @@ impl Emitter<'_> {
                     // the lower bound parks in the word below its depth, and the
                     // upper bound reads a depth lower and touches only words
                     // below that one.
-                    let _ = self.expr(from, None, depth);
-                    let cursor = self.temp_slot(depth);
-                    self.line(&format!("movq %rax, {cursor}"));
-                    let _ = self.expr(to, None, depth + 1);
-                    let limit = self.temp_slot(depth + 1);
-                    self.line(&format!("movq %rax, {limit}"));
-
-                    let start = self.label("loop");
-                    let done = self.label("loopend");
-                    self.line(&format!("{start}:"));
-                    self.line(&format!("movq {cursor}, %rax"));
-                    self.line(&format!("movq {limit}, %rcx"));
-                    self.line("cmpq %rcx, %rax");
-                    self.line(&format!("jge {done}"));
-
-                    // The counter is read-only inside the body, so it is bound
-                    // to the cursor slot rather than to a slot of its own.
                     //
-                    // It is bound in the scope the loop just pushed, and not in
-                    // the outermost one: a `let i` before the loop lives in an
-                    // inner scope, and a binding in an outer one loses every
-                    // lookup to it, so the body read the `let` and the counter
-                    // was a word nothing could name. `let i = 5; for i in 0..3
-                    // { print(i) }` printed 5,5,5 and the program believed it.
-                    self.scopes.push(HashMap::new());
-                    let cursor_offset = self.temp_offset(depth);
-                    self.scopes.last_mut().expect("a scope is open").insert(
-                        name.clone(),
-                        Binding::Local {
-                            frames: 0,
-                            offset: cursor_offset,
-                            ty: Type::Int,
-                        },
-                    );
-                    let _ = self.expr(body, None, depth + 2);
-                    self.scopes.pop();
+                    // When both bounds are integer literals and the trip count
+                    // is small, unroll the loop into straight-line code: write
+                    // each iteration's counter value to the cursor slot and run
+                    // the body, with no compare, branch, increment, or jump.
+                    let unrolled = if let (
+                        Expr::Int { value: from_val, .. },
+                        Expr::Int { value: to_val, .. },
+                    ) = (from.as_ref(), to.as_ref())
+                    {
+                        let count = *to_val - *from_val;
+                        if count > 0 && count <= LOOP_UNROLL_THRESHOLD {
+                            Some((*from_val, count as usize))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
 
-                    // The counter moves by one, and the loop tests it again. No
-                    // recursion, so the stack does not grow with the count.
-                    self.line(&format!("movq {cursor}, %rax"));
-                    self.line("incq %rax");
-                    self.line(&format!("movq %rax, {cursor}"));
-                    self.line(&format!("jmp {start}"));
-                    self.line(&format!("{done}:"));
+                    if let Some((first_val, count)) = unrolled {
+                        let cursor = self.temp_slot(depth);
+                        self.scopes.push(HashMap::new());
+                        let cursor_offset = self.temp_offset(depth);
+                        self.scopes.last_mut().expect("a scope is open").insert(
+                            name.clone(),
+                            Binding::Local {
+                                frames: 0,
+                                offset: cursor_offset,
+                                ty: Type::Int,
+                            },
+                        );
+                        for i in 0..count {
+                            self.line(&format!(
+                                "movq ${}, %rax",
+                                first_val + i as i64
+                            ));
+                            self.line(&format!("movq %rax, {cursor}"));
+                            let _ = self.expr(body, None, depth + 2);
+                        }
+                        self.scopes.pop();
+                    } else {
+                        let _ = self.expr(from, None, depth);
+                        let cursor = self.temp_slot(depth);
+                        self.line(&format!("movq %rax, {cursor}"));
+                        let _ = self.expr(to, None, depth + 1);
+                        let limit = self.temp_slot(depth + 1);
+                        self.line(&format!("movq %rax, {limit}"));
+
+                        let start = self.label("loop");
+                        let done = self.label("loopend");
+                        self.line(&format!("{start}:"));
+                        self.line(&format!("movq {cursor}, %rax"));
+                        self.line(&format!("movq {limit}, %rcx"));
+                        self.line("cmpq %rcx, %rax");
+                        self.line(&format!("jge {done}"));
+
+                        // The counter is read-only inside the body, so it is bound
+                        // to the cursor slot rather than to a slot of its own.
+                        //
+                        // It is bound in the scope the loop just pushed, and not in
+                        // the outermost one: a `let i` before the loop lives in an
+                        // inner scope, and a binding in an outer one loses every
+                        // lookup to it, so the body read the `let` and the counter
+                        // was a word nothing could name. `let i = 5; for i in 0..3
+                        // { print(i) }` printed 5,5,5 and the program believed it.
+                        self.scopes.push(HashMap::new());
+                        let cursor_offset = self.temp_offset(depth);
+                        self.scopes.last_mut().expect("a scope is open").insert(
+                            name.clone(),
+                            Binding::Local {
+                                frames: 0,
+                                offset: cursor_offset,
+                                ty: Type::Int,
+                            },
+                        );
+                        let _ = self.expr(body, None, depth + 2);
+                        self.scopes.pop();
+
+                        // The counter moves by one, and the loop tests it again. No
+                        // recursion, so the stack does not grow with the count.
+                        self.line(&format!("movq {cursor}, %rax"));
+                        self.line("incq %rax");
+                        self.line(&format!("movq %rax, {cursor}"));
+                        self.line(&format!("jmp {start}"));
+                        self.line(&format!("{done}:"));
+                    }
                     last = Type::Unit;
                 }
                 Stmt::While { cond, body, .. } => {
