@@ -3315,7 +3315,8 @@ impl Emitter<'_> {
             self.line("call flint_rt_arena_ptr");    // rax = arena ptr
             self.line("movq %rax, %r11");            // r11 = arena ptr
             self.line("movq 16(%r11), %rdx");        // rdx = arena.offset
-            self.line("movq %rsi, %rcx");            // rcx = align = 8
+            self.line("movq $8, %rcx");              // rcx = align = 8  (reload after call)
+            self.line("movq $16, %rdi");             // %rdi = 16  (reload after call)
             self.line("decq %rcx");                  // rcx = mask = 7
             self.line("addq %rcx, %rdx");            // rdx = offset + mask
             self.line("notq %rcx");                  // rcx = !mask
