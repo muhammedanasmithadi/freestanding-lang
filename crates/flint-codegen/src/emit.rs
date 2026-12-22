@@ -1114,9 +1114,9 @@ fn peephole_once(text: &str) -> String {
             // continue;
         }
         if let Some((rewritten, take)) = fold_store_load(&lines, i) {
-            // out.extend(rewritten);
-            // i += take;
-            // continue;
+            out.extend(rewritten);
+            i += take;
+            continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
@@ -5022,6 +5022,9 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
                 // A write to the source register clobbers it.
                 return None;
             }
+        } else if line.starts_with("call ") {
+            // A call clobbers caller-saved registers, including `source`.
+            return None;
         } else if reads_slot(line, slot) {
             // A non-movq instruction reads the slot (e.g. cmpq slot, %rax).
             if load_at.is_some() {
