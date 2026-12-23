@@ -6078,3 +6078,4 @@ mod tests {
         assert!(assembly(src).is_ok());
     }
 }
+
