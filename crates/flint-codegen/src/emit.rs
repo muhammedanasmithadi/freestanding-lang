@@ -3267,13 +3267,65 @@ impl Emitter<'_> {
         self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
-        self.line("call flint_rt_str_cmp");
-
-        // The runtime answers one, zero, or minus one, so the operator is a
-        // pair of comparisons against that answer.
-        let after = self.label("strcmpdone");
-        let is_true = self.label("strcmptrue");
-        let is_false = self.label("strcmpfalse");
+        // Inline flint_rt_str_cmp(a, alen, b, blen): byte-by-byte lexicographic
+        // comparison. Returns 1 if left > right, -1 if left < right, 0 if equal.
+        let diff = self.label("str_cmp_diff");
+        let left_gt = self.label("str_cmp_left_gt");
+        let left_lt = self.label("str_cmp_left_lt");
+        let done_eq = self.label("str_cmp_done_eq");
+        let len_eq = self.label("str_cmp_len_eq");
+        let left_longer = self.label("str_cmp_left_longer");
+        let right_longer = self.label("str_cmp_right_longer");
+        let done = self.label("str_cmp_done");
+        let shared_alen = self.label("str_cmp_shared_alen");
+        let cmp_loop = self.label("str_cmp_loop");
+        // shared = min(alen, blen) in %r8
+        self.line("movq %rsi, %r8");          // r8 = alen
+        self.line("cmpq %rcx, %r8");          // compare alen with blen
+        self.line(&format!("jle {shared_alen}"));  // if alen <= blen, shared = alen
+        self.line("movq %rcx, %r8");          // shared = blen
+        self.line(&format!("{shared_alen}:"));
+        // loop counter in %r9
+        self.line("xorq %r9, %r9");           // i = 0
+        self.line(&format!("{cmp_loop}:"));
+        self.line("cmpq %r8, %r9");           // i vs shared
+        self.line(&format!("je {done_eq}"));  // all shared bytes equal
+        self.line("movzbq (%rdi,%r9,1), %r10");   // left byte
+        self.line("movzbq (%rdx,%r9,1), %r11");   // right byte
+        self.line("cmpq %r11, %r10");
+        self.line(&format!("jne {diff}"));
+        self.line("incq %r9");
+        self.line(&format!("jmp {cmp_loop}"));
+        self.line(&format!("{diff}:"));       // found a differing byte
+        self.line("cmpq %r11, %r10");
+        self.line(&format!("jg {left_gt}"));  // left > right -> return 1
+        self.line(&format!("jmp {left_lt}")); // left < right -> return -1
+        self.line(&format!("{left_gt}:"));
+        self.line("movq $1, %rax");
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{left_lt}:"));
+        self.line("movq $-1, %rax");
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{done_eq}:"));
+        self.line("cmpq %rcx, %rsi");         // alen vs blen
+        self.line(&format!("je {len_eq}"));
+        self.line(&format!("jmp {left_longer}"));
+        self.line(&format!("jmp {right_longer}"));
+        self.line(&format!("{len_eq}:"));
+        self.line("xorq %rax, %rax");         // return 0
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{left_longer}:"));
+        self.line("movq $1, %rax");
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{right_longer}:"));
+        self.line("movq $-1, %rax");
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{done}:"));
+        // The inline comparison answers one, zero, or minus one, so the
+        // operator is a pair of comparisons against that answer.
+        let is_true = self.label("str_cmp_true");
+        let is_false = self.label("str_cmp_false");
+        let after = self.label("str_cmp_after");
         match op {
             BinOp::Lt => {
                 self.line("cmpq $-1, %rax");
@@ -3306,9 +3358,6 @@ impl Emitter<'_> {
     }
 
     /// Two floats, with the operator the runtime answers.
-    ///
-    /// Both operands carry their bits in one word, so the call is the same shape
-    /// a string's is, and the runtime checks the answer against the three things
     /// a float holds: finite, one sign for zero, and never unordered.
     fn float_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, depth: usize) -> Type {
         // The left operand runs first, because the order a program writes is
