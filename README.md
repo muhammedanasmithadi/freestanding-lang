@@ -10,7 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 200 commits, 292 tests, 28 gates, 90 programs. One bare-metal scheduler bootstraps with no OS and is gated the same way.
+Status: 202 commits, 292 tests, 28 gates, 90 programs. One bare-metal scheduler bootstraps with no OS and is gated the same way.
 
 ## The design in one paragraph
 
