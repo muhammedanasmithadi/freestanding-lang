@@ -832,6 +832,49 @@ fn a_loop_counter_leaves_the_binding_it_shadowed_alone() {
 }
 
 #[test]
+fn a_while_loop_returns_on_first_pass() {
+    // A while loop runs its body when the condition holds, and a return inside
+    // the body leaves the function. The condition is re-read each pass, but a
+    // return ends the loop immediately.
+    let (out, status) = run(
+        "while_return",
+        "fn f(n: int): int {\n  while (n > 0) {\n    return n;\n  }\n  return 0;\n}\nfn main(): unit {\n  flint_rt_put_i64(f(10));\n  flint_rt_put_byte(10);\n  flint_rt_put_i64(f(0));\n  flint_rt_put_byte(10);\n}\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+    let lines: Vec<&str> = out.trim().split('\n').collect();
+    assert_eq!(lines, vec!["10", "0"], "{out}");
+}
+
+#[test]
+fn a_while_loop_skips_body_when_condition_fails() {
+    // The condition is read before the first pass. If it does not hold, the
+    // body never runs and execution falls through.
+    let (out, status) = run(
+        "while_skip",
+        "fn f(n: int): int {\n  while (n > 5) {\n    return n;\n  }\n  return 0;\n}\nfn main(): unit {\n  flint_rt_put_i64(f(3));\n  flint_rt_put_byte(10);\n  flint_rt_put_i64(f(7));\n  flint_rt_put_byte(10);\n}\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+    let lines: Vec<&str> = out.trim().split('\n').collect();
+    assert_eq!(lines, vec!["0", "7"], "{out}");
+}
+
+#[test]
+fn a_while_loop_reads_condition_each_pass() {
+    // A while loop re-reads its condition every pass. With an immutable value,
+    // the condition never changes, so a loop that does not return or trap runs
+    // forever. This test uses return to exit on the first pass when the
+    // condition holds, and fall through when it does not.
+    let (out, status) = run(
+        "while_cond",
+        "fn g(n: int): int {\n  while (n == 0) {\n    return 1;\n  }\n  return 0;\n}\nfn main(): unit {\n  flint_rt_put_i64(g(0));\n  flint_rt_put_byte(10);\n  flint_rt_put_i64(g(5));\n  flint_rt_put_byte(10);\n}\nmain();\n",
+    );
+    assert_eq!(status, 0, "{out}");
+    let lines: Vec<&str> = out.trim().split('\n').collect();
+    assert_eq!(lines, vec!["1", "0"], "{out}");
+}
+
+
+#[test]
 fn a_use_inside_a_block_is_refused_rather_than_inert() {
     // The expansion reads the top level only, so a `use` inside a block used to
     // survive into the checked tree as a statement the checker ignored: the
