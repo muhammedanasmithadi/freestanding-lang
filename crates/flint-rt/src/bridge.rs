@@ -285,6 +285,49 @@ pub extern "C" fn flint_rt_overflow() -> ! {
     trap("flint: integer overflow\n", TRAP_STATUS)
 }
 
+/// A float comparison found a NaN operand: the language does not hold a value
+/// that does not exist, so it traps.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_nan() -> ! {
+    trap("flint: comparing a float that does not exist\n", TRAP_STATUS)
+}
+
+/// Integer or float division by zero.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_div_zero() -> ! {
+    trap("flint: division by zero\n", TRAP_STATUS)
+}
+
+/// A float sum left the finite numbers.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_sum() -> ! {
+    trap("flint: a float sum left the finite numbers\n", TRAP_STATUS)
+}
+
+/// A float difference left the finite numbers.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_diff() -> ! {
+    trap("flint: a float difference left the finite numbers\n", TRAP_STATUS)
+}
+
+/// A float product left the finite numbers.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_prod() -> ! {
+    trap("flint: a float product left the finite numbers\n", TRAP_STATUS)
+}
+
+/// A float quotient left the finite numbers.
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_quot() -> ! {
+    trap("flint: a float quotient left the finite numbers\n", TRAP_STATUS)
+}
+
+/// Negating a float left the finite numbers (negative zero).
+#[no_mangle]
+pub extern "C" fn flint_rt_float_trap_neg() -> ! {
+    trap("flint: negating a float left the finite numbers\n", TRAP_STATUS)
+}
+
 /// The arena ran out before a program finished.
 #[no_mangle]
 pub extern "C" fn flint_rt_out_of_memory() -> ! {

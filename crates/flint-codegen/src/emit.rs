@@ -2916,7 +2916,33 @@ impl Emitter<'_> {
                 // A negation answers with the same type it reads, so a float
                 // negates a float and the sign bit flips in the runtime.
                 if matches!(op, UnOp::Neg) && operand_ty == Type::Float {
-                    self.line("xorq $0x8000000000000000, %rax");
+                    // Check for NaN operand (exponent all 1s).
+                    let trap_nan = self.label("float_neg_nan");
+                    let trap_neg = self.label("float_neg_trap");
+                    let done = self.label("float_neg_done");
+                    self.line("movq %rax, %rcx");
+                    self.line("shrq $52, %rcx");
+                    self.line("andq $0x7ff, %rcx");
+                    self.line("cmpq $0x7ff, %rcx");
+                    self.line(&format!("je {trap_nan}"));
+                    // Flip the sign bit.
+                    self.line("movabsq $0x8000000000000000, %rdx");
+                    self.line("xorq %rdx, %rax");
+                    // Reject negative zero and non-finite results.
+                    self.line("movq %rax, %rcx");
+                    self.line("shrq $52, %rcx");
+                    self.line("andq $0x7ff, %rcx");
+                    self.line("cmpq $0x7ff, %rcx");
+                    self.line(&format!("je {trap_neg}"));
+                    self.line("movabsq $0x8000000000000000, %rdx");
+                    self.line("cmpq %rdx, %rax");
+                    self.line(&format!("je {trap_neg}"));
+                    self.line(&format!("jmp {done}"));
+                    self.line(&format!("{trap_nan}:"));
+                    self.line("call flint_rt_float_trap_nan");
+                    self.line(&format!("{trap_neg}:"));
+                    self.line("call flint_rt_float_trap_neg");
+                    self.line(&format!("{done}:"));
                     return Type::Float;
                 }
                 match op {
@@ -3323,50 +3349,157 @@ impl Emitter<'_> {
         self.line("movq %rax, %r13");
         self.line(&format!("movq {left}, %rdi"));
         self.line("movq %r13, %rsi");
-        let callee = match op {
-            BinOp::Add => "flint_rt_fadd",
-            BinOp::Sub => "flint_rt_fsub",
-            BinOp::Mul => "flint_rt_fmul",
-            BinOp::Div => "flint_rt_fdiv",
-            BinOp::Lt | BinOp::LtEq => "flint_rt_flt",
-            BinOp::Gt | BinOp::GtEq => "flint_rt_fgt",
-            _ => "flint_rt_feq",
-        };
-        // `<=` and `>=` compare a second time, and the second comparison
-        // needs the right operand again. A call does not leave a register
-        // alone, so the right operand waits in a word of the frame before the
-        // first call. The word is the one the generic binary path uses for
-        // its right operand, and the right operand's own scratch is dead by
-        // the time it is written.
-        let folds_equal = matches!(op, BinOp::LtEq | BinOp::GtEq);
-        let right = self.temp_slot(depth + 1);
-        if folds_equal {
-            self.line(&format!("movq %r13, {right}"));
-        }
-        self.line(&format!("call {callee}"));
-        // The comparisons answer one or zero, and `<=` and `>=` are the
-        // strict ones with the equal case folded in. The equal case reads the
-        // two operands again, from the words they waited in, because the
-        // register that held the right operand now holds the first answer.
-        if folds_equal {
-            self.line("movq %rax, %r13");
-            self.line(&format!("movq {left}, %rdi"));
-            self.line(&format!("movq {right}, %rsi"));
-            self.line("call flint_rt_feq");
-            self.line("movq %rax, %rcx");
-            self.line("movq %r13, %rax");
-            self.line("orq %rcx, %rax");
-        }
-        if matches!(op, BinOp::NotEq) {
-            self.line("xorq $1, %rax");
-        }
-        if matches!(
-            op,
-            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq
-        ) {
-            Type::Bool
-        } else {
-            Type::Float
+        // Inline float operations using SSE instructions, with the same
+        // trap semantics the runtime provides: NaN comparisons trap, division
+        // by zero traps, non-finite results trap, and negative zero traps.
+        let left_slot = format!("{}", self.temp_slot(depth));
+        self.line(&format!("movq {}, %xmm0", left_slot));
+        self.line("movq %r13, %xmm1");
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                let trap = self.label("float_trap");
+                let done = self.label("float_done");
+                let trap_fn = match op {
+                    BinOp::Add => "flint_rt_float_trap_sum",
+                    BinOp::Sub => "flint_rt_float_trap_diff",
+                    BinOp::Mul => "flint_rt_float_trap_prod",
+                    BinOp::Div => "flint_rt_float_trap_quot",
+                    _ => unreachable!(),
+                };
+                // Division: check divisor for +0.0 or -0.0 before dividing.
+                if matches!(op, BinOp::Div) {
+                    let div_zero = self.label("float_div_zero");
+                    self.line("movq %xmm1, %rax");
+                    self.line("movabsq $0x7fffffffffffffff, %rcx");
+                    self.line("andq %rcx, %rax");
+                    self.line("testq %rax, %rax");
+                    self.line(&format!("jz {div_zero}"));
+                    match op {
+                        BinOp::Div => self.line("divsd %xmm1, %xmm0"),
+                        _ => unreachable!(),
+                    }
+                    // Check result: exponent all 1s means infinity or NaN; also
+                    // reject negative zero (the language holds one sign for zero).
+                    self.line("movq %xmm0, %rax");
+                    self.line("movq %rax, %rcx");
+                    self.line("shrq $52, %rcx");
+                    self.line("andq $0x7ff, %rcx");
+                    self.line("cmpq $0x7ff, %rcx");
+                    self.line(&format!("je {trap}"));
+                    self.line("movabsq $0x8000000000000000, %rdx");
+                    self.line("cmpq %rdx, %rax");
+                    self.line(&format!("je {trap}"));
+                    self.line(&format!("jmp {done}"));
+                    self.line(&format!("{div_zero}:"));
+                    self.line("call flint_rt_float_trap_div_zero");
+                    self.line(&format!("{trap}:"));
+                    self.line(&format!("call {trap_fn}"));
+                    self.line(&format!("{done}:"));
+                    Type::Float
+                } else {
+                    match op {
+                        BinOp::Add => self.line("addsd %xmm1, %xmm0"),
+                        BinOp::Sub => self.line("subsd %xmm1, %xmm0"),
+                        BinOp::Mul => self.line("mulsd %xmm1, %xmm0"),
+                        _ => unreachable!(),
+                    }
+                    // Check result: exponent all 1s means infinity or NaN; also
+                    // reject negative zero (the language holds one sign for zero).
+                    self.line("movq %xmm0, %rax");
+                    self.line("movq %rax, %rcx");
+                    self.line("shrq $52, %rcx");
+                    self.line("andq $0x7ff, %rcx");
+                    self.line("cmpq $0x7ff, %rcx");
+                    self.line(&format!("je {trap}"));
+                    self.line("movabsq $0x8000000000000000, %rdx");
+                    self.line("cmpq %rdx, %rax");
+                    self.line(&format!("je {trap}"));
+                    self.line(&format!("jmp {done}"));
+                    self.line(&format!("{trap}:"));
+                    self.line(&format!("call {trap_fn}"));
+                    self.line(&format!("{done}:"));
+                    Type::Float
+                }
+            }
+            BinOp::Lt => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("setb %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            BinOp::LtEq => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("setbe %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            BinOp::Gt => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("seta %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            BinOp::GtEq => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("setae %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            BinOp::Eq => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("sete %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            BinOp::NotEq => {
+                let trap = self.label("float_nan");
+                let done = self.label("float_cmp_done");
+                self.line("ucomisd %xmm1, %xmm0");
+                self.line(&format!("jp {trap}"));
+                self.line("setne %al");
+                self.line("movzbq %al, %rax");
+                self.line(&format!("jmp {done}"));
+                self.line(&format!("{trap}:"));
+                self.line("call flint_rt_float_trap_nan");
+                self.line(&format!("{done}:"));
+                Type::Bool
+            }
+            _ => unreachable!(),
         }
     }
 
