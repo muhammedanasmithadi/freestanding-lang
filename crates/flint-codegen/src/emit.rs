@@ -4235,7 +4235,7 @@ impl Emitter<'_> {
         if symbol.as_deref() == Some("flint_rt_str_len") && args.len() == 1 {
             // Constant folding: length of a string literal is known at compile time.
             if let Expr::Str { value, .. } = &args[0] {
-                self.line(&format!("movq {}, %rax", value.len()));
+                self.line(&format!("movq ${}, %rax", value.len()));
                 return Type::Int;
             }
             self.expr(&args[0], None, depth);
