@@ -1309,56 +1309,7 @@ fn body_has_stmts_loop(stmts: &[Stmt], self_name: Option<&str>) -> bool {
 }
 
 /// Scratch words one expression needs at depth zero.
-/// Whether an expression performs a call anywhere inside it.
-fn expr_calls(expr: &Expr) -> bool {
-    match expr {
-        Expr::Float { .. }
-        | Expr::Int { .. }
-        | Expr::Bool { .. }
-        | Expr::Str { .. }
-        | Expr::Var { .. }
-        | Expr::None { .. } => false,
-        Expr::Some { value, .. } => expr_calls(value),
-        Expr::Match { subject, arms, .. } => {
-            expr_calls(subject) || arms.iter().any(|arm| expr_calls(&arm.body))
-        }
-        Expr::Unary { operand, .. } => expr_calls(operand),
-        Expr::Binary { lhs, rhs, .. } => expr_calls(lhs) || expr_calls(rhs),
-        Expr::Call { .. } => true,
-        Expr::Index { object, index, .. } => expr_calls(object) || expr_calls(index),
-        Expr::Array { elements, .. } => elements.iter().any(expr_calls),
-        Expr::FieldAccess { object, .. } => expr_calls(object),
-        Expr::Record { fields, .. } => fields.iter().any(|field| expr_calls(&field.value)),
-        Expr::If {
-            cond,
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            expr_calls(cond)
-                || expr_calls(then_branch)
-                || else_branch.as_ref().is_some_and(|e| expr_calls(e))
-        }
-        Expr::Block { stmts, .. } => stmts.iter().any(stmt_calls),
-    }
-}
-
 /// Whether a statement performs a call anywhere inside it.
-fn stmt_calls(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::Assert { cond, message, .. } => expr_calls(cond) || expr_calls(message),
-        Stmt::Use { .. } | Stmt::TypeAlias { .. } | Stmt::FnDecl { .. } => false,
-        Stmt::Let { init, .. } => expr_calls(init),
-        Stmt::Return { value, .. } => value.as_ref().is_some_and(expr_calls),
-        Stmt::LetSome {
-            init, otherwise, ..
-        } => expr_calls(init) || otherwise.iter().any(stmt_calls),
-        Stmt::For { from, to, body, .. } => expr_calls(from) || expr_calls(to) || expr_calls(body),
-        Stmt::While { cond, body, .. } => expr_calls(cond) || expr_calls(body),
-        Stmt::Expr(expr) => expr_calls(expr),
-    }
-}
-
 /// The names a program still needs after the calls that inline are gone.
 ///
 /// A call that inlines leaves no reference to the function it called, so a
@@ -4355,7 +4306,6 @@ impl Emitter<'_> {
             return Type::Int;
         }
         let keyed = keyed_call(callee) && symbol.is_some();
-        let keyed = keyed_call(callee) && symbol.is_some();
         let key_at = if keyed { self.key_offset(args) } else { None };
         let ret = match self.signature(callee) {
             Some((params, ret)) => {
@@ -5253,24 +5203,6 @@ fn fold_zero_idiom(line: &str) -> Option<String> {
 /// register and comparing the register. The scratch register is dead at the
 /// compare, so the only thing that decides the fold is whether the next line
 /// still reads it, which is what this checks.
-fn fold_compare_load(lines: &[&str], i: usize) -> Option<Vec<String>> {
-    let first = lines[i].trim_start();
-    let second = lines.get(i + 1)?.trim_start();
-    let after = lines.get(i + 2)?;
-    let (operand, register) = split_movq(first)?;
-    if !is_memory(operand) {
-        return None;
-    }
-    let (left, right) = split_cmpq(second)?;
-    if left != register || !is_register(right) {
-        return None;
-    }
-    if reads_register(after, register) {
-        return None;
-    }
-    Some(vec![format!("    cmpq {operand}, {right}")])
-}
-
 /// A memory operand is an offset from a register, never a bare register and
 /// never an immediate, because a compare encodes a sign-extended 32-bit
 /// immediate only.
@@ -5452,12 +5384,12 @@ fn park_reload(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
 /// same slot, so the first store never reads and is dead.
 fn fold_dead_store(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     let first = lines[i].trim_start();
-    let (source, slot) = split_movq(first)?;
+    let (_source, slot) = split_movq(first)?;
     if !is_frame_slot(slot) {
         return None;
     }
     let second = lines.get(i + 1)?.trim_start();
-    let (source2, slot2) = split_movq(second)?;
+    let (_source2, slot2) = split_movq(second)?;
     if slot != slot2 {
         return None;
     }
