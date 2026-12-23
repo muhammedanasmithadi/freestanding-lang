@@ -3186,20 +3186,42 @@ impl Emitter<'_> {
             self.line("movq $1, %rsi");            // rsi = 1
             self.line("call flint_rt_alloc");      // %rax = block_ptr
             // 4. Copy left bytes: copy_bytes(block_ptr, left_base, left_len)
-            self.line("movq %rax, %rdi");          // %rdi = block_ptr
-            self.line(&format!("movq {}, %rsi", self.temp_slot(depth + 2)));   // %rsi = left_base
-            self.line(&format!("movq {}, %rdx", self.temp_slot(depth)));       // %rdx = left_len
-            self.line("call flint_rt_copy_bytes");
+            //    Inlined: byte-by-byte copy loop.
+            self.line("movq %rax, %rdi");          // %rdi = block_ptr (dst)
+            self.line(&format!("movq {}, %rsi", self.temp_slot(depth + 2)));   // %rsi = left_base (src)
+            self.line(&format!("movq {}, %rdx", self.temp_slot(depth)));       // %rdx = left_len (count)
+            let copy_done_left = self.label("copy_done_left");
+            self.line("xorq %rax, %rax");          // i = 0
+            self.line(&format!("{copy_done_left}_loop:"));
+            self.line("cmpq %rdx, %rax");
+            self.line(&format!("je {copy_done_left}"));
+            self.line("movzbq (%rsi,%rax,1), %r8");
+            self.line("movb %r8b, (%rdi,%rax,1)");
+            self.line("incq %rax");
+            self.line(&format!("jmp {copy_done_left}_loop"));
+            self.line(&format!("{copy_done_left}:"));
+            self.line("movq %rdi, %rax");          // return dst = block_ptr
             // 5. Compute dest = block_ptr + left_len; save dest to reuse left_base slot
             self.line("movq %rax, %rcx");            // %rcx = block_ptr
             self.line(&format!("movq {}, %rax", self.temp_slot(depth)));       // %rax = left_len
             self.line("addq %rcx, %rax");            // %rax = dest
             self.line(&format!("movq %rax, {}", self.temp_slot(depth + 2)));   // reuse left_base slot
             // 6. Copy right bytes: copy_bytes(dest, right_base, right_len)
-            self.line("movq %rax, %rdi");            // %rdi = dest
-            self.line(&format!("movq {}, %rsi", right_base_slot));             // %rsi = right_base
-            self.line(&format!("movq {}, %rdx", self.temp_slot(depth + 1)));   // %rdx = right_len
-            self.line("call flint_rt_copy_bytes");
+            //    Inlined: byte-by-byte copy loop.
+            self.line("movq %rax, %rdi");            // %rdi = dest (dst)
+            self.line(&format!("movq {}, %rsi", right_base_slot));             // %rsi = right_base (src)
+            self.line(&format!("movq {}, %rdx", self.temp_slot(depth + 1)));   // %rdx = right_len (count)
+            let copy_done_right = self.label("copy_done_right");
+            self.line("xorq %rax, %rax");          // i = 0
+            self.line(&format!("{copy_done_right}_loop:"));
+            self.line("cmpq %rdx, %rax");
+            self.line(&format!("je {copy_done_right}"));
+            self.line("movzbq (%rsi,%rax,1), %r8");
+            self.line("movb %r8b, (%rdi,%rax,1)");
+            self.line("incq %rax");
+            self.line(&format!("jmp {copy_done_right}_loop"));
+            self.line(&format!("{copy_done_right}:"));
+            self.line("movq %rdi, %rax");          // return dst = dest (not used, but correct)
             // 7. Allocate pair: flint_rt_alloc(16, 8)
             self.line("movq $16, %rdi");             // %rdi = 16
             self.line("movq $8, %rsi");              // %rsi = 8
@@ -3484,7 +3506,33 @@ impl Emitter<'_> {
         self.line("movq %r13, %r11");
         self.line("movq (%r11), %rdx");
         self.line("movq 8(%r11), %rcx");
-        self.line("call flint_rt_str_eq");
+        // Inline flint_rt_str_eq(a, alen, b, blen): byte-by-byte comparison.
+        // Both operand pairs are already in registers: %rdi/%rsi = left base/len,
+        // %rdx/%rcx = right base/len. Returns 1 for equal, 0 for not equal.
+        let neq = self.label("str_neq");
+        let eq = self.label("str_eq");
+        let done = self.label("str_eq_done");
+        // Compare lengths first.
+        self.line("cmpq %rcx, %rsi");
+        self.line(&format!("jne {neq}"));
+        // Loop counter in %rax.
+        self.line("xorq %rax, %rax");          // i = 0
+        self.line(&format!("{neq}_loop:"));
+        self.line("cmpq %rsi, %rax");
+        self.line(&format!("je {eq}"));        // i == len, all equal
+        // Load left byte into %r8, right byte into %r9.
+        self.line("movzbq (%rdi,%rax,1), %r8");
+        self.line("movzbq (%rdx,%rax,1), %r9");
+        self.line("cmpq %r9, %r8");
+        self.line(&format!("jne {neq}"));
+        self.line("incq %rax");
+        self.line(&format!("jmp {neq}_loop"));
+        self.line(&format!("{neq}:"));
+        self.line("xorq %rax, %rax");          // result = 0 (not equal)
+        self.line(&format!("jmp {done}"));
+        self.line(&format!("{eq}:"));
+        self.line("movq $1, %rax");            // result = 1 (equal)
+        self.line(&format!("{done}:"));
         if matches!(op, BinOp::NotEq) {
             self.line("xorq $1, %rax");
         }
@@ -5880,7 +5928,10 @@ mod tests {
     fn equality_on_two_strings_calls_the_byte_comparator() {
         let src = "let a = \"Ana\";\nlet b = \"Ana\";\nlet c = a == b;\n";
         let text = assembly(src).expect("the string comparison lowers");
-        assert!(text.contains("call flint_rt_str_eq"), "{text}");
+        // The comparison is inlined: byte-by-byte loop with length check first.
+        assert!(text.contains("cmpq %rcx, %rsi"), "{text}");
+        assert!(text.contains("movzbq"), "{text}");
+        assert!(!text.contains("call flint_rt_str_eq"), "{text}");
     }
 
     #[test]
