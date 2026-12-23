@@ -5098,11 +5098,15 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
 /// `movq $0, %reg; ...`  →  delete (arithmetic identity)
 /// `subq $0, %reg`       → delete
 /// `imulq $1, %reg`      → delete
+/// `imulq $2, %reg`      → shlq $1, %reg
+/// `imulq $0, %reg`      → movq $0, %reg
+/// `imulq $-1, %reg`     → negq %reg
 /// `orq $0, %reg`        → delete
+/// `orq $-1, %reg`       → movq $-1, %reg
 /// `xorq $0, %reg`       → delete
+/// `xorq $-1, %reg`      → notq %reg
 /// `andq $0, %reg`       → movq $0, %reg
 /// `andq $-1, %reg`      → delete
-/// `imulq $2, %reg`      → shlq $1, %reg
 fn fold_arith_identity(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     let first = lines[i].trim_start();
     let (op, rest) = first.split_once(' ')?;
@@ -5128,15 +5132,27 @@ fn fold_arith_identity(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)>
             if value == 2 && operand == dest {
                 return Some((vec![format!("    shlq $1, {dest}")], 1));
             }
+            if value == 0 && operand == dest {
+                return Some((vec![format!("    movq $0, {dest}")], 1));
+            }
+            if value == -1 && operand == dest {
+                return Some((vec![format!("    negq {dest}")], 1));
+            }
         }
         "orq" => {
             if value == 0 && operand == dest {
                 return Some((vec![], 1));
             }
+            if value == -1 && operand == dest {
+                return Some((vec![format!("    movq $-1, {dest}")], 1));
+            }
         }
         "xorq" => {
             if value == 0 && operand == dest {
                 return Some((vec![], 1));
+            }
+            if value == -1 && operand == dest {
+                return Some((vec![format!("    notq {dest}")], 1));
             }
         }
         "andq" => {
