@@ -1,0 +1,36 @@
+// Benchmark: string equality comparisons
+// Stress-tests the inlined flint_rt_str_eq path.
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    let a = "hello";
+    let b = "hello";
+    let c = "world";
+    let d = "world";
+    let e = "hello";
+    let f = "goodbye";
+
+    // Many equality comparisons - exercises the byte-by-byte inline loop
+    let r1 = a == b;   // equal
+    let r2 = a == c;   // not equal
+    let r3 = c == d;   // equal
+    let r4 = a == e;   // equal
+    let r5 = b == f;   // not equal
+    let r6 = c == f;   // not equal
+    let r7 = a == a;   // equal self
+    let r8 = c == c;   // equal self
+    let r9 = f == f;   // equal self
+    let r10 = e == b;  // equal
+
+    show_b("r1", r1);
+    show_b("r2", r2);
+    show_b("r3", r3);
+    show_b("r4", r4);
+    show_b("r5", r5);
+    show_b("r6", r6);
+    show_b("r7", r7);
+    show_b("r8", r8);
+    show_b("r9", r9);
+    show_b("r10", r10);
+}
+main();

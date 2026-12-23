@@ -1,0 +1,92 @@
+// Benchmark: float arithmetic
+// Stress-tests the inlined SSE float operations (addsd, subsd, mulsd, divsd).
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    let a = 1299.50;
+    let b = 1499.00;
+    let c = 3.14159;
+    let d = 2.71828;
+    let e = 0.5;
+    let f = 10.0;
+
+    // Many float additions
+    let r1 = a + b;
+    let r2 = c + d;
+    let r3 = e + e;
+    let r4 = f + f;
+    let r5 = a + c;
+    let r6 = b + d;
+
+    // Many float subtractions
+    let r7 = b - a;
+    let r8 = d - c;
+    let r9 = f - e;
+    let r10 = b - c;
+    let r11 = d - e;
+
+    // Many float multiplications
+    let r12 = a * e;       // half
+    let r13 = c * 2.0;
+    let r14 = d * 3.0;
+    let r15 = f * f;
+    let r16 = b * e;
+
+    // Many float divisions
+    let r17 = b / f;       // 149.9
+    let r18 = c / e;       // 6.28318
+    let r19 = d / e;       // 5.43656
+    let r20 = f / 2.0;
+    let r21 = a / 3.0;
+
+    // Mixed arithmetic
+    let r22 = (a + b) * e;
+    let r23 = (c + d) / 2.0;
+    let r24 = (f - e) * f;
+    let r25 = (a / c) + b;
+
+    // Comparisons
+    let cmp1 = a < b;       // true
+    let cmp2 = b > a;       // true
+    let cmp3 = c <= d;      // true
+    let cmp4 = e >= f;      // false
+    let cmp5 = a == c;      // false
+    let cmp6 = b != d;      // true
+    let cmp7 = c == c;      // true
+    let cmp8 = f != f;      // false
+
+    show_f("r1", r1);
+    show_f("r2", r2);
+    show_f("r3", r3);
+    show_f("r4", r4);
+    show_f("r5", r5);
+    show_f("r6", r6);
+    show_f("r7", r7);
+    show_f("r8", r8);
+    show_f("r9", r9);
+    show_f("r10", r10);
+    show_f("r11", r11);
+    show_f("r12", r12);
+    show_f("r13", r13);
+    show_f("r14", r14);
+    show_f("r15", r15);
+    show_f("r16", r16);
+    show_f("r17", r17);
+    show_f("r18", r18);
+    show_f("r19", r19);
+    show_f("r20", r20);
+    show_f("r21", r21);
+    show_f("r22", r22);
+    show_f("r23", r23);
+    show_f("r24", r24);
+    show_f("r25", r25);
+    show_b("cmp1", cmp1);
+    show_b("cmp2", cmp2);
+    show_b("cmp3", cmp3);
+    show_b("cmp4", cmp4);
+    show_b("cmp5", cmp5);
+    show_b("cmp6", cmp6);
+    show_b("cmp7", cmp7);
+    show_b("cmp8", cmp8);
+}
+main();

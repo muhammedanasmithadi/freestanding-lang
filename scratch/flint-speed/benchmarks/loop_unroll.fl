@@ -1,0 +1,43 @@
+// Benchmark: loop unrolling
+// Stress-tests the loop unrolling for small fixed-count for loops (trip <= 8).
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    // Small loops that should be unrolled (trip count <= 8)
+    // Each loop calls show() which has side effects, so they can't be optimized away
+    for i in 0..1 {
+        show("i0", i);
+    }
+    for i in 0..2 {
+        show("i1", i);
+    }
+    for i in 0..3 {
+        show("i2", i);
+    }
+    for i in 0..4 {
+        show("i3", i);
+    }
+    for i in 0..5 {
+        show("i4", i);
+    }
+    for i in 0..6 {
+        show("i5", i);
+    }
+    for i in 0..7 {
+        show("i6", i);
+    }
+    for i in 0..8 {
+        show("i7", i);
+    }
+
+    // Loops that should NOT be unrolled (trip > 8)
+    for i in 0..10 {
+        show("i9", i);
+    }
+    for i in 0..16 {
+        show("i15", i);
+    }
+
+    say("done");
+}
+main();

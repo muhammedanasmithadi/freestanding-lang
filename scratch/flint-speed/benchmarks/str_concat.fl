@@ -1,0 +1,45 @@
+// Benchmark: string concatenation
+// Stress-tests the inlined flint_rt_copy_bytes path.
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    let a = "hello";
+    let b = "world";
+    let c = "flint";
+    let d = "lang";
+
+    // Many string concatenations - exercises the byte copy loops
+    let s1 = a + " " + b;          // "hello world"
+    let s2 = c + " " + d;          // "flint lang"
+    let s3 = s1 + " " + s2;        // "hello world flint lang"
+    let s4 = a + b;                // "helloworld"
+    let s5 = c + d;                // "flintlang"
+    let s6 = s4 + s5;              // "helloworldflintlang"
+    let s7 = a + " " + b + " " + c + " " + d;  // "hello world flint lang"
+    let s8 = "" + "" + "";         // ""
+    let s9 = s7 + "";              // unchanged
+    let s10 = "" + s7;             // unchanged
+
+    say(s1);
+    say(s2);
+    say(s3);
+    say(s4);
+    say(s5);
+    say(s6);
+    say(s7);
+    say(s8);
+    say(s9);
+    say(s10);
+
+    show("len1", flint_rt_str_len(s1));
+    show("len2", flint_rt_str_len(s2));
+    show("len3", flint_rt_str_len(s3));
+    show("len4", flint_rt_str_len(s4));
+    show("len5", flint_rt_str_len(s5));
+    show("len6", flint_rt_str_len(s6));
+    show("len7", flint_rt_str_len(s7));
+    show("len8", flint_rt_str_len(s8));
+    show("len9", flint_rt_str_len(s9));
+    show("len10", flint_rt_str_len(s10));
+}
+main();

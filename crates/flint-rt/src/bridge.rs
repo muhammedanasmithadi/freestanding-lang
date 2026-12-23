@@ -224,7 +224,7 @@ pub extern "C" fn flint_rt_exit_with(code: i32) -> ! {
 /// address. A valid port and value are passed straight through.
 #[no_mangle]
 pub extern "C" fn flint_rt_port_out(port: i64, value: i64) {
-    if port < 0 || port > 65535 || value < 0 || value > 255 {
+    if !(0..=65535).contains(&port) || !(0..=255).contains(&value) {
         trap("flint: a port write names no register\n", TRAP_STATUS);
     }
     #[cfg(target_os = "none")]
@@ -249,7 +249,7 @@ pub extern "C" fn flint_rt_port_out(port: i64, value: i64) {
 /// such a program is written for.
 #[no_mangle]
 pub extern "C" fn flint_rt_port_in(port: i64) -> i64 {
-    if port < 0 || port > 65535 {
+    if !(0..=65535).contains(&port) {
         trap("flint: a port read names no register\n", TRAP_STATUS);
     }
     #[cfg(target_os = "none")]
@@ -1881,7 +1881,6 @@ pub unsafe extern "C" fn flint_rt_fdiv(a: u64, b: u64) -> u64 {
 /// The series converges quickly for |z| < 0.5, and each halving/doubling adds
 /// exactly ln(2), so the result is accurate to about 1e-14.
 fn ln_software(x: f64) -> f64 {
-    const LN2: f64 = 0.6931471805599453;
     // Reduce x to [0.5, 1.5] by scaling by powers of two.
     let mut y = x;
     let mut e: i32 = 0;
@@ -1907,7 +1906,7 @@ fn ln_software(x: f64) -> f64 {
         k += 1.0;
     }
     // ln(x) = ln(y) + e * ln(2)
-    result + (e as f64) * LN2
+    result + (e as f64) * std::f64::consts::LN_2
 }
 
 /// The natural logarithm of a float. The argument must be positive and

@@ -260,10 +260,7 @@ fn the_guest_arena_covers_twice_the_measured_corpus_peak() {
     // doubled that day. This pins the floor so the headroom cannot silently
     // regress below twice the peak the corpus was measured at.
     const CORPUS_PEAK: usize = 1_029_528;
-    assert!(
-        GUEST_ARENA_BYTES >= 2 * CORPUS_PEAK,
-        "the guest arena must hold at least twice the measured corpus peak, holds {GUEST_ARENA_BYTES}"
-    );
+    const { assert!(GUEST_ARENA_BYTES >= 2 * CORPUS_PEAK) };
 }
 
 #[test]

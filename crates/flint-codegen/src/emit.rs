@@ -1255,14 +1255,14 @@ fn body_has_loop(body: &Expr, self_name: Option<&str>) -> bool {
     match body {
         Expr::Block { stmts, .. } => body_has_stmts_loop(stmts, self_name),
         Expr::If { cond, then_branch, else_branch, .. } => {
-            body_has_loop(&cond, self_name)
-                || body_has_loop(&then_branch, self_name)
+            body_has_loop(cond, self_name)
+                || body_has_loop(then_branch, self_name)
                 || else_branch
                     .as_ref()
                     .is_some_and(|b| body_has_loop(b, self_name))
         }
         Expr::Match { subject, arms, .. } => {
-            body_has_loop(&subject, self_name)
+            body_has_loop(subject, self_name)
                 || arms.iter().any(|arm| body_has_loop(&arm.body, self_name))
         }
         Expr::Call { callee, args, .. } => {
@@ -1277,13 +1277,13 @@ fn body_has_loop(body: &Expr, self_name: Option<&str>) -> bool {
                 || body_has_loop(callee.as_ref(), self_name)
                 || args.iter().any(|a| body_has_loop(a, self_name))
         }
-        Expr::Binary { lhs, rhs, .. } => body_has_loop(&lhs, self_name) || body_has_loop(&rhs, self_name),
-        Expr::Unary { operand, .. } => body_has_loop(&operand, self_name),
+        Expr::Binary { lhs, rhs, .. } => body_has_loop(lhs, self_name) || body_has_loop(rhs, self_name),
+        Expr::Unary { operand, .. } => body_has_loop(operand, self_name),
         Expr::Index { object, index, .. } => {
-            body_has_loop(&object, self_name) || body_has_loop(&index, self_name)
+            body_has_loop(object, self_name) || body_has_loop(index, self_name)
         }
         Expr::Array { elements, .. } => elements.iter().any(|e| body_has_loop(e, self_name)),
-        Expr::FieldAccess { object, .. } => body_has_loop(&object, self_name),
+        Expr::FieldAccess { object, .. } => body_has_loop(object, self_name),
         Expr::Record { fields, spread, .. } => {
             fields.iter().any(|f| body_has_loop(&f.value, self_name))
                 || spread.iter().any(|s| body_has_loop(s, self_name))
@@ -1302,7 +1302,7 @@ fn body_has_stmts_loop(stmts: &[Stmt], self_name: Option<&str>) -> bool {
         Stmt::Expr(expr) => body_has_loop(expr, self_name),
         Stmt::Return { value, .. } => value.iter().any(|v| body_has_loop(v, self_name)),
         Stmt::Assert { cond, message, .. } => {
-            body_has_loop(&cond, self_name) || body_has_loop(&message, self_name)
+            body_has_loop(cond, self_name) || body_has_loop(message, self_name)
         }
         _ => false,
     })
@@ -1567,7 +1567,7 @@ fn body_all_calls_inlinable(
                 && expr_all_calls_inlinable(then_branch, found, flint_fn_names)
                 && else_branch
                     .as_ref()
-                    .map_or(true, |e| expr_all_calls_inlinable(e, found, flint_fn_names))
+                    .is_none_or(|e| expr_all_calls_inlinable(e, found, flint_fn_names))
         }
         Expr::Some { value, .. } => expr_all_calls_inlinable(value, found, flint_fn_names),
         Expr::Match { subject, arms, .. } => {
@@ -1616,7 +1616,7 @@ fn stmt_all_calls_inlinable(
         Stmt::Return { value, .. } => {
             value
                 .as_ref()
-                .map_or(true, |v| expr_all_calls_inlinable(v, found, flint_fn_names))
+                .is_none_or(|v| expr_all_calls_inlinable(v, found, flint_fn_names))
         }
         Stmt::LetSome {
             init, otherwise, ..
@@ -3374,7 +3374,7 @@ impl Emitter<'_> {
         // Inline float operations using SSE instructions, with the same
         // trap semantics the runtime provides: NaN comparisons trap, division
         // by zero traps, non-finite results trap, and negative zero traps.
-        let left_slot = format!("{}", self.temp_slot(depth));
+        let left_slot = self.temp_slot(depth).to_string();
         self.line(&format!("movq {}, %xmm0", left_slot));
         self.line("movq %r13, %xmm1");
         match op {
@@ -5175,8 +5175,8 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
     }
     let j = load_at?;
     // After the load, scan for any read of the slot before a write.
-    for k in (j + 1)..lines.len() {
-        let line = lines[k].trim_start();
+    for line in lines.iter().skip(j + 1) {
+        let line = line.trim_start();
         if reads_slot(line, slot) {
             return None;
         }

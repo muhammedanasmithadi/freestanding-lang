@@ -1,0 +1,47 @@
+// Benchmark: combined - all optimized paths together
+// Exercises string concat, string comparison, float ops, int arithmetic, and loops.
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    // String concat + comparison
+    let a = "hello";
+    let b = "world";
+    let s = a + " " + b;
+    let eq = s == "hello world";
+    let cmp = s < "world hello";
+
+    // Float arithmetic
+    let price = 1299.50;
+    let mrp = 1499.00;
+    let gap = mrp - price;
+    let half = price / 2.0;
+    let double = price * 2.0;
+    let cheaper = price < mrp;
+
+    // Integer arithmetic identities
+    let x = 42;
+    let doubled = x * 2;      // shlq
+    let negated = x * (0 - 1);     // negq
+    let zeroed = x * 0;       // movq $0
+    let unchanged = x + 0;    // delete
+    let unchanged2 = x * 1;   // delete
+
+    // Small loop (unrolled)
+    for i in 0..4 {
+        show("loop", i);
+    }
+
+    say(s);
+    show_b("eq", eq);
+    show_b("cmp", cmp);
+    show_f("gap", gap);
+    show_f("half", half);
+    show_f("double", double);
+    show_b("cheaper", cheaper);
+    show("doubled", doubled);
+    show("negated", negated);
+    show("zeroed", zeroed);
+    show("unchanged", unchanged);
+    show("unchanged2", unchanged2);
+}
+main();

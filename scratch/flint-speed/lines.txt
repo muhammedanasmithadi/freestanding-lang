@@ -1,0 +1,6 @@
+benchmarks/str_eq.fl
+benchmarks/str_concat.fl
+benchmarks/float_ops.fl
+benchmarks/arith_identity.fl
+benchmarks/loop_unroll.fl
+benchmarks/combined.fl

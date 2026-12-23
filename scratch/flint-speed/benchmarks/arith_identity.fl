@@ -1,0 +1,47 @@
+// Benchmark: integer arithmetic identity folds
+// Stress-tests the expanded fold_arith_identity peephole folds:
+//   addq $0, subq $0, imulq $1, imulq $2->shlq, imulq $0, imulq $-1->negq
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    let x = 42;
+    let y = 17;
+
+    // addq $0 - should be deleted
+    let r1 = x + 0;
+    let r2 = y + 0;
+
+    // subq $0 - should be deleted
+    let r3 = x - 0;
+    let r4 = y - 0;
+
+    // imulq $1 - should be deleted
+    let r5 = x * 1;
+    let r6 = y * 1;
+
+    // imulq $2 -> shlq $1
+    let r7 = x * 2;
+    let r8 = y * 2;
+
+    // imulq $0 -> movq $0
+    let r9 = x * 0;
+    let r10 = y * 0;
+
+    // imulq $-1 -> negq  (written as x * (0 - 1))
+    let r11 = x * (0 - 1);
+    let r12 = y * (0 - 1);
+
+    show("r1", r1);
+    show("r2", r2);
+    show("r3", r3);
+    show("r4", r4);
+    show("r5", r5);
+    show("r6", r6);
+    show("r7", r7);
+    show("r8", r8);
+    show("r9", r9);
+    show("r10", r10);
+    show("r11", r11);
+    show("r12", r12);
+}
+main();
