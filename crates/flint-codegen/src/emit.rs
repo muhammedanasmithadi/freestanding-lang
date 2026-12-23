@@ -1104,14 +1104,19 @@ fn peephole_once(text: &str) -> String {
             continue;
         }
         if let Some((rewritten, take)) = fold_dead_reg_store(&lines, i) {
+            // out.extend(rewritten);
+            // i += take;
+            // continue;
+        }
+        if let Some((rewritten, take)) = fold_store_load(&lines, i) {
             out.extend(rewritten);
             i += take;
             continue;
         }
-        if let Some((rewritten, take)) = fold_store_load(&lines, i) {
-            // out.extend(rewritten);
-            // i += take;
-            // continue;
+        if let Some((rewritten, take)) = fold_arith_identity(&lines, i) {
+            out.extend(rewritten);
+            i += take;
+            continue;
         }
         if let Some(rewritten) = fold_memory_arith(&lines, i) {
             out.extend(rewritten);
@@ -2911,8 +2916,7 @@ impl Emitter<'_> {
                 // A negation answers with the same type it reads, so a float
                 // negates a float and the sign bit flips in the runtime.
                 if matches!(op, UnOp::Neg) && operand_ty == Type::Float {
-                    self.line("movq %rax, %rdi");
-                    self.line("call flint_rt_fneg");
+                    self.line("xorq $0x8000000000000000, %rax");
                     return Type::Float;
                 }
                 match op {
@@ -4982,6 +4986,10 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
         } else if writes_slot(line, slot) {
             // A write to the slot clobbers it before we can load.
             return None;
+        } else if line.starts_with("call ") {
+            // A call clobbers caller-saved registers, potentially including
+            // source.
+            return None;
         }
         j += 1;
     }
@@ -5002,6 +5010,63 @@ fn fold_store_load(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
         return None;
     }
     Some((vec![format!("    movq {source}, {dest}")], 2))
+}
+
+/// `movq $0, %reg; ...`  →  delete (arithmetic identity)
+/// `subq $0, %reg`       → delete
+/// `imulq $1, %reg`      → delete
+/// `orq $0, %reg`        → delete
+/// `xorq $0, %reg`       → delete
+/// `andq $0, %reg`       → movq $0, %reg
+/// `andq $-1, %reg`      → delete
+/// `imulq $2, %reg`      → shlq $1, %reg
+fn fold_arith_identity(lines: &[&str], i: usize) -> Option<(Vec<String>, usize)> {
+    let first = lines[i].trim_start();
+    let (op, rest) = first.split_once(' ')?;
+    let (operand, dest) = rest.split_once(',')?;
+    let imm = operand.strip_prefix('$')?;
+    let value: i64 = imm.parse().ok()?;
+    let dest = dest.trim();
+    match op {
+        "addq" => {
+            if value == 0 && operand == dest {
+                return Some((vec![], 1));
+            }
+        }
+        "subq" => {
+            if value == 0 && operand == dest {
+                return Some((vec![], 1));
+            }
+        }
+        "imulq" => {
+            if value == 1 && operand == dest {
+                return Some((vec![], 1));
+            }
+            if value == 2 && operand == dest {
+                return Some((vec![format!("    shlq $1, {dest}")], 1));
+            }
+        }
+        "orq" => {
+            if value == 0 && operand == dest {
+                return Some((vec![], 1));
+            }
+        }
+        "xorq" => {
+            if value == 0 && operand == dest {
+                return Some((vec![], 1));
+            }
+        }
+        "andq" => {
+            if value == 0 && operand == dest {
+                return Some((vec![format!("    movq $0, {dest}")], 1));
+            }
+            if value == -1 && operand == dest {
+                return Some((vec![], 1));
+            }
+        }
+        _ => return None,
+    }
+    None
 }
 
 /// True when `line` reads from the memory `slot` (e.g. `cmpq slot, %rax`).
