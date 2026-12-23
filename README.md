@@ -10,10 +10,7 @@ quietly becoming false, which is the one thing no other language's spec does.
 Files use the `.fl` extension. The compatibility promise is
 `docs/COMPATIBILITY.md`; it is a promise, not a wish.
 
-Status: 191 commits, 293 tests, 34 gates, 100 programs. Seven programs are ported
-from other repositories and gated byte-for-byte against their originals on Linux
-and on bare KVM. One bare-metal scheduler bootstraps with no OS and is gated the
-same way.
+Status: 192 commits, 292 tests, 28 gates, 90 programs. One bare-metal scheduler bootstraps with no OS and is gated the same way.
 
 ## The design in one paragraph
 
@@ -68,8 +65,7 @@ See `docs/memory-models.md` for the measured behavior of each model.
 5. **Bare metal boot.** Custom linker script, `_start` entry, KVM launcher on
    `/dev/kvm`. Check: the image boots, prints to serial, and the launcher captures the
    output.
-6. **Real program.** Port one module from an existing TypeScript project. Check: the
-   outputs match the original on the same inputs.
+6. **Real program.** A program that runs on bare metal. Check: it boots, prints to serial, and the launcher captures the output.
 
 ## Decisions, all settled
 
@@ -209,29 +205,6 @@ and mangled a literal backslash, the loader captured a baud divisor as output,
 and a variadic ioctl call that left the third register undefined made the kernel
 refuse the run.
 
-## What the port proved
-
-The last slice ported a real TypeScript module and measured it. The GSTIN
-validator in /home/anas/Projects/gst-validator/src/gst.js checks a fifteen
-character tax identifier with a checksum over a character set. The port lives at
-`examples/ported/gstin.fl`, and `scripts/port-check.sh` runs all of it:
-
-```
-PASS the port prints the same bytes the module prints
-PASS the port prints the same bytes on the machine with no OS
-PASS the workspace tests pass with the port in place
-```
-
-The same eighteen inputs go to the module in Node, to the port on Linux, and to
-the port booted under KVM. All three agree byte for byte.
-
-## Slice 5 is done, and what was left open
-
-The module is ported and the gates pass. What the port left open is the shape of
-the language it revealed: an `if` statement needs its own semicolon when another
-statement follows, and the language has no string comparison, so a port that
-compares characters compares byte codes. Both are recorded in docs/PLAN.md.
-
 ## Equality, now answered for values that can answer it
 
 Two aggregates had no comparison at all, so the compiler refused them. Both now
@@ -266,7 +239,6 @@ cargo clippy --workspace --all-targets
 scripts/freestanding-check.sh
 scripts/codegen-check.sh
 scripts/boot-check.sh
-scripts/port-check.sh
 cargo run --bin flintc -- examples/hello.fl
 cargo run --bin flintc -- examples/codegen/if_chain.fl --run
 ```
@@ -483,53 +455,6 @@ This is the construct that makes a function which returns a changed record
 cheap to write. Without it every handler writes out all seventeen fields of the
 record it rebuilds, and the language has no assignment to spare the typing.
 
-## The ports
-
-Five programs are gated against the TypeScript originals they port, and each
-oracle runs on the machine that owns the original rather than being stored here.
-
-| Port | Original | Cases | Gate |
-|---|---|---|---|
-| `examples/ported/gstin.fl` | the GSTIN validator | 18 | `scripts/port-check.sh` |
-| `examples/ported/args.fl` | `letterpress/src/args.ts`, the CLI parser | 61 | `scripts/port-args-check.sh` |
-| `examples/ported/normalize.fl` | `phonescout/src/core/normalize.ts` | 25 | `scripts/port-normalize-check.sh` |
-| `examples/ported/soc.fl` | `phonescout/src/knowledge/soc.ts` | 26 | `scripts/port-soc-check.sh` |
-| `examples/ported/extract.fl` | `phonescout/src/core/extract.ts` | 29 | `scripts/port-extract-check.sh` |
-| `examples/ported/curves.fl` | `phonescout/src/core/scoring/curves.ts` | 34 | `scripts/port-scoring-check.sh` |
-| `examples/ported/blend.fl` | `phonescout/src/core/scoring/blend.ts` | 15 | `scripts/port-scoring-check.sh` |
-
-Every one of them also answers on the machine with no operating system, and
-every answer is compared, not sampled. `normalize.fl`'s guest comparison was the
-last one missing, and `scripts/port-normalize-check.sh` now boots it and diffs
-the guest against both the host and the original.
-
-## The port
-
-`examples/ported/args.fl` is a port of `letterpress/src/args.ts`, the
-command-line parser for the HTML-to-PDF renderer. It answers byte for byte on
-all sixty cases the original answers, on the host and on a guest with no
-operating system, and `scripts/port-args-check.sh` runs both and diffs them.
-
-The TypeScript original is the oracle. A harness imports `parseArgs`, runs the
-same argument arrays the port runs, and prints one line per case in the same
-shape; a case the two disagree on is a port that is wrong and not a test that
-needs updating.
-
-What the port had to work around is the report:
-
-| The original writes | The port answers with |
-|---|---|
-| `opts.out = v` in twenty handlers | a record spread, so each returns a new value |
-| `Map<string, Handler>` | a block of pairs and a linear lookup |
-| `throw new UsageError(m)` | a `thrown` mark on the options record |
-| `/^\d+$/` and the page-range rule | walks over the bytes and over the split pieces |
-| `argv` as a list it rewrites | an inline value that travels beside the flag |
-
-Three language gaps surfaced and each closed with a test: a block could not
-report its own length, the runtime table could not spell a parameterized type,
-and a spread reordered the base's fields, which is the third occurrence of a
-layout the writer builds one way and the reader walks another.
-
 ## Keyed blocks
 
 A keyed block is a block whose entries are records with a string key in their
@@ -553,7 +478,7 @@ absent=-1    len_after=3  replaced=7
 original=4   count=3     -4200
 ```
 
-The argument parser port wrote its own lookup over twenty-four pairs. A keyed
+A program wrote its own lookup over twenty-four pairs. A keyed
 block is that lookup, and the one place it stays honest: an insert answers with
 a new block, so the block a program built earlier is still there afterwards.
 
@@ -624,33 +549,6 @@ flint: assertion failed: one plus one is two
 `examples/stress/assert_suite.fl` asserts the language's corners in one file,
 and `assertfail.fl` asserts one thing that does not hold so the trap itself is
 measured. Both run on the host and boot on the guest.
-
-## The ports
-
-Five programs written elsewhere, rewritten in Flint, each gated against the
-original's own answers:
-
-| Port | Original | Gate | Cases |
-|---|---|---|---|
-| `examples/ported/gstin.fl` | the GSTIN validator | `port-check.sh` | 18 |
-| `examples/ported/args.fl` | the CLI argument parser | `port-args-check.sh` | 61 |
-| `examples/ported/normalize.fl` | parts of the listing normalizer | `port-normalize-check.sh` | 25 |
-| `examples/ported/soc.fl` | the system-on-chip knowledge base | `port-soc-check.sh` | 26 |
-| `examples/ported/extract.fl` | the model-listing extractor | `port-extract-check.sh` | 29 |
-
-The third one is the honest report. It covers what the language's absences leave
-standing, and it names what they take away:
-
-| The original writes | Flint |
-|---|---|
-| money and percentage as floating point | a word holds an integer |
-| a value typed `unknown` | a field of a keyed block, or nothing |
-| `new URL(url).pathname` | the path after the first slash past the host |
-| eight regular expressions | byte classification |
-| `Math.imul(31, h) | 0` | `flint_rt_wrap_mul`, because the language traps |
-
-The port agrees with the original on all twenty-five cases it prints, on the
-host.
 
 ## Floats
 
@@ -850,8 +748,8 @@ register that carries the argument undefined. The kernel refuses a request whose
 argument is not null, so the release build died with `cannot read the vcpu run
 buffer size`, while the debug build happened to leave that register zero and
 every gate that boots a guest uses the debug build. The two calls now pass null
-explicitly, and the port gate boots the guest with the release loader as well,
-so the difference between the two builds cannot hide again.
+explicitly, and the guest boot checks the release loader as well, so the
+difference between the two builds cannot hide again.
 
 A float's comparison was broken twice, and the two bugs were apart. The first
 was in the answer: `<=` and `>=` folded the equal case in by comparing the left

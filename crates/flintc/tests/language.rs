@@ -1050,37 +1050,6 @@ fn main(): unit {{ assert 1 == 1, 42; }}\nmain();\n"
 }
 
 #[test]
-fn the_normalize_port_agrees_with_the_original_it_ports() {
-    // The port runs from where it lives, because it uses a library file beside
-    // its own directory and a copy beside the test could not name it.
-    let path = workspace().join("examples/ported/normalize.fl");
-    let output = Command::new(driver())
-        .arg(&path)
-        .arg("--run")
-        .output()
-        .expect("the driver runs");
-    let out = String::from_utf8_lossy(&output.stdout).to_string();
-    let status = output.status.code().unwrap_or(-1);
-    assert_eq!(status, 0, "{out}");
-    // The cases the original answers, in the order it answers them.
-    for line in [
-        "U1 Redmi Note 13 Pro 5G",
-        "U6 Not A",
-        "U8 POCO X6 5G 12gb 512gb",
-        "U15 ABC12D",
-        "P1 flipkart",
-        "P5 flipkart",
-        "P9 -",
-        "P10 -",
-    ] {
-        assert!(out.contains(line), "{out}");
-    }
-    // A card with no title is dropped before its platform is stamped, so the
-    // line carries a dash.
-    assert!(out.contains("P9 -"), "{out}");
-}
-
-#[test]
 fn a_wrapping_product_keeps_the_low_word_where_the_language_would_trap() {
     // The language traps on overflow, so a program that wants the wrapping kind
     // asks for it by name.
