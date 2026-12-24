@@ -2300,67 +2300,105 @@ impl Emitter<'_> {
                     body,
                     ..
                 } => {
-                    // Both bounds are read once, before the loop starts, in the
-                    // order they are written: the lower bound first. Nothing
-                    // the body does can change them, because the language has no
-                    // assignment, so one read is enough.
-                    //
-                    // The lower bound used to be read second, because the limit
-                    // wanted its word before the cursor wanted one and the walk
-                    // allocates words as it goes. That leaked the allocation
-                    // order into the language: a program whose bounds print
-                    // printed the upper one first, which no rule anywhere said.
-                    //
-                    // Each bound reads at its own depth so that the word the
-                    // first one parks in is not a word the second one writes:
-                    // the lower bound parks in the word below its depth, and the
-                    // upper bound reads a depth lower and touches only words
-                    // below that one.
-                    let _ = self.expr(from, None, depth);
-                    let cursor = self.temp_slot(depth);
-                    self.line(&format!("movq %rax, {cursor}"));
-                    let _ = self.expr(to, None, depth + 1);
-                    let limit = self.temp_slot(depth + 1);
-                    self.line(&format!("movq %rax, {limit}"));
+                    // Loop unrolling for small fixed-count for loops
+                    // (trip count ≤ 8). When both bounds are constant
+                    // integers, emit the body once per iteration with the
+                    // counter stored directly, avoiding the compare, branch,
+                    // and increment instructions entirely.
+                    let unroll = match (&**from, &**to) {
+                        (Expr::Int { value: from_val, .. }, Expr::Int { value: to_val, .. }) => {
+                            let trip = to_val - from_val;
+                            trip > 0 && trip <= 8
+                        }
+                        _ => false,
+                    };
 
-                    let start = self.label("loop");
-                    let done = self.label("loopend");
-                    self.line(&format!("{start}:"));
-                    self.line(&format!("movq {cursor}, %rax"));
-                    self.line(&format!("movq {limit}, %rcx"));
-                    self.line("cmpq %rcx, %rax");
-                    self.line(&format!("jge {done}"));
+                    if unroll {
+                        match (&**from, &**to) {
+                            (Expr::Int { value: from_val, .. }, Expr::Int { value: to_val, .. }) => {
+                                let cursor = self.temp_slot(depth);
+                                for i in *from_val..*to_val {
+                                    self.line(&format!("movq ${i}, {cursor}"));
+                                    self.scopes.push(HashMap::new());
+                                    let cursor_offset = self.temp_offset(depth);
+                                    self.scopes.last_mut().expect("a scope is open").insert(
+                                        name.clone(),
+                                        Binding::Local {
+                                            frames: 0,
+                                            offset: cursor_offset,
+                                            ty: Type::Int,
+                                        },
+                                    );
+                                    let _ = self.expr(body, None, depth + 2);
+                                    self.scopes.pop();
+                                }
+                            }
+                            _ => unreachable!(),
+                        }
+                        last = Type::Unit;
+                    } else {
+                        // Both bounds are read once, before the loop starts, in the
+                        // order they are written: the lower bound first. Nothing
+                        // the body does can change them, because the language has no
+                        // assignment, so one read is enough.
+                        //
+                        // The lower bound used to be read second, because the limit
+                        // wanted its word before the cursor wanted one and the walk
+                        // allocates words as it goes. That leaked the allocation
+                        // order into the language: a program whose bounds print
+                        // printed the upper one first, which no rule anywhere said.
+                        //
+                        // Each bound reads at its own depth so that the word the
+                        // first one parks in is not a word the second one writes:
+                        // the lower bound parks in the word below its depth, and the
+                        // upper bound reads a depth lower and touches only words
+                        // below that one.
+                        let _ = self.expr(from, None, depth);
+                        let cursor = self.temp_slot(depth);
+                        self.line(&format!("movq %rax, {cursor}"));
+                        let _ = self.expr(to, None, depth + 1);
+                        let limit = self.temp_slot(depth + 1);
+                        self.line(&format!("movq %rax, {limit}"));
 
-                    // The counter is read-only inside the body, so it is bound
-                    // to the cursor slot rather than to a slot of its own.
-                    //
-                    // It is bound in the scope the loop just pushed, and not in
-                    // the outermost one: a `let i` before the loop lives in an
-                    // inner scope, and a binding in an outer one loses every
-                    // lookup to it, so the body read the `let` and the counter
-                    // was a word nothing could name. `let i = 5; for i in 0..3
-                    // { print(i) }` printed 5,5,5 and the program believed it.
-                    self.scopes.push(HashMap::new());
-                    let cursor_offset = self.temp_offset(depth);
-                    self.scopes.last_mut().expect("a scope is open").insert(
-                        name.clone(),
-                        Binding::Local {
-                            frames: 0,
-                            offset: cursor_offset,
-                            ty: Type::Int,
-                        },
-                    );
-                    let _ = self.expr(body, None, depth + 2);
-                    self.scopes.pop();
+                        let start = self.label("loop");
+                        let done = self.label("loopend");
+                        self.line(&format!("{start}:"));
+                        self.line(&format!("movq {cursor}, %rax"));
+                        self.line(&format!("movq {limit}, %rcx"));
+                        self.line("cmpq %rcx, %rax");
+                        self.line(&format!("jge {done}"));
 
-                    // The counter moves by one, and the loop tests it again. No
-                    // recursion, so the stack does not grow with the count.
-                    self.line(&format!("movq {cursor}, %rax"));
-                    self.line("incq %rax");
-                    self.line(&format!("movq %rax, {cursor}"));
-                    self.line(&format!("jmp {start}"));
-                    self.line(&format!("{done}:"));
-                    last = Type::Unit;
+                        // The counter is read-only inside the body, so it is bound
+                        // to the cursor slot rather than to a slot of its own.
+                        //
+                        // It is bound in the scope the loop just pushed, and not in
+                        // the outermost one: a `let i` before the loop lives in an
+                        // inner scope, and a binding in an outer one loses every
+                        // lookup to it, so the body read the `let` and the counter
+                        // was a word nothing could name. `let i = 5; for i in 0..3
+                        // { print(i) }` printed 5,5,5 and the program believed it.
+                        self.scopes.push(HashMap::new());
+                        let cursor_offset = self.temp_offset(depth);
+                        self.scopes.last_mut().expect("a scope is open").insert(
+                            name.clone(),
+                            Binding::Local {
+                                frames: 0,
+                                offset: cursor_offset,
+                                ty: Type::Int,
+                            },
+                        );
+                        let _ = self.expr(body, None, depth + 2);
+                        self.scopes.pop();
+
+                        // The counter moves by one, and the loop tests it again. No
+                        // recursion, so the stack does not grow with the count.
+                        self.line(&format!("movq {cursor}, %rax"));
+                        self.line("incq %rax");
+                        self.line(&format!("movq %rax, {cursor}"));
+                        self.line(&format!("jmp {start}"));
+                        self.line(&format!("{done}:"));
+                        last = Type::Unit;
+                    }
                 }
                 Stmt::While { cond, body, .. } => {
                     // The condition is read once per pass and tested at the
