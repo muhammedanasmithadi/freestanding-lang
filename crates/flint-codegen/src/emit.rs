@@ -3525,6 +3525,244 @@ impl Emitter<'_> {
         }
     }
 
+    /// Element-wise float array operations: [float] op [float] -> [float].
+    /// Uses SSE packed instructions (addpd, subpd, mulpd, divpd) processing
+    /// two elements per instruction, with a scalar tail for odd lengths.
+    fn float_array_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        _pos: Pos,
+        depth: usize,
+    ) -> Type {
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        // A Flint array value is a pointer to a header block:
+        //   header+0 = data pointer (address of the float elements)
+        //   header+8 = length (element count)
+        // Load both header pointers into callee-saved registers so they
+        // survive the flint_rt_alloc calls.
+        self.line(&format!("movq {left}, %rdi"));   // %rdi = left header pointer (from slot)
+        self.line("movq %rdi, %r12");               // %r12 = left header pointer (callee-saved, copy without dereference)
+
+        // Right header pointer is already in %r13 (callee-saved, set above).
+
+        // Load left length for the allocation size (header+8), while %rdi
+        // still holds the header pointer.
+        self.line("movq 8(%rdi), %rsi");            // %rsi = left length (header+8)
+
+        // Now load left data_ptr (header+0) into %rdi, overwriting the header pointer.
+        self.line("movq (%rdi), %rdi");             // %rdi = left data_ptr (header+0)
+        self.line("movq (%r13), %rdx");             // %rdx = right data_ptr (header+0)
+        self.line("movq 8(%r13), %r8");             // %r8 = right length (header+8)
+
+        // ---- Allocate result data block: length * 8 bytes ----
+        self.line("movq %rsi, %rax");               // %rax = left length
+        self.line("shlq $3, %rax");                 // %rax = length * 8 (byte size)
+        self.line("movq %rax, %rdi");               // %rdi = size in bytes
+        self.line("movq $8, %rsi");                 // %rsi = align = 8
+        self.line("call flint_rt_alloc");           // clobbers caller-saved regs
+        self.line("movq %rax, %rbx");               // %rbx = result data_ptr (callee-saved)
+
+        // ---- Allocate result header block: 16 bytes ----
+        self.line("movq $16, %rdi");                // %rdi = 16 bytes
+        self.line("movq $8, %rsi");                 // %rsi = align = 8
+        self.line("call flint_rt_alloc");           // clobbers caller-saved regs again
+        self.line("movq %rax, %r14");               // %r14 = result header pointer (callee-saved)
+
+        // ---- Reload left and right after calls (callee-saved regs survived) ----
+        self.line("movq (%r12), %rdi");             // %rdi = left data_ptr (header+0)
+        self.line("movq 8(%r12), %r9");             // %r9 = left length (header+8)
+        self.line("movq (%r13), %rdx");             // %rdx = right data_ptr (header+0)
+        self.line("movq 8(%r13), %r8");             // %r8 = right length (header+8)
+
+        // ---- Set up result header: [data_ptr, length] ----
+        self.line("movq %rbx, (%r14)");             // header+0 = result data_ptr
+        self.line("movq %r9, 8(%r14)");             // header+8 = left length
+
+        // Loop through elements two at a time with SSE packed instructions.
+        // %rax = loop counter i, %rcx = len - 1 (last valid pair start index).
+        let loop_start = self.label("float_array_loop");
+        let loop_done = self.label("float_array_done");
+        let skip_odd = self.label("float_array_skip_odd");
+
+        self.line("xorq %rax, %rax");          // i = 0
+        self.line("movq %r9, %rcx");           // rcx = len
+        self.line("subq $1, %rcx");            // rcx = len - 1
+
+        self.line(&format!("{loop_start}:"));
+        self.line("cmpq %rax, %rcx");          // i vs len-1
+        self.line(&format!("jle {loop_done}")); // if i >= len-1, done (no more pairs)
+
+        // Load 2 floats from left at index i
+        self.line("movupd (%rdi,%rax,8), %xmm0");
+        // Load 2 floats from right at index i
+        self.line("movupd (%rdx,%rax,8), %xmm1");
+
+        match op {
+            BinOp::Add => self.line("addpd %xmm1, %xmm0"),
+            BinOp::Sub => self.line("subpd %xmm1, %xmm0"),
+            BinOp::Mul => self.line("mulpd %xmm1, %xmm0"),
+            BinOp::Div => self.line("divpd %xmm1, %xmm0"),
+            _ => unreachable!(),
+        }
+
+        // Store 2 floats to result at index i
+        self.line("movupd %xmm0, (%rbx,%rax,8)");
+
+        // i += 2
+        self.line("addq $2, %rax");
+        self.line(&format!("jmp {loop_start}"));
+
+        self.line(&format!("{loop_done}:"));
+
+        // Handle odd element at index len-1 (if len is odd).
+        self.line("movq %r9, %rax");           // rax = len
+        self.line("andq $1, %rax");            // rax = len & 1 (1 if odd)
+        self.line(&format!("je {skip_odd}"));  // if even, skip
+
+        // Process element at index len-1.
+        self.line("movq %r9, %rcx");           // rcx = len
+        self.line("subq $1, %rcx");            // rcx = len - 1 (last index)
+        self.line("movsd (%rdi,%rcx,8), %xmm0");   // load left element
+        self.line("movsd (%rdx,%rcx,8), %xmm1");   // load right element
+        match op {
+            BinOp::Add => self.line("addsd %xmm1, %xmm0"),
+            BinOp::Sub => self.line("subsd %xmm1, %xmm0"),
+            BinOp::Mul => self.line("mulsd %xmm1, %xmm0"),
+            BinOp::Div => self.line("divsd %xmm1, %xmm0"),
+            _ => unreachable!(),
+        }
+        self.line("movsd %xmm0, (%rbx,%rcx,8)");   // store result
+
+        self.line(&format!("{skip_odd}:"));
+
+        // Return result header pointer (%r14 survived the loop).
+        self.line("movq %r14, %rax");
+        Type::Array(Box::new(Type::Float))
+    }
+
+    /// Element-wise float array comparisons: [float] op [float] -> [bool].
+    /// Uses SSE scalar comparisons (ucomisd + setcc) for each element,
+    /// storing 0 or 1 as i64 bool values in the result block.
+    fn float_array_compare(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        _pos: Pos,
+        depth: usize,
+    ) -> Type {
+        // The left operand runs first, because the order a program writes is
+        // the order it observes, and a bridge call prints while it runs. The
+        // word the left value waits in is the one below the words the right
+        // side uses, so the right side cannot reach it.
+        let left = self.temp_slot(depth);
+        let _ = self.expr(lhs, None, depth);
+        self.line(&format!("movq %rax, {left}"));
+        let _ = self.expr(rhs, None, depth + 1);
+        self.line("movq %rax, %r13");
+
+        // A Flint array value is a pointer to a header block:
+        //   header+0 = data pointer (address of the float elements)
+        //   header+8 = length (element count)
+        // Load both header pointers into callee-saved registers so they
+        // survive the flint_rt_alloc calls.
+        self.line(&format!("movq {left}, %rdi"));   // %rdi = left header pointer (from slot)
+        self.line("movq %rdi, %r12");               // %r12 = left header pointer (callee-saved)
+
+        // Right header pointer is already in %r13 (callee-saved, set above).
+
+        // Load left length for the allocation size (header+8), while %rdi
+        // still holds the header pointer.
+        self.line("movq 8(%rdi), %rsi");            // %rsi = left length (header+8)
+
+        // Now load left data_ptr (header+0) into %rdi.
+        self.line("movq (%rdi), %rdi");             // %rdi = left data_ptr (header+0)
+        self.line("movq (%r13), %rdx");             // %rdx = right data_ptr (header+0)
+        self.line("movq 8(%r13), %r8");             // %r8 = right length (header+8)
+
+        // ---- Allocate result data block: length * 8 bytes ----
+        self.line("movq %rsi, %rax");               // %rax = left length
+        self.line("shlq $3, %rax");                 // %rax = length * 8 (byte size)
+        self.line("movq %rax, %rdi");               // %rdi = size in bytes
+        self.line("movq $8, %rsi");                 // %rsi = align = 8
+        self.line("call flint_rt_alloc");           // clobbers caller-saved regs
+        self.line("movq %rax, %rbx");               // %rbx = result data_ptr (callee-saved)
+
+        // ---- Allocate result header block: 16 bytes ----
+        self.line("movq $16, %rdi");                // %rdi = 16 bytes
+        self.line("movq $8, %rsi");                 // %rsi = align = 8
+        self.line("call flint_rt_alloc");           // clobbers caller-saved regs again
+        self.line("movq %rax, %r14");               // %r14 = result header pointer (callee-saved)
+
+        // ---- Reload left and right after calls (callee-saved regs survived) ----
+        self.line("movq (%r12), %rdi");             // %rdi = left data_ptr (header+0)
+        self.line("movq 8(%r12), %r9");             // %r9 = left length (header+8)
+        self.line("movq (%r13), %rdx");             // %rdx = right data_ptr (header+0)
+        self.line("movq 8(%r13), %r8");             // %r8 = right length (header+8)
+
+        // ---- Set up result header: [data_ptr, length] ----
+        self.line("movq %rbx, (%r14)");             // header+0 = result data_ptr
+        self.line("movq %r9, 8(%r14)");             // header+8 = left length
+
+        // SSE comparison immediate for ucomisd-based setcc.
+        // Map each BinOp to its setcc condition code.
+        let setcc = match op {
+            BinOp::Eq => "sete",
+            BinOp::NotEq => "setne",
+            BinOp::Lt => "setb",
+            BinOp::LtEq => "setbe",
+            BinOp::Gt => "seta",
+            BinOp::GtEq => "setae",
+            _ => unreachable!(),
+        };
+
+        // Loop through elements one at a time with scalar SSE comparisons.
+        // %rax = loop counter i, %rcx = len - 1 (last valid index).
+        let loop_start = self.label("float_array_cmp_loop");
+        let loop_done = self.label("float_array_cmp_done");
+
+        self.line("xorq %rax, %rax");          // i = 0
+        self.line("movq %r9, %rcx");           // rcx = len
+        self.line("subq $1, %rcx");            // rcx = len - 1
+
+        self.line(&format!("{loop_start}:"));
+        self.line("cmpq %rax, %rcx");          // i vs len-1
+        self.line(&format!("jl {loop_done}")); // if i > len-1, done
+
+        // Load left element at index i
+        self.line("movsd (%rdi,%rax,8), %xmm0");
+        // Load right element at index i
+        self.line("movsd (%rdx,%rax,8), %xmm1");
+        // Compare: ucomisd %xmm1, %xmm0 sets flags from left vs right
+        self.line("ucomisd %xmm1, %xmm0");
+        // Extract comparison result as 0 or 1 in %r10 (preserve %rax = i)
+        self.line(&format!("{} %r10b", setcc));
+        self.line("movzbq %r10b, %r10");         // %r10 = bool result (0 or 1)
+        // Store bool result at index i
+        self.line("movq %r10, (%rbx,%rax,8)");
+
+        // i += 1
+        self.line("incq %rax");
+        self.line(&format!("jmp {loop_start}"));
+
+        self.line(&format!("{loop_done}:"));
+
+        // Return result header pointer (%r14 survived the loop).
+        self.line("movq %r14, %rax");
+        Type::Array(Box::new(Type::Bool))
+    }
+
     /// Two strings, compared byte for byte through the runtime.
     ///
     /// A Flint string is a pointer to its bytes, so comparing the pointers
@@ -3727,6 +3965,12 @@ impl Emitter<'_> {
             if matches!(left, Type::Option(_)) && matches!(right, Type::Option(_)) {
                 return self.option_equality(op, lhs, rhs, &left, depth);
             }
+            // Element-wise float array comparison: [float] == [float] -> [bool].
+            if matches!(left, Type::Array(ref inner) if **inner == Type::Float)
+                && matches!(right, Type::Array(ref inner) if **inner == Type::Float)
+            {
+                return self.float_array_compare(op, lhs, rhs, pos, depth);
+            }
             if matches!(left, Type::Array(_)) && matches!(right, Type::Array(_)) {
                 return self.array_equality(op, lhs, rhs, &left, depth);
             }
@@ -3763,6 +4007,33 @@ impl Emitter<'_> {
             let right = self.infer(rhs);
             if left == Type::Float && right == Type::Float {
                 return self.float_binary(op, lhs, rhs, depth);
+            }
+        }
+
+        // Element-wise float array operations: [float] op [float] -> [float],
+        // inlined with SSE packed instructions instead of a runtime call.
+        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) {
+            let left = self.infer(lhs);
+            let right = self.infer(rhs);
+            if matches!(left, Type::Array(inner) if *inner == Type::Float)
+                && matches!(right, Type::Array(inner) if *inner == Type::Float)
+            {
+                return self.float_array_binary(op, lhs, rhs, pos, depth);
+            }
+        }
+
+        // Element-wise float array comparisons: [float] op [float] -> [bool],
+        // inlined with SSE scalar comparisons instead of a runtime call.
+        if matches!(
+            op,
+            BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq
+        ) {
+            let left = self.infer(lhs);
+            let right = self.infer(rhs);
+            if matches!(left, Type::Array(ref inner) if **inner == Type::Float)
+                && matches!(right, Type::Array(ref inner) if **inner == Type::Float)
+            {
+                return self.float_array_compare(op, lhs, rhs, pos, depth);
             }
         }
 

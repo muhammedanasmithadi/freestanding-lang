@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::errors::{Code, Diagnostic};
 use crate::runtime;
-use crate::types::{record, RecordField, Type};
+use crate::types::{record, is_float_array, RecordField, Type};
 use flint_lexer::Pos;
 use flint_syntax::ast::{BinOp, Expr, Field, Param, Program, Stmt, TypeExpr, UnOp};
 
@@ -1160,10 +1160,22 @@ impl Checker {
             {
                 Type::Float
             }
+            // Element-wise float array arithmetic builds a new array.
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div
+                if is_float_array(&lhs_ty) && is_float_array(&rhs_ty) =>
+            {
+                Type::Array(Box::new(Type::Float))
+            }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq
                 if lhs_ty == Type::Float && rhs_ty == Type::Float =>
             {
                 Type::Bool
+            }
+            // Element-wise float array comparison builds a bool array.
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq
+                if is_float_array(&lhs_ty) && is_float_array(&rhs_ty) =>
+            {
+                Type::Array(Box::new(Type::Bool))
             }
             BinOp::Add if lhs_ty == Type::Str && rhs_ty == Type::Str => Type::Str,
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {

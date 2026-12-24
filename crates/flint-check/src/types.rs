@@ -444,3 +444,9 @@ mod tests {
         );
     }
 }
+
+/// True when `ty` is `[float]`, an array of floats whose elements can be
+/// processed with SSE packed instructions.
+pub fn is_float_array(ty: &Type) -> bool {
+    matches!(ty.unaliased(), Type::Array(inner) if matches!(**inner, Type::Float))
+}
