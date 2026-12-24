@@ -1906,7 +1906,7 @@ fn ln_software(x: f64) -> f64 {
         k += 1.0;
     }
     // ln(x) = ln(y) + e * ln(2)
-    result + (e as f64) * std::f64::consts::LN_2
+    result + (e as f64) * core::f64::consts::LN_2
 }
 
 /// The natural logarithm of a float. The argument must be positive and

@@ -9,8 +9,9 @@
 | str_concat.fl     | 6,027             | String concatenation (10 cases)          |
 | float_ops.fl      | 11,414            | Float arithmetic (add/sub/mul/div/cmp)   |
 | arith_identity.fl | 1,876             | Integer arithmetic identity folds        |
-| loop_unroll.fl    | 8,658             | Loop unrolling (trip counts 1-16)        |
-| combined.fl       | 3,785             | Combined: all optimized paths together   |
+| loop_unroll.fl    | 8,414             | Loop unrolling (trip counts 1-16)        |
+| combined.fl       | 3,758             | Combined: all optimized paths together   |
+| float_array.fl    | 12,584            | Element-wise [float] op [float] (SSE)    |
 
 ## Optimization Summary
 
@@ -34,10 +35,24 @@
 - flint_rt_str_cmp → byte-by-byte lexicographic loop
 - flint_rt_copy_bytes → byte copy loops (in string_concat)
 
+### Element-wise float array operations (SSE)
+- [float] op [float] → [float]: addpd/subpd/mulpd/divpd packed + scalar tail
+- [float] op [float] → [bool]: ucomisd + setcc per element
+- Array header layout: [data_ptr at +0, length at +8]
+
 ### Other optimizations
 - Loop unrolling for fixed-count for loops (trip ≤ 8)
 - flint_rt_str_len constant folding (movq $len, %rax)
 - Float trap semantics: NaN, div-by-zero, non-finite, -0.0
+
+## Measurement Changes Since Last Baseline
+
+| Benchmark | Before | After | Change |
+|-----------|--------|-------|--------|
+| loop_unroll.fl | 8,658 | 8,414 | -244 (-2.8%) |
+| combined.fl | 3,785 | 3,758 | -27 (-0.7%) |
+
+Loop unrolling and float array inlining reduce instruction counts by removing compare, branch, increment, and jump-back instructions per iteration, and replacing runtime calls with inline SSE instructions.
 
 ## Measurement Methodology
 

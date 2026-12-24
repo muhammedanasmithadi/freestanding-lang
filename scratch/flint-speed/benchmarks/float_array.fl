@@ -1,0 +1,72 @@
+// Benchmark: float array operations
+// Stress-tests element-wise [float] op [float] inlined with SSE instructions.
+
+use "../../../examples/design/prelude.fl";
+fn main(): unit {
+    let xs: [float] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let ys: [float] = [8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
+
+    // Element-wise addition (SSE addpd / addsd tail)
+    let sum = xs + ys;
+    show_f("s0", (sum)[0]);
+    show_f("s1", (sum)[1]);
+    show_f("s2", (sum)[2]);
+    show_f("s3", (sum)[3]);
+    show_f("s4", (sum)[4]);
+    show_f("s5", (sum)[5]);
+    show_f("s6", (sum)[6]);
+    show_f("s7", (sum)[7]);
+
+    // Element-wise subtraction
+    let diff = xs - ys;
+    show_f("d0", (diff)[0]);
+    show_f("d1", (diff)[1]);
+    show_f("d2", (diff)[2]);
+    show_f("d3", (diff)[3]);
+    show_f("d4", (diff)[4]);
+    show_f("d5", (diff)[5]);
+    show_f("d6", (diff)[6]);
+    show_f("d7", (diff)[7]);
+
+    // Element-wise multiplication
+    let prod = xs * ys;
+    show_f("p0", (prod)[0]);
+    show_f("p1", (prod)[1]);
+    show_f("p2", (prod)[2]);
+    show_f("p3", (prod)[3]);
+    show_f("p4", (prod)[4]);
+    show_f("p5", (prod)[5]);
+    show_f("p6", (prod)[6]);
+    show_f("p7", (prod)[7]);
+
+    // Element-wise equality comparison (SSE ucomisd + sete)
+    let eq = xs == ys;
+    show_b("e0", (eq)[0]);
+    show_b("e1", (eq)[1]);
+    show_b("e2", (eq)[2]);
+    show_b("e3", (eq)[3]);
+    show_b("e4", (eq)[4]);
+    show_b("e5", (eq)[5]);
+    show_b("e6", (eq)[6]);
+    show_b("e7", (eq)[7]);
+
+    // Element-wise less-than comparison
+    let lt = xs < ys;
+    show_b("l0", (lt)[0]);
+    show_b("l1", (lt)[1]);
+    show_b("l2", (lt)[2]);
+    show_b("l3", (lt)[3]);
+    show_b("l4", (lt)[4]);
+    show_b("l5", (lt)[5]);
+    show_b("l6", (lt)[6]);
+    show_b("l7", (lt)[7]);
+
+    // Odd-length array (scalar tail for the last element)
+    let odd: [float] = [1.0, 2.0, 3.0];
+    let odd2: [float] = [4.0, 5.0, 6.0];
+    let odd_sum = odd + odd2;
+    show_f("o0", (odd_sum)[0]);
+    show_f("o1", (odd_sum)[1]);
+    show_f("o2", (odd_sum)[2]);
+}
+main();
