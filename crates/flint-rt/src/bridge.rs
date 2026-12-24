@@ -7,7 +7,7 @@
 
 use core::ptr;
 
-use crate::arena::arena;
+use crate::arena::{arena, Arena};
 use crate::io::{write_str, write_u64, Io, SelectedIo};
 
 /// The status a runtime trap exits with, picked as the conventional shell code
@@ -21,6 +21,21 @@ pub const TRAP_STATUS: i32 = 134;
 #[no_mangle]
 pub extern "C" fn flint_rt_alloc(size: usize, align: usize) -> *mut u8 {
     match arena().alloc(size, align) {
+        Some(block) => block.as_ptr(),
+        None => ptr::null_mut(),
+    }
+}
+
+/// Take `size` bytes aligned to `align` from the given region arena.
+///
+/// Used by the emitter when a return value must be allocated into the caller's
+/// region rather than the current (callee's) region.
+#[no_mangle]
+pub extern "C" fn flint_rt_alloc_in(size: usize, align: usize, region: *mut Arena) -> *mut u8 {
+    if region.is_null() {
+        return ptr::null_mut();
+    }
+    match unsafe { (&mut *region).alloc(size, align) } {
         Some(block) => block.as_ptr(),
         None => ptr::null_mut(),
     }

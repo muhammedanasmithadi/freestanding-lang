@@ -104,7 +104,7 @@ impl Arena {
 /// up to and including a page is honored exactly.
 pub const GUEST_ARENA_ALIGN: usize = 4096;
 
-/// Bytes in the one guest-wide arena. Two MiB covers the corpus's measured
+/// Bytes in the one guest arena. Two MiB covers the corpus's measured
 /// working set: `examples/ported/extract.fl` peaked at 1,029,528 bytes
 /// (98.2% of one MiB), so one MiB left one program with nineteen kilobytes of
 /// headroom. Doubling is free: the arena is static memory inside a guest that
